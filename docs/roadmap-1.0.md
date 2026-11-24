@@ -54,6 +54,10 @@ Il ridimensionamento del remoto è una scelta esplicita del 16 novembre: il work
 - **0.10 — Core e daemon locale.** `lumen-core` separato dalla GUI; `lumen-daemon` autenticato possiede processi, sessioni e coda; recupero dopo crash senza reinvio silenzioso; ricevute dei comandi. Nella stessa versione sono arrivati i primi tasselli della 0.11 (sotto). [Changelog](https://github.com/Andrea17982/Lumen/releases/tag/v0.10.0) · [Servizio locale](local-service.md).
 - **0.11 — Contesto e collaborazione affidabile.** Memoria a tre livelli con fonti, handoff verificabile e corpus offline fra i quattro agenti e le API; Auto sceglie Single, Review, Parallel, Collaborative o Compete (solo profilo Qualità) e risponde da solo alle domande degli agenti; inbox delle approvazioni dei worker; plugin con permessi dichiarati. La ricerca sul grafo resta aperta e va fatta con misure prima/dopo. Nella stessa versione sono arrivati i primi tasselli della 0.12. [Changelog](release-notes/0.11.0.md).
 
+### In corso — Importazione delle sessioni (sperimentale)
+
+Import con un clic delle sessioni di Claude Code (tutti gli account dell'app desktop e la CLI) e dell'app ChatGPT/Codex, con progetti e cartelle, e ripresa nativa dove c'è un account dello stesso provider. Prima versione sul branch `feat/session-import`, **parzialmente funzionante**; da rifinire prima del merge: attività e strumenti oltre al testo, etichette degli account, archivio, comando per rimuovere gli import, test nella GUI nativa. Stato e limiti per chi continua: [Importazione delle sessioni](session-import.md).
+
 ### 0.12 — Autonomia recuperabile
 
 **Stato:** consegnati nella 0.11 classificazione delle azioni, audit log per conversazione, controlli di sicurezza su Rewind con snapshot prima del ripristino, snapshot byte-exact e memoria trattenuta dopo contenuti non attendibili ([limiti](autonomy.md)). Restano limiti di turni/risorse oltre a tempo e budget, fixture complete di crash e budget esaurito, e hardening dei confini IPC/MCP.

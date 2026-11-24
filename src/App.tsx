@@ -3,7 +3,8 @@ import Select from './components/Select';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ClipboardEvent } from 'react';
 import { useReducedMotion } from 'framer-motion';
-import { Check, Folder, Plus, Search, X, Circle, Shrink, ArrowRight } from 'lucide-react';
+import { Check, Download, Folder, Plus, Search, X, Circle, Shrink, ArrowRight } from 'lucide-react';
+import ImportSessions from './components/ImportSessions';
 import ProviderOptions from './components/ProviderOptions';
 import { saveSettings, useAppSettings } from './lib/settings';
 import type { SettingsTab } from './settings/SettingsPanel';
@@ -127,6 +128,7 @@ export default function App() {
     () => localStorage.getItem('lumen-balance-usage') === 'true',
   );
   const [projectForm, setProjectForm] = useState(false);
+  const [importing, setImporting] = useState(false);
   const [projectName, setProjectName] = useState('');
   const [projectFilter, setProjectFilter] = useState('*');
   const [context, setContext] = useState<{ session: Session; x: number; y: number } | null>(null);
@@ -351,11 +353,17 @@ export default function App() {
   }, [settings]);
 
   const refresh = useCallback(async () => {
-    const list = await call<Session[]>('list_sessions', { search, offset: 0 });
+    // Every page, so each project group shows all of its conversations.
+    let list: Session[] = [];
+    for (;;) {
+      const page = await call<Session[]>('list_sessions', { search, offset: list.length });
+      list = [...list, ...page];
+      if (page.length < 100) break;
+    }
     setSessions(list);
     setSessionsReady(true);
-    setOffset(0);
-    setHasMore(list.length === 100);
+    setOffset(Math.max(0, list.length - 100));
+    setHasMore(false);
   }, [search]);
   const refreshRef = useRef(refresh);
   refreshRef.current = refresh;
@@ -1321,7 +1329,26 @@ export default function App() {
             <span>{t('New project')}</span>
             <kbd>Ctrl P</kbd>
           </button>
+          {desktop && (
+            <button
+              className="new-chat import-sessions"
+              onClick={() => setImporting(true)}
+              title={t('Import sessions from Claude Code and ChatGPT')}
+              aria-label={t('Import sessions from Claude Code and ChatGPT')}
+            >
+              <Download size={15} />
+            </button>
+          )}
         </div>
+        {importing && (
+          <ImportSessions
+            onClose={() => setImporting(false)}
+            onDone={async () => {
+              setWorkspaces(await call<Workspace[]>('list_workspaces'));
+              await refresh();
+            }}
+          />
+        )}
         {projectForm && (
           <form
             className="project-form"
@@ -1414,6 +1441,11 @@ export default function App() {
           )}
           empty={sessions.length === 0}
           searching={!!search}
+          groups={projectFilter === '*' && !search ? workspaces : undefined}
+          onDropSession={(id, workspace) => {
+            const s = sessions.find((s) => s.id === id);
+            if (s) void moveSession(s, workspace);
+          }}
           selected={selected}
           hasMore={hasMore}
           onSelect={(id) => {

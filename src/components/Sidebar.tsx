@@ -1,6 +1,6 @@
 import { createPortal } from 'react-dom';
 import { useState } from 'react';
-import { Folder, MessageSquare, Pin } from 'lucide-react';
+import { ChevronRight, Folder, MessageSquare, Pin } from 'lucide-react';
 import { useI18n } from '../lib/i18n';
 import type { Session, Workspace } from '../lib/types';
 
@@ -159,11 +159,16 @@ export function ProjectList({
   );
 }
 
-/** The conversation list: select, drag to reorder, and open each row's action menu. */
+const CLOSED = 'lumen-closed-projects';
+
+/** The conversation list: select, drag to reorder, and open each row's action menu. With
+ *  `groups`, conversations are nested under collapsible projects, most recent project first. */
 export function SessionList({
   sessions,
   empty,
   searching,
+  groups,
+  onDropSession,
   selected,
   hasMore,
   onSelect,
@@ -175,6 +180,8 @@ export function SessionList({
   /** No conversations at all (before the project filter). */
   empty: boolean;
   searching: boolean;
+  groups?: Workspace[];
+  onDropSession?: (sessionId: string, workspaceId: string) => void;
   selected: string | null;
   hasMore: boolean;
   onSelect: (id: string) => void;
@@ -184,6 +191,85 @@ export function SessionList({
 }) {
   const { t } = useI18n();
   const [dragged, setDragged] = useState<string | null>(null);
+  const [closed, setClosed] = useState<string[]>(() => {
+    try {
+      return JSON.parse(localStorage.getItem(CLOSED) || '[]');
+    } catch {
+      return [];
+    }
+  });
+  const toggle = (id: string) =>
+    setClosed((list) => {
+      const next = list.includes(id) ? list.filter((x) => x !== id) : [...list, id];
+      localStorage.setItem(CLOSED, JSON.stringify(next));
+      return next;
+    });
+  const known = new Set(groups?.map((w) => w.id));
+  const sections =
+    groups &&
+    [
+      ...groups
+        .map((w) => ({
+          id: w.id,
+          name: w.name,
+          items: sessions.filter((s) => s.workspaceId === w.id),
+        }))
+        .filter((g) => g.items.length)
+        .sort((a, b) => sessions.indexOf(a.items[0]) - sessions.indexOf(b.items[0])),
+      {
+        id: '',
+        name: t('No project'),
+        items: sessions.filter((s) => !s.workspaceId || !known.has(s.workspaceId)),
+      },
+    ].filter((g) => g.items.length);
+  const row = (s: Session) => (
+    <div className="session-item" key={s.id}>
+      <button
+        draggable
+        onDragStart={(e) => {
+          setDragged(s.id);
+          e.dataTransfer.setData(DRAG, s.id);
+        }}
+        onDragEnd={() => setDragged(null)}
+        onDragOver={(e) => {
+          if (dragged) e.preventDefault();
+        }}
+        onDrop={(e) => {
+          e.preventDefault();
+          const id = e.dataTransfer.getData(DRAG);
+          if (id && id !== s.id) onReorder(id, s.id);
+        }}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          onMenu(
+            s,
+            Math.min(e.clientX, window.innerWidth - 245),
+            Math.min(e.clientY, window.innerHeight - 130),
+            e.currentTarget,
+          );
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+            e.preventDefault();
+            const r = e.currentTarget.getBoundingClientRect();
+            onMenu(
+              s,
+              Math.min(r.left, window.innerWidth - 245),
+              Math.min(r.bottom, window.innerHeight - 180),
+              e.currentTarget,
+            );
+          }
+        }}
+        className={`session-row ${selected === s.id ? 'selected' : ''}`}
+        onClick={() => onSelect(s.id)}
+      >
+        <span className={`status-dot ${s.status}`} title={s.status} />
+        <span className="session-title">{s.title}</span>
+        {s.pinned && <Pin size={12} />}
+        <span className="sr-only">{s.status}</span>
+      </button>
+    </div>
+  );
   return (
     <nav className="session-list" aria-label="Conversations">
       {empty && (
@@ -194,54 +280,34 @@ export function SessionList({
           </p>
         </div>
       )}
-      {sessions.map((s) => (
-        <div className="session-item" key={s.id}>
-          <button
-            draggable
-            onDragStart={(e) => {
-              setDragged(s.id);
-              e.dataTransfer.setData(DRAG, s.id);
-            }}
-            onDragEnd={() => setDragged(null)}
-            onDragOver={(e) => {
-              if (dragged) e.preventDefault();
-            }}
-            onDrop={(e) => {
-              e.preventDefault();
-              const id = e.dataTransfer.getData(DRAG);
-              if (id && id !== s.id) onReorder(id, s.id);
-            }}
-            onContextMenu={(e) => {
-              e.preventDefault();
-              onMenu(
-                s,
-                Math.min(e.clientX, window.innerWidth - 245),
-                Math.min(e.clientY, window.innerHeight - 130),
-                e.currentTarget,
-              );
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
-                e.preventDefault();
-                const r = e.currentTarget.getBoundingClientRect();
-                onMenu(
-                  s,
-                  Math.min(r.left, window.innerWidth - 245),
-                  Math.min(r.bottom, window.innerHeight - 180),
-                  e.currentTarget,
-                );
-              }
-            }}
-            className={`session-row ${selected === s.id ? 'selected' : ''}`}
-            onClick={() => onSelect(s.id)}
-          >
-            <span className={`status-dot ${s.status}`} title={s.status} />
-            <span className="session-title">{s.title}</span>
-            {s.pinned && <Pin size={12} />}
-            <span className="sr-only">{s.status}</span>
-          </button>
-        </div>
-      ))}
+      {sections
+        ? sections.map((g) => {
+            const open = !closed.includes(g.id || '-');
+            return (
+              <section className="session-group" key={g.id || '-'}>
+                <button
+                  className="session-group-head"
+                  aria-expanded={open}
+                  onClick={() => toggle(g.id || '-')}
+                  onDragOver={(e) => {
+                    if (g.id) e.preventDefault();
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    const id = e.dataTransfer.getData(DRAG);
+                    if (id && g.id) onDropSession?.(id, g.id);
+                  }}
+                >
+                  <ChevronRight size={13} className={open ? 'open' : ''} />
+                  <Folder size={13} />
+                  <span className="session-title">{g.name}</span>
+                  <span className="session-group-count">{g.items.length}</span>
+                </button>
+                {open && g.items.map(row)}
+              </section>
+            );
+          })
+        : sessions.map(row)}
       {hasMore && (
         <button className="text-button load-more" onClick={onLoadMore}>
           {t('Load more conversations')}

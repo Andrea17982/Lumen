@@ -508,6 +508,26 @@ const it: Record<string, string> = {
   initialized: 'inizializzazione',
   'provider-event': 'evento del provider',
   error: 'errore',
+  'Import sessions': 'Importa sessioni',
+  'Import sessions from Claude Code and ChatGPT': 'Importa sessioni da Claude Code e ChatGPT',
+  'Claude Code and ChatGPT sessions found on this computer. Their files are only read; projects and folders become Lumen projects.':
+    'Sessioni di Claude Code e ChatGPT trovate su questo computer. I loro file vengono solo letti; progetti e cartelle diventano progetti di Lumen.',
+  'Searching…': 'Ricerca…',
+  'No sessions found.': 'Nessuna sessione trovata.',
+  App: 'App',
+  Sessions: 'Sessioni',
+  Projects: 'Progetti',
+  'Already imported': 'Già importate',
+  archived: 'archiviate',
+  'Include archived sessions': 'Includi le sessioni archiviate',
+  Imported: 'Importate',
+  Updated: 'Aggiornate',
+  Unchanged: 'Invariate',
+  Failed: 'Non riuscite',
+  'Importing…': 'Importazione…',
+  'Import all': 'Importa tutto',
+  Close: 'Chiudi',
+  'No project': 'Senza progetto',
 };
 
 interface I18nValue {

@@ -4216,3 +4216,74 @@ footer.about .version {
   border-radius: var(--radius-control, 8px);
   background: var(--panel);
 }
+
+.import-sessions-dialog {
+  width: min(620px, 92vw);
+  max-height: 85vh;
+  overflow: auto;
+}
+.import-sessions-dialog table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 12px 0;
+  font-size: calc(12px * var(--text-scale, 1));
+}
+.import-sessions-dialog th,
+.import-sessions-dialog td {
+  text-align: left;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line);
+}
+.import-sessions-dialog .import-archived {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.import-sessions-dialog .import-archived input {
+  width: auto;
+  margin: 0;
+}
+.import-sessions-dialog .rename-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 14px;
+}
+.new-actions .new-chat.import-sessions {
+  flex: 0 0 auto;
+  padding: 10px;
+}
+.session-group-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 7px 8px;
+  border: 0;
+  background: none;
+  color: var(--muted, inherit);
+  font-size: calc(11.5px * var(--text-scale, 1));
+  font-weight: 600;
+  text-align: left;
+  border-radius: 6px;
+}
+.session-group-head:hover {
+  background: var(--hover, #8881);
+}
+.session-group-head svg.open {
+  transform: rotate(90deg);
+}
+.session-group-head .session-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.session-group-count {
+  font-weight: 400;
+  opacity: 0.7;
+}
+.session-group > .session-item {
+  padding-left: 14px;
+}

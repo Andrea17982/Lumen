@@ -8,6 +8,10 @@ Select a connected provider and an available model. Auto is the initial mode; ch
 
 Claude uses a bidirectional native control stream; Codex uses app-server in normal and Orchestra turns. They support native continuation, exposed reasoning/activity, structured questions and native child-agent output. Questions can offer choices, multiple selections, free text or secret input. A question is not a permission grant. In Auto, Lumen answers plain clarifying questions itself and lists its assumptions in the reply ([Questions in Auto](auto.md#questions-in-auto)). Google providers use their official print runners; Ollama uses its official loopback API. These transports do not have identical interactive capabilities. OpenCode uses official ACP and a verified native session-policy API, with native continuation, one-shot approvals and shared Lumen tools. Cursor keeps explicit Autopilot selection and native headless continuation. The [three official API adapters](api-access.md) use OS-keychain keys, common tools, all four permission profiles and reserved cost budgets; their JSON responses are buffered.
 
+## Importing sessions from other apps
+
+Experimental: the download button in the sidebar imports the Claude Code and ChatGPT/Codex sessions stored on this computer, grouped by their projects, and continues them natively when a matching account is connected. Status and limits: [Session import](session-import.md).
+
 ## Auto
 
 Auto optionally classifies and routes the task using connected catalogs, with keyword fallback and reuse of a short follow-up's earlier classification. Budget/Default/Quality adjust effort and independent review. Additional stages consume quota. [Routing and quota rules](auto.md).

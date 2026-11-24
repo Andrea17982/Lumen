@@ -439,6 +439,45 @@ impl Store {
         crate::workstate::refresh(self, session, None)?;
         Ok(())
     }
+    /// Writes an imported conversation in one transaction. With `replace`, an earlier import of the
+    /// same source conversation is refreshed in place and keeps its Lumen id.
+    #[allow(clippy::too_many_arguments)]
+    pub fn import_session(
+        &self,
+        replace: Option<&str>,
+        title: &str,
+        pinned: bool,
+        workspace: &str,
+        workspace_id: Option<&str>,
+        updated_at: i64,
+        messages: &[Message],
+    ) -> Result<String, String> {
+        let session = replace.map(str::to_owned).unwrap_or_else(id);
+        self.with(|c| {
+            let tx = c.unchecked_transaction()?;
+            if replace.is_some() {
+                tx.execute("DELETE FROM messages WHERE session_id=?1", [&session])?;
+                tx.execute(
+                    "UPDATE sessions SET title=?2,updated_at=?3 WHERE id=?1",
+                    params![session, title, updated_at],
+                )?;
+            } else {
+                tx.execute(
+                    "INSERT INTO sessions(id,title,pinned,status,workspace,updated_at,access_mode,sort_order,workspace_id) VALUES(?1,?2,?3,'idle',?4,?5,'read-only',?5,?6)",
+                    params![session, title, pinned, workspace, updated_at, workspace_id],
+                )?;
+            }
+            let start = updated_at - messages.len() as i64;
+            for (i, m) in messages.iter().enumerate() {
+                tx.execute(
+                    "INSERT INTO messages VALUES(?1,?2,?3,?4,?5,?6)",
+                    params![m.id, session, m.role, m.text, serde_json::to_string(&m.activity).unwrap_or_default(), start + i as i64],
+                )?;
+            }
+            tx.commit()
+        })?;
+        Ok(session)
+    }
     pub fn accounts(&self) -> Result<Vec<Account>, String> {
         self.with(|c| {
             let mut q = c.prepare(

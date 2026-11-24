@@ -90,6 +90,7 @@ mod review;
 mod router;
 mod scheduling;
 mod screens;
+mod session_import;
 mod settings;
 mod shared_http;
 mod shared_tools;
@@ -1236,6 +1237,8 @@ pub async fn dispatch(
             __ipc_toggle_discovered_integration(app, core, args).await
         }
         "list_sessions" => __ipc_list_sessions(app, core, args).await,
+        "scan_external_sessions" => session_import::__ipc_scan_external_sessions(app, core, args).await,
+        "import_external_sessions" => session_import::__ipc_import_external_sessions(app, core, args).await,
         "create_session" => __ipc_create_session(app, core, args).await,
         "update_session" => __ipc_update_session(app, core, args).await,
         "set_session_access_mode" => __ipc_set_session_access_mode(app, core, args).await,
