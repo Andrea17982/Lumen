@@ -40,7 +40,9 @@ impl Store {
         session: &str,
         id: &str,
     ) -> Result<(String, String), String> {
-        self.with(|c| c.query_row("UPDATE queued_messages SET claimed=2 WHERE session=?1 AND id=?2 AND claimed!=1 RETURNING text,options", params![session,id], |r|Ok((r.get(0)?,r.get(1)?))).optional())?.ok_or_else(|| "This message is already starting or has been removed".into())
+        // The text goes back to the composer as a draft: kept here it would stay listed and
+        // count toward the limit, but never be sent.
+        self.with(|c| c.query_row("DELETE FROM queued_messages WHERE session=?1 AND id=?2 AND claimed=0 RETURNING text,options", params![session,id], |r|Ok((r.get(0)?,r.get(1)?))).optional())?.ok_or_else(|| "This message is already starting or has been removed".into())
     }
     pub(crate) fn claim_next_message(
         &self,

@@ -328,7 +328,13 @@ function ClaudeModelDialog({ request, onClose }: { request: ClaudeModelsRequest;
   const [error, setError] = useState<string | null>(null);
   return <ConfirmDialog
     isOpen
-    onOpenChange={(open) => { if (!open && !saving) onClose(); }}
+    onOpenChange={(open) => {
+      if (open || saving) return;
+      // Asked once: closing the first question keeps both models off, and the account menu
+      // still changes it. If that answer cannot be saved, the question simply comes back.
+      if (!request.value) void sync.call('set_claude_models', { id: request.account.id, value: { fable: false, mythos: false } }).catch(() => {});
+      onClose();
+    }}
     title={t.accounts.claudeModelsFor(request.account.name)}
     body={<div className={s.fields}>
       <p className={s.help}>{t.accounts.claudeModelsHelp}</p>

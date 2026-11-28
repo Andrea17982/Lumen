@@ -137,6 +137,8 @@ function Shell({ preferences }: { preferences: Preferences }) {
 
   function choose(id: string | null) {
     setSettings(false);
+    // An error belongs to the conversation it came from, not to the next one.
+    if (id !== selected) setError(null);
     setSelected(id);
     remember('lumen.session', id);
     if (id && project) remember('lumen.project', project.id);

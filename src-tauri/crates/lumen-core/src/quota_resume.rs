@@ -301,13 +301,35 @@ pub(crate) fn restore(app: crate::host::EventHub, core: &Arc<Core>) {
             message.clone(),
         ) {
             let _ = core.store.unschedule_quota(&id);
-            crate::event(
-                &app,
-                &id,
-                &message,
-                "error",
-                &format!("Scheduled continuation needs manual review: {error}"),
-            );
+            let text = format!("Scheduled continuation needs manual review: {error}");
+            // The saved reply still says "scheduled": record the cancellation and its reason
+            // there, so a client that connects later does not wait for a resume that never comes.
+            let saved = core
+                .store
+                .messages(&id)
+                .ok()
+                .and_then(|h| h.into_iter().find(|m| m.id == message));
+            if let Some(mut output) = saved {
+                let at = output
+                    .activity
+                    .iter()
+                    .rev()
+                    .find(|a| a.kind == "quota-scheduled")
+                    .and_then(|a| serde_json::from_str::<serde_json::Value>(&a.text).ok())
+                    .and_then(|v| v["at"].as_i64());
+                let cancelled = Activity {
+                    kind: "quota-scheduled".into(),
+                    text: serde_json::json!({"at":at,"state":"cancelled"}).to_string(),
+                };
+                crate::event(&app, &id, &message, &cancelled.kind, &cancelled.text);
+                output.activity.push(cancelled);
+                turns::note(&app, &id, &mut output, "error", text);
+                if let Err(e) = core.store.save_message(&id, &output) {
+                    eprintln!("Lumen: the cancelled continuation could not be recorded: {e}");
+                }
+            } else {
+                crate::event(&app, &id, &message, "error", &text);
+            }
         }
     }
 }

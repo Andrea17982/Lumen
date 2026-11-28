@@ -148,3 +148,20 @@ test('an API key is write-only and Auto needs a budget', async ({ page }) => {
   for (const f of await files(daemon.data)) expect((await readFile(f)).includes(secret), f).toBe(false);
   await daemon.restart();
 });
+
+test('the Claude models question is asked once, even when it is closed', async ({ page }) => {
+  await open(page);
+  await add(page, 'Claude Code', 'Asked once');
+  const plans = page.getByRole('alertdialog', { name: 'Models included in Asked once' });
+  await expect(plans).toBeVisible();
+  await plans.getByRole('button', { name: 'Cancel' }).click();
+  await expect(plans).toHaveCount(0);
+  const accounts = (await daemon.client.call('list_accounts')) as { id: string; name: string }[];
+  const account = accounts.find((a) => a.name === 'Asked once')!;
+  await expect.poll(() => daemon.client.call('get_claude_models', { id: account.id })).toEqual({ fable: false, mythos: false });
+  await open(page);
+  const card = settings(page).getByRole('listitem', { name: 'Asked once, Claude Code' });
+  await expect(card.getByText('Connected')).toBeVisible();
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  await daemon.client.call('remove_account', { id: account.id });
+});
