@@ -1325,14 +1325,14 @@ mod tests {
             .to_string()),
             ["run", "view", "42", "--repo", "github.com/o/r", "--log-failed"] => Ok("build
 error: expected 1 got 2".into()),
-            ["api", "--hostname", "github.com", "repos/o/r/pulls/7/reviews"] => Ok(serde_json::json!([
+            ["api", "--hostname", "github.com", "repos/o/r/pulls/7/reviews?per_page=100"] => Ok(serde_json::json!([
                 {"id":9,"state":"CHANGES_REQUESTED","author_association":"OWNER","user":{"login":"andrea"},"body":"Rename x"},
                 {"id":10,"state":"CHANGES_REQUESTED","author_association":"COLLABORATOR","user":{"login":"read-only"},"body":"read-only review"}
             ])
             .to_string()),
             ["api", "--hostname", "github.com", "repos/o/r/collaborators/andrea/permission", "--jq", ".permission"] => Ok("admin".into()),
             ["api", "--hostname", "github.com", "repos/o/r/collaborators/read-only/permission", "--jq", ".permission"] => Ok("read".into()),
-            ["api", "--hostname", "github.com", "repos/o/r/pulls/7/comments"] => Ok(serde_json::json!([
+            ["api", "--hostname", "github.com", "repos/o/r/pulls/7/comments?per_page=100"] => Ok(serde_json::json!([
                 {"pull_request_review_id":9,"path":"src/a.rs","line":3,"body":"use y"},
                 {"pull_request_review_id":10,"path":"x","line":1,"body":"stranger comment"}
             ])
@@ -1350,7 +1350,7 @@ error: expected 1 got 2".into()),
                 "statusCheckRollup": [{"name":"build","status":"COMPLETED","conclusion":"SUCCESS"}]
             })
             .to_string()),
-            ["api", "--hostname", "github.com", "repos/o/r/pulls/7/reviews"] => Ok(serde_json::json!([
+            ["api", "--hostname", "github.com", "repos/o/r/pulls/7/reviews?per_page=100"] => Ok(serde_json::json!([
                 {"id":9,"state":"CHANGES_REQUESTED","author_association":"OWNER","user":{"login":"andrea"}},
                 {"id":11,"state":"APPROVED","author_association":"OWNER","user":{"login":"andrea"}}
             ])
@@ -2211,5 +2211,60 @@ node_modules/
             &[("M".into(), "src/a.rs".into())],
         );
         assert_eq!(m, "Fix the parser\n\n- M src/a.rs");
+    }
+
+    static REVIEWS_READ: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+    fn fake_reviews_flaky(args: &[&str]) -> Result<String, String> {
+        match args {
+            ["pr", "view", ..] => Ok(serde_json::json!({
+                "state": "OPEN",
+                "headRefOid": "",
+                "reviewDecision": "",
+                "statusCheckRollup": [{"name":"build","status":"COMPLETED","conclusion":"SUCCESS"}]
+            })
+            .to_string()),
+            ["api", "--hostname", "github.com", "repos/o/r/pulls/7/reviews?per_page=100"] => {
+                if REVIEWS_READ.load(std::sync::atomic::Ordering::SeqCst) {
+                    Ok("[]".into())
+                } else {
+                    Err("HTTP 502: Bad Gateway".into())
+                }
+            }
+            _ => Err("unexpected".into()),
+        }
+    }
+
+    #[tokio::test]
+    async fn green_checks_merge_only_after_the_reviews_were_read() {
+        let _serial = SERIAL.lock().await;
+        let dir = std::env::temp_dir();
+        let mut task = Task {
+            origin: dir.to_string_lossy().into(),
+            top: dir.to_string_lossy().into(),
+            path: dir.to_string_lossy().into(),
+            rel: String::new(),
+            branch: "lumen/x".into(),
+            base: String::new(),
+            start: String::new(),
+            pr: Some(Pr {
+                url: "https://github.com/o/r/pull/7".into(),
+                base: "main".into(),
+                watching: true,
+                ..Pr::default()
+            }),
+            remote: None,
+            continues: None,
+            applied: None,
+            pending_apply: None,
+        };
+        *FAKE_GH.lock().unwrap() = Some(fake_reviews_flaky);
+        REVIEWS_READ.store(false, std::sync::atomic::Ordering::SeqCst);
+        let unread = crate::pr_watch::check(&mut task).await;
+        REVIEWS_READ.store(true, std::sync::atomic::Ordering::SeqCst);
+        let read = crate::pr_watch::check(&mut task).await;
+        *FAKE_GH.lock().unwrap() = None;
+        assert!(unread.unwrap_err().contains("502"));
+        assert_eq!(read.unwrap(), crate::pr_watch::Step::Merge);
     }
 }

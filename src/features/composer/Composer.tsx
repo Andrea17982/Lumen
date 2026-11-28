@@ -40,7 +40,7 @@ export function Composer({ session, draft }: { session: Session; draft?: { text:
   const [notice, setNotice] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const [queued, setQueued] = useState<Queued[]>([]);
-  const [restored, setRestored] = useState<string>();
+  const [taking, setTaking] = useState<string>();
   const [queueing, setQueueing] = useState(false);
   const queueState = useSyncState((st) => st.messageQueue?.[session.id]);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -122,7 +122,7 @@ ${text}` : text));
         ? { mode: AUTO, effort: '', autoPolicy: policy, accessMode: session.accessMode, attachments }
         : { mode: account!.provider, accountId: account!.id, model, effort, accessMode: session.accessMode, attachments };
     const routine = EVERY.exec(text.trim());
-    if (queue && running && !routine && !restored) {
+    if (queue && running && !routine) {
       const sent = text;
       const files = attachments;
       setQueueing(true);
@@ -162,9 +162,7 @@ ${text}` : text));
     setText('');
     setAttachments([]);
     try {
-      await sync.send(session.id, sent, options, restored);
-      setRestored(undefined);
-      if (restored) sync.messageQueueChanged(session.id);
+      await sync.send(session.id, sent, options);
     } catch (e) {
       // The message stays in the transcript with its error; give the text back to edit.
       // Stopped before the turn started: nothing was recorded, so the text simply returns.
@@ -248,17 +246,20 @@ ${current}` : sent));
       }}
     >
       {blocked && <p className={s.notice}>{t.banner.unconfirmed}</p>}
-      {queued.some((item) => item.id !== restored) && <ul className={`${s.attachments} ${s.queue}`} aria-label={t.composer.queued}>
-        {queued.filter((item) => item.id !== restored).map((item) => <li key={item.id}>
+      {queued.some((item) => item.id !== taking) && <ul className={`${s.attachments} ${s.queue}`} aria-label={t.composer.queued}>
+        {queued.filter((item) => item.id !== taking).map((item) => <li key={item.id}>
           <span>{visibleText(item.text)}</span>
-          <button type="button" disabled={!!restored || running || item.starting || blocked || !connected} aria-label={t.composer.removeQueued} onClick={() => {
+          <button type="button" disabled={!!taking || running || item.starting || blocked || !connected} aria-label={t.composer.removeQueued} onClick={() => {
+            // The service removes it from the queue; the text becomes an ordinary draft.
+            setTaking(item.id);
             sync.call<{ text: string; attachments: string[] }>('take_queued_message', { id: session.id, message: item.id }).then((draft) => {
               setText((value) => value.trim() ? `${draft.text}\n\n${value}` : draft.text);
               setAttachments((value) => [...new Set([...draft.attachments, ...value])]);
-              setRestored(item.id);
-              sync.messageQueueChanged(session.id);
               input.current?.focus();
-            }, (e) => setError(String(e)));
+            }, (e) => setError(String(e))).finally(() => {
+              setTaking(undefined);
+              sync.messageQueueChanged(session.id);
+            });
           }}>×</button>
         </li>)}
       </ul>}

@@ -112,7 +112,7 @@ mod tests {
     };
 
     #[test]
-    fn claims_survive_daemon_reopen_and_moves_to_composer_stay_recoverable() {
+    fn claims_survive_daemon_reopen_and_moves_to_composer_leave_the_queue() {
         let fixture = crate::test_support::Fixture::new();
         let path = fixture.directory("queue").join("queue.db");
         let db = Store::open(&path).unwrap();
@@ -144,8 +144,27 @@ mod tests {
         )
         .unwrap();
         assert!(db.claim_next_message(&session).unwrap().is_none());
-        let queue = db.queued_messages(&session).unwrap();
-        assert_eq!(queue.len(), 1);
-        assert_eq!(queue[0].id, first);
+        // Taken back to the composer: no longer listed, never sent, and its slot is free.
+        assert!(db.queued_messages(&session).unwrap().is_empty());
+        assert!(db.take_queued_message(&session, &first).is_err());
+        for _ in 0..20 {
+            db.queue_message(&session, &models::id(), "more", "{}")
+                .unwrap();
+        }
+    }
+
+    #[test]
+    fn a_message_held_by_0_17_0_returns_to_the_queue() {
+        let fixture = crate::test_support::Fixture::new();
+        let path = fixture.directory("queue").join("queue.db");
+        let db = Store::open(&path).unwrap();
+        let session = db.create("project".into()).unwrap().id;
+        let held = models::id();
+        db.queue_message(&session, &held, "held", "{}").unwrap();
+        db.with(|c| c.execute("UPDATE queued_messages SET claimed=2", []))
+            .unwrap();
+        drop(db);
+        let db = Store::open(&path).unwrap();
+        assert_eq!(db.claim_next_message(&session).unwrap().unwrap().0, held);
     }
 }

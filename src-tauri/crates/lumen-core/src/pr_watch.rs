@@ -123,6 +123,15 @@ fn run_id(url: &str) -> Option<&str> {
     id.chars().all(|c| c.is_ascii_digit()).then_some(id)
 }
 
+/// A GitHub API list, or the reason it could not be read.
+async fn gh_json(path: &Path, endpoint: &str) -> Result<Value, String> {
+    let text = task_worktree::gh_run(path, &["api", "--hostname", "github.com", endpoint]).await?;
+    serde_json::from_str::<Value>(&text)
+        .ok()
+        .filter(Value::is_array)
+        .ok_or_else(|| format!("GitHub returned an unreadable answer for {endpoint}"))
+}
+
 /// Decides the next step for one published task and records what it hands off.
 pub(crate) async fn check(task: &mut Task) -> Result<Step, String> {
     let path = Path::new(&task.path);
@@ -193,19 +202,13 @@ pub(crate) async fn check(task: &mut Task) -> Result<Step, String> {
         });
         keys.push(key);
     }
-    let reviews: Value = task_worktree::gh_run(
+    // Unread reviews are never "no reviews": a failed read retries on the next look, so a
+    // requested change cannot be merged over.
+    let reviews = gh_json(
         path,
-        &[
-            "api",
-            "--hostname",
-            "github.com",
-            &format!("repos/{owner_repo}/pulls/{number}/reviews"),
-        ],
+        &format!("repos/{owner_repo}/pulls/{number}/reviews?per_page=100"),
     )
-    .await
-    .ok()
-    .and_then(|r| serde_json::from_str(&r).ok())
-    .unwrap_or(Value::Null);
+    .await?;
     let mut requested = vec![];
     for review in reviews
         .as_array()
@@ -237,19 +240,12 @@ pub(crate) async fn check(task: &mut Task) -> Result<Step, String> {
         }
     }
     if !requested.is_empty() {
-        let comments: Value = task_worktree::gh_run(
+        // A review is marked handled once sent: its comments must be read, not skipped.
+        let comments = gh_json(
             path,
-            &[
-                "api",
-                "--hostname",
-                "github.com",
-                &format!("repos/{owner_repo}/pulls/{number}/comments"),
-            ],
+            &format!("repos/{owner_repo}/pulls/{number}/comments?per_page=100"),
         )
-        .await
-        .ok()
-        .and_then(|r| serde_json::from_str(&r).ok())
-        .unwrap_or(Value::Null);
+        .await?;
         for review in requested {
             let mut text = format!(
                 "### Changes requested by @{}\n{}",

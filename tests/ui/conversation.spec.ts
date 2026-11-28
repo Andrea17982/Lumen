@@ -118,6 +118,8 @@ test('Export conversation saves every message with its full tool output and diag
   await send(page, 'LARGE_TOOL_FIXTURE');
   const reply = page.getByRole('log').getByRole('article').last();
   await expect(reply.getByText('Large tool fixture done.')).toBeVisible({ timeout: 30_000 });
+  // The service stores the reply when the turn ends; the streamed text arrives first.
+  await expect(page.locator('main header')).toContainText('Done');
   await page.getByRole('main').getByRole('button', { name: 'More actions' }).click();
   await page.getByRole('menuitem', { name: 'Export conversation…' }).click();
   const saved = path.join(daemon.data, 'conversation.txt');

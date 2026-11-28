@@ -37,6 +37,13 @@ pub(crate) fn render(session: &Session, rows: &[Row], exported_ms: i64) -> Strin
     let _ = writeln!(out, "Folder:   {}", session.workspace);
     let _ = writeln!(out, "Exported: {}", time(exported_ms));
     let _ = writeln!(out, "Messages: {}", rows.len());
+    if matches!(session.status.as_str(), "running" | "waiting" | "queued") {
+        // Lumen stores a reply when its turn ends; the one in progress is not in the file yet.
+        let _ = writeln!(
+            out,
+            "Note:     a reply was still in progress; export again when it ends to include it."
+        );
+    }
     for (index, row) in rows.iter().enumerate() {
         let who = if row.role == "user" { "You" } else { "Lumen" };
         let _ = writeln!(
@@ -73,7 +80,9 @@ fn target(path: &str) -> Result<&Path, String> {
         .file_name()
         .is_some_and(|n| n.to_string_lossy().contains(':'));
     let link = std::fs::symlink_metadata(file).is_ok_and(|m| m.file_type().is_symlink());
-    if !file.is_absolute() || !txt || stream || link || file.is_dir() {
+    // A network share would send the conversation, and the Windows sign-in, off this machine.
+    let remote = path.starts_with(r"\\") || path.starts_with("//");
+    if !file.is_absolute() || !txt || stream || link || remote || file.is_dir() {
         return Err("Choose a .txt file to export the conversation to".into());
     }
     if !file.parent().is_some_and(Path::is_dir) {
@@ -170,6 +179,10 @@ mod tests {
         assert!(text.contains("(no text)"));
         assert!(text.contains("--- Activity (2) ---\n[tool]\n    gh pr checks 35\n    web pass\n"));
         assert!(text.contains("[error]\n    Claude returned no assistant text\n"));
+        assert!(!text.contains("still in progress"));
+        let mut running = session();
+        running.status = "running".into();
+        assert!(render(&running, &rows, 0).contains("a reply was still in progress"));
     }
 
     #[test]
@@ -188,5 +201,7 @@ mod tests {
         .is_err());
         assert!(target(dir.to_str().unwrap()).is_err());
         assert!(target(dir.join("a.txt:stream.txt").to_str().unwrap()).is_err());
+        assert!(target(r"\\server\share\export.txt").is_err());
+        assert!(target(r"\\?\UNC\server\share\export.txt").is_err());
     }
 }
