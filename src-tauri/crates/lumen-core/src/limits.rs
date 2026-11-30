@@ -10,6 +10,11 @@ pub fn is_spend_limit(text: &str) -> bool {
     text.to_ascii_lowercase().contains(SPEND_LIMIT)
 }
 
+/// Claude can attach a subscription reset to its generic spending-limit message.
+pub fn is_model_spend_limit(text: &str) -> bool {
+    is_spend_limit(text) && !text.to_ascii_lowercase().contains("limit resets ")
+}
+
 pub fn is_rate_limit(text: &str) -> bool {
     let l = text.to_lowercase();
     // "429" only as a number of its own: "after 1429 ms" or a port 4290 is not a limit.
@@ -302,6 +307,15 @@ impl Limits {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn claude_spend_wording_with_subscription_reset_is_account_quota() {
+        let error = "You've hit your monthly spend limit · raise it at https://claude.ai/settings/usage?from=cc_cli_limit_message · your 5-hour limit resets 2:10pm (Europe/Rome)";
+        assert!(is_rate_limit(error));
+        assert!(!is_model_spend_limit(error));
+        assert!(stated_reset(error, crate::models::now()).is_some());
+        assert!(is_model_spend_limit("You've hit your monthly spend limit."));
+    }
     #[test]
     fn detects_and_parses() {
         assert!(is_rate_limit("Error 429: Too Many Requests"));

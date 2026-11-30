@@ -17,7 +17,17 @@ pub const EMERGENCY_TIERS: [&[&str]; 4] = [
 const GO: &str = "OpenCode Go · subscription";
 const FREE: &str = "OpenCode · free";
 const CREDIT: &str = "OpenCode · console credit";
-const EFFORTS: [&str; 7] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+const EFFORTS: [&str; 9] = [
+    "none",
+    "minimal",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max",
+    "ultra",
+    "ultrahigh",
+];
 
 async fn api(
     dir: Option<&Path>,
@@ -118,7 +128,13 @@ fn model_from(
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|variant| variant["id"].as_str())
+        .filter_map(|variant| variant["id"].as_str().or_else(|| variant.as_str()))
+        .chain(
+            v["variants"]
+                .as_object()
+                .into_iter()
+                .flat_map(|variants| variants.keys().map(String::as_str)),
+        )
         .filter(|id| EFFORTS.contains(id))
         .map(str::to_owned)
         .collect::<Vec<_>>();
@@ -319,6 +335,18 @@ mod tests {
         assert!(!ids.iter().any(|id| id.contains("openrouter")
             || id.contains("no-tools")
             || id.contains("disabled")));
+    }
+
+    #[test]
+    fn kimi_offers_catalog_variants_even_with_no_default_effort() {
+        let mut row = catalog()[0].clone();
+        row["variants"] = json!({"low":{},"high":{},"max":{}});
+        row["settings"] = Value::Null;
+        let model = model_from(&row, &Value::Null, None).unwrap();
+        assert!(model.default_effort.is_empty());
+        assert_eq!(crate::resolve_effort(&model, "xhigh"), "high");
+        assert_eq!(crate::resolve_effort(&model, "max"), "max");
+        assert_eq!(crate::router::model_tier(&model), 3);
     }
 
     #[test]

@@ -56,16 +56,15 @@ pub fn resume_at_reset(
         .ok_or("Invalid reset time")?;
     let account = crate::account(&core, retry["accountId"].as_str().ok_or("Missing account")?)?;
     core.limits.cool(&account.id, at);
-    if crate::adapter_contract::contract(&account.provider)
+    let native = crate::adapter_contract::contract(&account.provider)
         .native_resume
         .support
-        != crate::adapter_contract::Support::Available
-    {
-        return Err("This adapter cannot safely resume native work automatically".into());
+        == crate::adapter_contract::Support::Available
+        && turns::native_of(&output)
+            .is_some_and(|n| n.account == account.id && n.workspace == session.workspace);
+    if !native && retry["workspace"] != session.workspace {
+        return Err("The interrupted turn's workspace cannot be verified".into());
     }
-    turns::native_of(&output)
-        .filter(|n| n.account == account.id && n.workspace == session.workspace)
-        .ok_or("No matching native session was recorded; resume manually")?;
     let request = history
         .iter()
         .rev()
@@ -91,7 +90,7 @@ pub fn resume_at_reset(
     options.effort = retry["effort"].as_str().unwrap_or("").into();
     options.attachments.clear();
     options.audit_of = None;
-    options.resume_only = true;
+    options.resume_only = native;
     let (stop, mut cancelled) = watch::channel(false);
     {
         let mut jobs = core.jobs.lock().map_err(|_| "Jobs lock failed")?;
@@ -185,15 +184,14 @@ pub fn resume_at_reset(
 
 const CONTINUE_ELSEWHERE: &str = "Prosegui. The previous agent stopped on a quota limit. Continue the interrupted task from the recorded work and the current files; do not repeat steps that are already done, preserve existing changes and finish the requested deliverables, including the build if requested.";
 
-/// The user's explicit choice after a quota stop: a new turn on the equivalent model Lumen
-/// proposed on another account. It reads the conversation and the files as they are; nothing
-/// the stopped reply did is replayed.
+/// Start a new continuation with the route the user selected after a quota stop.
 #[crate::command]
 pub async fn continue_elsewhere(
     app: crate::host::EventHub,
     core: crate::CoreRef<'_>,
     id: String,
     message: String,
+    options: Option<RunOptions>,
 ) -> Result<Plan, String> {
     let core = core.inner().clone();
     let session = core.store.session(&id)?;
@@ -214,42 +212,34 @@ pub async fn continue_elsewhere(
     if !stopped {
         return Err("This reply did not stop on a quota, or it is already resuming".into());
     }
-    let proposal = output
-        .activity
-        .iter()
-        .rev()
-        .find(|a| a.kind == "quota-alternative")
-        .ok_or("No equivalent model was proposed for this reply")?;
-    let proposal: serde_json::Value =
-        serde_json::from_str(&proposal.text).map_err(|_| "Invalid proposed model")?;
-    let account = crate::account(
-        &core,
-        proposal["accountId"]
-            .as_str()
-            .ok_or("Missing proposed account")?,
-    )?;
-    // Proposed when the reply stopped; the account and its model must still qualify now.
-    let usage = crate::read_usage(&core)?;
-    if !turns::can_take_over(&core, &account, session.access_mode, &usage) {
-        return Err(
-            "The proposed account cannot take this task now; choose another model in the composer"
-                .into(),
-        );
-    }
-    let model = proposal["model"]
-        .as_str()
-        .ok_or("Missing proposed model")?
-        .to_owned();
-    if !crate::models_for(&core, &account, false, None)
-        .await?
-        .iter()
-        .any(|m| m.id == model)
-    {
-        return Err(
-            "The proposed model is no longer available; choose another model in the composer"
-                .into(),
-        );
-    }
+    let selection = if let Some(options) = options {
+        options
+    } else {
+        // Older clients send the model recorded on replies created before the chooser.
+        let proposal: serde_json::Value = serde_json::from_str(
+            &output
+                .activity
+                .iter()
+                .rev()
+                .find(|a| a.kind == "quota-alternative")
+                .ok_or("Choose a model or Lumen Auto to continue")?
+                .text,
+        )
+        .map_err(|_| "Invalid proposed model")?;
+        let account = crate::account(
+            &core,
+            proposal["accountId"]
+                .as_str()
+                .ok_or("Missing proposed account")?,
+        )?;
+        RunOptions {
+            mode: account.provider.id(),
+            account_id: Some(account.id),
+            model: proposal["model"].as_str().map(str::to_owned),
+            effort: proposal["effort"].as_str().unwrap_or("").into(),
+            ..Default::default()
+        }
+    };
     let request = history
         .iter()
         .rev()
@@ -269,10 +259,28 @@ pub async fn continue_elsewhere(
             "Conversation permissions changed since the interrupted turn; continue manually".into(),
         );
     }
-    options.mode = account.provider.id();
-    options.account_id = Some(account.id);
-    options.model = Some(model);
-    options.effort = proposal["effort"].as_str().unwrap_or("").into();
+    if selection.mode != "auto" {
+        let account = crate::account(
+            &core,
+            selection.account_id.as_deref().ok_or("Choose an account")?,
+        )?;
+        if account.provider.id() != selection.mode
+            || selection.model.as_deref().is_none_or(str::is_empty)
+            || !turns::can_take_over(
+                &core,
+                &account,
+                session.access_mode,
+                &crate::read_usage(&core)?,
+            )
+        {
+            return Err("This account or model cannot take over the task now. Choose another model or Lumen Auto.".into());
+        }
+    }
+    options.mode = selection.mode;
+    options.account_id = selection.account_id;
+    options.model = selection.model;
+    options.effort = selection.effort;
+    options.auto_policy = selection.auto_policy;
     options.attachments.clear();
     options.audit_of = None;
     options.resume_only = false;
@@ -289,6 +297,28 @@ pub async fn continue_elsewhere(
 }
 
 pub(crate) fn restore(app: crate::host::EventHub, core: &Arc<Core>) {
+    let now = now();
+    match core.store.recent_quota_resets(now - 7 * 24 * 3_600_000) {
+        Ok(rows) => {
+            for activity in rows
+                .iter()
+                .filter_map(|row| serde_json::from_str::<Vec<Activity>>(row).ok())
+                .flatten()
+                .filter(|activity| activity.kind == "quota-reset")
+            {
+                if let Ok(reset) = serde_json::from_str::<serde_json::Value>(&activity.text) {
+                    if let (Some(account), Some(at)) =
+                        (reset["accountId"].as_str(), reset["at"].as_i64())
+                    {
+                        if at > now {
+                            core.limits.cool(account, at);
+                        }
+                    }
+                }
+            }
+        }
+        Err(error) => eprintln!("Could not restore recent quota cooldowns: {error}"),
+    }
     let schedules = core.store.quota_schedules().unwrap_or_else(|error| {
         eprintln!("Lumen: scheduled continuations could not be read: {error}");
         Vec::new()

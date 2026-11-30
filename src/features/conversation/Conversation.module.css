@@ -98,6 +98,7 @@
   margin: var(--space-2) 0 0 var(--space-4);
   white-space: pre-wrap;
   line-height: var(--leading-body);
+  overflow-wrap: anywhere;
 }
 .current {
   min-width: 0;

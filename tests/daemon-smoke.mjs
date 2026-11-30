@@ -234,6 +234,7 @@ console.log(spawnSync(process.execPath,['ipc-probe.mjs','nested'],{encoding:'utf
       }
       const { id } = await client.call('create_session', { workspace: folder });
       const handoff = scenario === 'HANDOFF';
+      if (handoff) await client.call('set_session_access_mode', { id, mode: accessMode });
       await client.call('send_message', {
         id,
         text: `AUTOPILOT_FIXTURE_${scenario}`,
@@ -241,7 +242,18 @@ console.log(spawnSync(process.execPath,['ipc-probe.mjs','nested'],{encoding:'utf
           ? { mode: 'claude', accountId: quotaHandoff.id, model: 'sonnet', effort: 'low', accessMode }
           : { mode: 'gpt', model: 'gpt-luna-fixture', effort: 'low', accessMode, attachments },
       });
-      if (handoff || scenario === 'DECISION') {
+      if (handoff) {
+        for (let i = 0; i < 200 && !(await client.call('__status')).idle; i++) await sleep(100);
+        const stopped = (await client.call('get_messages', { id })).at(-1);
+        const quota = JSON.parse(stopped.activity.find((a) => a.kind === 'quota-stop').text);
+        assert.equal(quota.provider, 'claude');
+        assert.equal(quota.accountId, quotaHandoff.id);
+        assert.equal(quota.reason, 'paused');
+        assert.ok(stopped.activity.some((a) => a.kind === 'quota-reset' && !JSON.parse(a.text).estimated));
+        assert.equal((await client.call('provider_health')).find((h) => h.accountId === quotaHandoff.id).state, 'cooldown');
+        await client.call('continue_elsewhere', { id, message: stopped.id, options: { mode: 'gpt', accountId: codex.id, model: 'gpt-luna-fixture', effort: 'low' } });
+      }
+      if (scenario === 'DECISION') {
         let question;
         for (let i = 0; i < 200 && !question; i++) {
           question = (await client.call('pending_questions')).at(-1);
@@ -250,7 +262,7 @@ console.log(spawnSync(process.execPath,['ipc-probe.mjs','nested'],{encoding:'utf
         assert(question, 'Autopilot waits for the structured answer');
         await client.call('answer_question', {
           id: question,
-          answers: handoff ? { switch: ['Continue'] } : { priority: ['Quality'] },
+          answers: { priority: ['Quality'] },
         });
       }
       for (let i = 0; i < 200 && !(await client.call('__status')).idle; i++) await sleep(100);
@@ -259,14 +271,6 @@ console.log(spawnSync(process.execPath,['ipc-probe.mjs','nested'],{encoding:'utf
       );
       assert.equal(session?.status, status, `${scenario} ${accessMode}`);
       const response = (await client.call('get_messages', { id })).at(-1);
-      if (handoff) {
-        // The switch question carries its facts, so the client can word it in the user's language.
-        const asked = JSON.parse(response.activity.find((a) => a.kind === 'interaction').text);
-        assert.equal(asked.kind, 'quota-fallback');
-        assert.equal(asked.quota.provider, 'claude');
-        assert.equal(asked.quota.account, quotaHandoff.name);
-        assert.equal(typeof asked.quota.model, 'string');
-      }
       const stop = { INCOMPLETE: 'stalled', UNCONFIRMED: 'stalled', LOOP: 'stalled', LIMIT: 'limit', BLOCKED: 'blocked' }[scenario];
       const stops = response.activity.filter((a) => a.kind === 'autopilot-stopped').map((a) => JSON.parse(a.text).reason);
       assert.deepEqual(stops, stop ? [stop] : [], `${scenario} stop reason`);
@@ -495,15 +499,14 @@ console.log(spawnSync(process.execPath,['ipc-probe.mjs','nested'],{encoding:'utf
     const stated = new Date(elsewhereReset.at);
     assert.deepEqual([stated.getHours(), stated.getMinutes()], [13, 18], 'the reset is the stated 1:18 PM, local time');
     assert.ok(elsewhereReset.at > Date.now());
-    const proposal = activity('quota-alternative');
-    assert.equal(proposal.provider, 'claude');
-    assert.notEqual(proposal.accountId, elsewhereCodex.id);
-    // Narrower permissions since the stop: nothing starts, and the proposal stays for later.
+    const next = { id: elsewhere.id, message: elsewhereReply.id, options: { mode: 'claude', accountId: claude.id, model: 'sonnet', effort: 'medium' } };
+    await assert.rejects(client.call('continue_elsewhere', { ...next, options: { mode: 'gpt', accountId: elsewhereCodex.id, model: 'gpt-fixture', effort: 'low' } }), /cannot take over/);
+    // Narrower permissions since the stop: nothing starts.
     await client.call('set_session_access_mode', { id: elsewhere.id, mode: 'read-only' });
-    await assert.rejects(client.call('continue_elsewhere', { id: elsewhere.id, message: elsewhereReply.id }), /permissions changed/);
+    await assert.rejects(client.call('continue_elsewhere', next), /permissions changed/);
     assert.equal((await client.call('get_messages', { id: elsewhere.id })).at(-1).id, elsewhereReply.id);
     await client.call('set_session_access_mode', { id: elsewhere.id, mode: 'autopilot' });
-    await client.call('continue_elsewhere', { id: elsewhere.id, message: elsewhereReply.id });
+    await client.call('continue_elsewhere', next);
     const continued = await elsewhereStatus('completed');
     assert.equal(await read(continued.workspace, 'elsewhere-effect.txt'), 'once');
     assert.equal(await read(continued.workspace, 'elsewhere-finished.txt'), 'claude');
@@ -511,8 +514,7 @@ console.log(spawnSync(process.execPath,['ipc-probe.mjs','nested'],{encoding:'utf
     assert.equal(after.find((m) => m.id === elsewhereReply.id).text, 'Recorded the Codex half.');
     assert.match(after.at(-1).text, /Finished on Claude/);
     assert.equal(stopped.workspace, continued.workspace);
-    // The proposal belongs to the stopped reply only.
-    await assert.rejects(client.call('continue_elsewhere', { id: elsewhere.id, message: elsewhereReply.id }), /latest interrupted reply/);
+    await assert.rejects(client.call('continue_elsewhere', next), /latest interrupted reply/);
     // Its cooldown would steer the routing checks below.
     await client.call('remove_account', { id: elsewhereCodex.id });
 

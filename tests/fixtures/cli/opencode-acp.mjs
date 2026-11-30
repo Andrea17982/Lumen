@@ -198,6 +198,14 @@ async function prompt(v) {
     return;
   }
   if (mode.includes('OPENCODE_GRAPH')) {
+    text('I am locating the definition in the code graph.');
+    update({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'graph-fixture',
+      title: 'Find definition in the code graph',
+      kind: 'search',
+      status: 'completed',
+    });
     const r = await mcp(
       servers.find((s) => s.name === 'lumen_graph'),
       'file_outline',

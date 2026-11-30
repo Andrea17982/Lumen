@@ -93,6 +93,15 @@ impl Store {
             rows.collect()
         })
     }
+    pub(crate) fn recent_quota_resets(&self, since: i64) -> Result<Vec<String>, String> {
+        self.with(|c| {
+            let mut q = c.prepare(
+                "SELECT activity FROM messages WHERE role='assistant' AND created_at>=?1 AND activity LIKE '%\"quota-reset\"%'",
+            )?;
+            let rows = q.query_map([since], |r| r.get(0))?;
+            rows.collect()
+        })
+    }
     pub fn save_routine(&self, r: &crate::routines::Routine, options: &str) -> Result<(), String> {
         self.with(|c| {
             c.execute(

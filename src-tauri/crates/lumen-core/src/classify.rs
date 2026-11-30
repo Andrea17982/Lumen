@@ -117,31 +117,55 @@ pub fn previous(messages: &[Message]) -> Option<Verdict> {
 pub fn follow_up(previous: Option<Verdict>, request: &str) -> Option<Verdict> {
     let prev = previous?;
     let text = request.trim();
-    if text.chars().count() > FOLLOW_UP_CHARS || text.contains('\n') || text.contains("```") {
+    let command = text.trim_end_matches(['.', '!']).to_lowercase();
+    let quota_handoff = [
+        "finiti i token",
+        "finito i token",
+        "esaurito i token",
+        "esauriti i token",
+        "quota",
+        "ran out",
+        "out of tokens",
+    ]
+    .iter()
+    .any(|phrase| command.contains(phrase))
+        && [
+            "prosegui", "continua", "concludi", "riprendi", "continue", "resume", "finish",
+        ]
+        .iter()
+        .any(|word| {
+            command
+                .split(|c: char| !c.is_alphabetic())
+                .any(|w| w == *word)
+        });
+    if (!quota_handoff && text.chars().count() > FOLLOW_UP_CHARS)
+        || text.contains("```")
+        || text.contains('\n')
+    {
         return None;
     }
-    let command = text.trim_end_matches(['.', '!']).to_lowercase();
-    let continuation = [
-        "procedi",
-        "prosegui",
-        "prosegui pure",
-        "continua",
-        "riprendi",
-        "proceed",
-        "continue",
-        "resume",
-        "go on",
-        "go ahead",
-        "ok fallo",
-        "fallo",
-        "fix it",
-        "correggilo",
-        "implement the approved plan",
-        "applica il piano",
-        "procedi con il piano approvato",
-        "procedi secondo il piano approvato",
-    ]
-    .contains(&command.as_str())
+    let continuation = quota_handoff
+        || [
+            "procedi",
+            "prosegui",
+            "prosegui pure",
+            "continua",
+            "riprendi",
+            "proceed",
+            "continue",
+            "resume",
+            "go on",
+            "go ahead",
+            "ok fallo",
+            "fallo",
+            "fix it",
+            "correggilo",
+            "implement the approved plan",
+            "applica il piano",
+            "procedi con il piano approvato",
+            "procedi secondo il piano approvato",
+        ]
+        .contains(&command.as_str())
         || [
             "procedi con il punto ",
             "continua dal punto ",
@@ -442,6 +466,9 @@ mod tests {
         reply.activity[0].text = "codex · GPT-6-Luna · low".into();
         chat.push(reply);
         let verdict = follow_up(previous(&chat), "Prosegui.").unwrap();
+        assert_eq!((verdict.task.tier, verdict.task.effort), (2, 2));
+        let handoff = "Sia Claude che ChatGPT hanno finito i token, esamina cos’hanno fatto finora e concludi il lavoro.";
+        let verdict = follow_up(previous(&chat), handoff).unwrap();
         assert_eq!((verdict.task.tier, verdict.task.effort), (2, 2));
         chat.push(user("Translate hello to Italian"));
         assert_eq!(previous(&chat).unwrap().task.tier, 0);

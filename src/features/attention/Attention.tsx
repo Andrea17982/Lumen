@@ -7,7 +7,6 @@ import type { Locale } from '../../i18n';
 import { isSessionActive, type Session } from '../../protocol/types';
 import { useSyncClient, useSyncState } from '../../sync/react';
 import { openQuestions, recovery, shown, visibleText, type Recovery } from './requests';
-import { elsewhereLabel } from './quota';
 import { ApprovalCard } from './ApprovalCard';
 import { QuestionCard } from './QuestionCard';
 import s from './Attention.module.css';
@@ -18,7 +17,7 @@ const EMPTY: never[] = [];
  * What the agent is waiting for in this session: Gatekeeper approvals and native questions.
  * Sits above the composer; nothing here decides anything without the user's action.
  */
-export function Attention({ session }: { session: Session }) {
+export function Attention({ session, choosing, onChoose }: { session: Session; choosing?: boolean; onChoose?: (message: string) => void }) {
   const t = useT();
   const sync = useSyncClient();
   const approvals = useSyncState((st) => st.approvals[session.id]);
@@ -47,7 +46,7 @@ export function Attention({ session }: { session: Session }) {
     return () => clearInterval(id);
   }, [counting]);
 
-  if (!approvals?.error && visible.length === 0 && questions.length === 0 && !stopped) return null;
+  if (!approvals?.error && visible.length === 0 && questions.length === 0 && (!stopped || choosing)) return null;
   return (
     <section className={s.attention} aria-label={t.attention.label}>
       {approvals?.error && (
@@ -74,7 +73,7 @@ export function Attention({ session }: { session: Session }) {
         />
       ))}
       {/* A new key per offer: the one-press latch of one action never disables the next one. */}
-      {stopped && <RecoveryCard key={stopped.kind === 'quota' ? `quota:${stopped.messageId}` : stopped.kind === 'scheduled' ? `scheduled:${stopped.at}` : stopped.kind} recovery={stopped} session={session} />}
+      {stopped && !choosing && <RecoveryCard key={stopped.kind === 'quota' ? `quota:${stopped.messageId}` : stopped.kind === 'scheduled' ? `scheduled:${stopped.at}` : stopped.kind} recovery={stopped} session={session} onChoose={onChoose} />}
     </section>
   );
 }
@@ -85,7 +84,7 @@ function when(locale: Locale, ms: number) {
 }
 
 /** After a reply stopped: resume once at the quota reset on request, or say nothing continued. */
-function RecoveryCard({ recovery, session }: { recovery: Recovery; session: Session }) {
+function RecoveryCard({ recovery, session, onChoose }: { recovery: Recovery; session: Session; onChoose?: (message: string) => void }) {
   const t = useT();
   const locale = useLocale();
   const sync = useSyncClient();
@@ -128,20 +127,15 @@ function RecoveryCard({ recovery, session }: { recovery: Recovery; session: Sess
                 {(recovery.resume.estimated ? t.recovery.quotaResetEstimated : t.recovery.quotaReset)(when(locale, recovery.resume.at))}
               </Button>
             )}
-            {recovery.elsewhere && (
-              <Button variant={recovery.resume ? 'secondary' : 'primary'} aria-describedby={`${help}-elsewhere`} isDisabled={working || blocked} onPress={() => run('continue_elsewhere', { id: session.id, message: recovery.messageId })}>
-                {elsewhereLabel(t, recovery.elsewhere)}
+            {onChoose && (
+              <Button variant={recovery.resume ? 'secondary' : 'primary'} isDisabled={working || blocked} onPress={() => onChoose(recovery.messageId)}>
+                {t.recovery.chooseModel}
               </Button>
             )}
           </div>
           {recovery.resume && (
             <p id={`${help}-resume`} className={s.meta}>
               {t.recovery.quotaHelp}
-            </p>
-          )}
-          {recovery.elsewhere && (
-            <p id={`${help}-elsewhere`} className={s.meta}>
-              {recovery.elsewhere.weaker ? `${t.recovery.elsewhereHelp} ${t.recovery.elsewhereWeaker}` : t.recovery.elsewhereHelp}
             </p>
           )}
         </>

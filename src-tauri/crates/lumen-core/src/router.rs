@@ -729,6 +729,9 @@ pub fn review_partner<'a>(accounts: &'a [Account], writer: &Account) -> Option<&
 }
 /// Model class: fast, balanced, flagship, frontier. Unknown named models are balanced.
 pub fn model_tier(m: &ModelInfo) -> i32 {
+    if let Some(tier) = crate::opencode::tier_of_model(&m.id) {
+        return tier;
+    }
     let name = format!("{} {}", m.resolved_model(), m.name).to_lowercase();
     let belongs_to = |families: &[&str]| {
         name.split(|c: char| !c.is_alphanumeric())

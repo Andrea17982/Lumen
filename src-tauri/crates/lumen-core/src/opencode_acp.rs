@@ -101,10 +101,12 @@ pub(crate) fn servers(input: &Invocation<'_>) -> Result<Vec<Value>, String> {
             json!({"command":exe,"args":["--lumen-browser-mcp"]}),
         );
     }
-    configs.insert(
-        "lumen_graph".into(),
-        json!({"command":exe,"args":[crate::graph_mcp::FLAG,data,input.workspace]}),
-    );
+    if providers::graph_enabled(data) {
+        configs.insert(
+            crate::graph_mcp::SERVER.into(),
+            json!({"command":exe,"args":[crate::graph_mcp::FLAG,data,input.workspace]}),
+        );
+    }
     let mut inherited = crate::proc::command(&exe);
     browser.env(&mut inherited);
     if let Some(env) = browser.code_env() {
@@ -254,11 +256,17 @@ impl Client {
                 if v.get("error").is_some() {
                     let raw = v["error"].to_string();
                     if crate::limits::is_rate_limit(&raw) {
-                        let secs = ((crate::limits::unlock_at(&raw, now()) - now()).max(1000)
-                            / 1000)
-                            .max(1);
+                        let current = now();
+                        let timing = crate::limits::stated_reset(&raw, current)
+                            .map(|at| {
+                                format!(
+                                    " Try again in {} seconds.",
+                                    (at - current).max(1000) / 1000
+                                )
+                            })
+                            .unwrap_or_default();
                         return Err(format!(
-                            "{}OpenCode quota exhausted. Try again in {secs} seconds.",
+                            "{}OpenCode quota exhausted.{timing}",
                             crate::limits::RATE_LIMIT
                         ));
                     }
@@ -295,6 +303,9 @@ impl Client {
                         }
                     }
                     "tool_call" | "tool_call_update" => {
+                        if u["sessionUpdate"] == "tool_call" {
+                            providers::move_progress(text, emit);
+                        }
                         let id = u["toolCallId"].as_str().unwrap_or("tool");
                         let done = ["completed", "failed"].iter().any(|s| u["status"] == *s);
                         emit(Activity {

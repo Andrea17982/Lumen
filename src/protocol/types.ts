@@ -88,6 +88,7 @@ export interface AccountUsage {
 
 export interface ModelInfo {
   id: string;
+  resolvedId?: string;
   name: string;
   description: string;
   efforts: string[];
