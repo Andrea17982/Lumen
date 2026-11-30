@@ -377,8 +377,8 @@ pub async fn codex_turn(
         c.args(args);
     }
     crate::execution::signal(&mut emit, "spawn-start");
-    let mut child = c
-        .spawn()
+    // The job owns the app-server's sandbox and command processes, so Stop leaves no orphans.
+    let mut child = crate::proc::ServiceChild::spawn(c)
         .map_err(|e| format!("unavailable: cannot start Codex: {e}"))?;
     crate::execution::signal(&mut emit, "process-started");
     if let Some(pid) = child.id() {
@@ -425,7 +425,7 @@ pub async fn codex_turn(
     }
     drop(wire);
     drop(deliver);
-    providers::terminate(&mut child).await;
+    let _ = child.finish(false).await;
     writing.abort();
     outcome
 }

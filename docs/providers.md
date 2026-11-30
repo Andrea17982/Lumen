@@ -49,6 +49,21 @@ CODEX_HOME='/path/to/lumen/accounts/<uuid>' codex login
 - A profile change applies from the next action.
 - Questions, clarified requirements and past approvals never raise the profile.
 - Native provider and organization policies still apply.
+- **Processes Lumen starts cannot drive Lumen.** The service refuses every connection from a process it started, at any depth: an agent CLI, a command it ran, a check. So an agent cannot approve its own requests, send messages or stop the service. On Windows this is the service's job object; on macOS and Linux its process tree and the process groups it creates. A process of the same user started outside Lumen is not covered, and neither is one that leaves the tree through a system service such as Task Scheduler or on purpose (a new session on macOS and Linux).
+- **Stop ends the whole process tree.** Every agent CLI and check runs in a job (Windows) or process group of its own, so Stop and the end of a turn also end the descendants whose parent already exited.
+- **Repository Git configuration is not executable permission.** Lumen's own Git calls (checkpoints, diffs, task commits) disable the repository's fsmonitor, pager, hooks, external diff and textconv commands. Claude's automatically approved read-only Git commands in Read only and File edits use the same restrictions; other commands still require the profile's approval. Filter drivers (`filter.*`, as used by Git LFS) still run when Lumen stages files, so a repository whose configuration defines one runs it.
+
+### Project configuration in restricted profiles
+
+A repository can carry its own agent configuration. In Read only, Ask first and File edits Lumen keeps it from widening the profile where the official CLI allows it, and says so where it does not. The reply shows a note when such configuration is present.
+
+| Adapter | What the project's configuration can still do |
+| --- | --- |
+| Claude Code | Nothing beyond instructions. Read only and File edits run with `--restricted`; Ask first runs with `--setting-sources user`, and Lumen passes the `CLAUDE.md`, `.claude/CLAUDE.md` and `CLAUDE.local.md` files from the root down to the folder (`@` imports are not expanded). Autopilot applies the project's settings. |
+| Codex | Nothing: `.codex/config.toml` loads only for a project trusted in the account, and Lumen never marks one trusted. Sandbox and approvals are set for each turn. |
+| OpenCode | `opencode.json`, its MCP servers and `.opencode/plugins` load in every profile, and plugins run code when the session starts. Lumen's session rules still decide each tool call. There is no official switch, and Lumen does not rewrite your global OpenCode configuration. |
+| Antigravity | Workspace hooks in `.agents/hooks.json` run in every profile; the CLI documents no switch. |
+| Cursor CLI, Factory Droid | The native profile applies, including the project's configuration. |
 
 ## Adapter capabilities
 
@@ -74,7 +89,7 @@ Lumen discovers MCP servers, skills and Claude plugin components in standard pro
 - **stdio MCP** goes through a local relay. **Streamable HTTP MCP** uses the official Rust SDK. Headers are never forwarded through redirects.
 - **Codex account gateway.** Through direct RPC, another provider can call tools that belong to a Codex account, without starting a GPT turn.
 - **Consent.** MCP elicitation is answered in Lumen and expires on Stop. Answers are never saved as chat requirements.
-- **Restricted profiles.** Read only and File edits see only the filtered gateway. A destructive tool never enters a read-only catalog.
+- **Restricted profiles.** Read only and File edits see only the filtered gateway. External MCP tools are hidden there: a server's `readOnlyHint` is advisory metadata, never a permission grant. Ask first shows the tool name and its exact arguments before the decision.
 - Auto never transfers Claude connector authorizations to another provider.
 
 Not supported:

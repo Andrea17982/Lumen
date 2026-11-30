@@ -70,7 +70,7 @@ A large Auto task that writes files runs in the conversation's own worktree. Sma
 - **After Publish**, Lumen checks the pull request every minute.
   - Failed CI and change requests from people with write access come back as a correction turn. CI logs and review text are passed as data, not instructions.
   - Lumen stops after three rounds or after a correction that produces no commit.
-  - It merges once all checks are green. When branch protection blocks the merge, it enables GitHub auto-merge instead.
+  - Lumen pushes its corrections to the pull request branch on its own, but never merges on its own, in any permission mode. Once all checks are green and no change is requested, the bar shows **Ready to merge** and **Merge**. Merge asks for confirmation and merges exactly the commit whose checks passed; when branch protection blocks the merge, it enables GitHub auto-merge for that commit instead. If the pull request changed in the meantime, Lumen checks it again first.
 
 Publish needs an `origin` remote and a signed-in GitHub CLI.
 

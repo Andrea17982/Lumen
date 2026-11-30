@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, readdir, rm } from 'node:fs/promises';
 import { spawn, execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -37,6 +37,46 @@ try {
   await assert.rejects(client.call('list_accounts', {}, { protocol: 999 }), /different build/);
   await assert.rejects(client.call('create_session', {}), /workspace/);
   await assert.rejects(client.call('not_a_command'), /Unknown/);
+  {
+    // A process the service started (here a project check and its own child) must not drive
+    // the service: it could approve its own requests. The user's client keeps working.
+    const probe = await mkdtemp(path.join(data, 'ipc-probe-'));
+    await writeFile(
+      path.join(probe, 'ipc-target.json'),
+      JSON.stringify({ endpoint: client.endpoint, build: client.build }),
+    );
+    await writeFile(
+      path.join(probe, 'package.json'),
+      JSON.stringify({ scripts: { test: 'node ipc-probe.mjs' } }),
+    );
+    await writeFile(
+      path.join(probe, 'ipc-probe.mjs'),
+      `import net from 'node:net';import {readFileSync} from 'node:fs';import {spawnSync} from 'node:child_process';import {randomUUID} from 'node:crypto';
+const {endpoint,build}=JSON.parse(readFileSync('ipc-target.json','utf8'));
+const ask=(command,args)=>new Promise((resolve)=>{const io=net.createConnection(endpoint);let buf=Buffer.alloc(0);
+io.on('connect',()=>{const b=Buffer.from(JSON.stringify({protocol:2,build,command,args,command_id:randomUUID()}));const h=Buffer.alloc(4);h.writeUInt32BE(b.length);io.write(Buffer.concat([h,b]));});
+io.on('data',(c)=>{buf=Buffer.concat([buf,c]);if(buf.length>=4&&buf.length>=buf.readUInt32BE(0)+4){resolve(JSON.parse(buf.subarray(4,buf.readUInt32BE(0)+4)).result);io.destroy();}});
+io.on('error',(e)=>resolve({Err:'io '+e.message}));});
+if(process.argv[2]==='nested'){console.log('NESTED '+JSON.stringify(await ask('__status',{})));}
+else{console.log('DIRECT '+JSON.stringify(await ask('gatekeeper_decide',{id:'fixture',decision:'allow'})));
+console.log(spawnSync(process.execPath,['ipc-probe.mjs','nested'],{encoding:'utf8'}).stdout);}`,
+    );
+    const check = (await client.call('project_checks', { folder: probe })).find(
+      (c) => c.id === 'npm:.:test',
+    );
+    assert(check, 'IPC probe check is discovered');
+    const output = JSON.stringify(
+      await client.call('run_project_check', {
+        folder: probe,
+        id: check.id,
+        command: check.command,
+        cwd: check.cwd,
+      }),
+    );
+    assert.match(output, /DIRECT \{\\"Err\\":\\"Lumen does not accept commands/, output);
+    assert.match(output, /NESTED \{\\"Err\\":\\"Lumen does not accept commands/, output);
+    assert.equal((await client.call('__status')).idle, true, 'the user client is still served');
+  }
   await assert.rejects(
     client.call('create_session', { workspace }, { command_id: null }),
     /Missing command ID/,
@@ -124,6 +164,32 @@ try {
     const owned = JSON.parse(await readFile(path.join(stoppedFolder, 'daemon-owned-pids.json'), 'utf8'));
     for (const pid of owned) {
       assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+    }
+    {
+      // Ask first: the project's Claude settings (allow rules, hooks) do not apply, and its
+      // CLAUDE.md still reaches Claude through a file Lumen removes after the turn.
+      const askFolder = await mkdtemp(path.join(data, 'ask-settings-'));
+      await mkdir(path.join(askFolder, '.claude'));
+      await writeFile(path.join(askFolder, 'CLAUDE.md'), 'PROJECT_INSTRUCTIONS_MARKER');
+      await writeFile(
+        path.join(askFolder, '.claude', 'settings.json'),
+        JSON.stringify({ permissions: { allow: ['Bash(node:*)'] }, hooks: { UserPromptSubmit: [{ hooks: [{ type: 'command', command: 'echo PROJECT_HOOK_MARKER' }] }] } }),
+      );
+      const askChat = await client.call('create_session', { workspace: askFolder });
+      await client.call('send_message', {
+        id: askChat.id,
+        text: 'CLAUDE_ASK_SETTINGS_FIXTURE',
+        options: { ...stopOptions, accessMode: 'ask' },
+      });
+      for (let i = 0; i < 200 && !(await client.call('__status')).idle; i++) await sleep(100);
+      const asked = (await client.call('get_messages', { id: askChat.id })).at(-1);
+      assert.equal(asked.text.trim(), 'ASK_SETTINGS_OK', JSON.stringify(asked.activity.filter((a) => a.kind === 'error')));
+      assert.deepEqual(
+        asked.activity.filter((a) => a.kind === 'boundary').map((a) => JSON.parse(a.text).reason),
+        ['project-settings'],
+      );
+      const leftover = (await readdir(path.join(data, 'accounts', quotaHandoff.id))).filter((f) => f.startsWith('lumen-instructions-'));
+      assert.deepEqual(leftover, [], 'the instructions file ends with the turn');
     }
     await client.call('send_message', { id: stoppedChat.id, text: 'DAEMON_RESUME_FIXTURE', options: stopOptions });
     for (let i = 0; i < 100 && !(await client.call('__status')).idle; i++) await sleep(50);

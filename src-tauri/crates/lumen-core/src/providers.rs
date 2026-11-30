@@ -534,12 +534,93 @@ async fn configuration_lease(
     };
     tokio::select! {biased;_=cancel.changed()=>Err("Cancelled".into()),guard=lock.lock_owned()=>Ok(guard)}
 }
+/// Project configuration that runs code whatever the permission profile, because the official
+/// CLI offers no switch to leave it out (see `adapter_contract`): OpenCode plugins and MCP
+/// servers, Antigravity workspace hooks. The reply says so instead of implying containment.
+fn project_code(provider: &Provider, workspace: &Path) -> Option<&'static str> {
+    match provider {
+        Provider::Opencode => workspace
+            .ancestors()
+            .any(|folder| {
+                let plugins = std::fs::read_dir(folder.join(".opencode").join("plugins"))
+                    .is_ok_and(|mut entries| entries.next().is_some());
+                plugins
+                    || [
+                        "opencode.json",
+                        "opencode.jsonc",
+                        ".opencode/opencode.json",
+                        ".opencode/opencode.jsonc",
+                    ]
+                    .iter()
+                    .any(|name| {
+                        std::fs::read_to_string(folder.join(name)).is_ok_and(|text| {
+                            ["\"plugin", "\"mcp\""].iter().any(|key| text.contains(key))
+                        })
+                    })
+            })
+            .then_some("opencode-project-code"),
+        Provider::Antigravity => workspace
+            .join(".agents")
+            .join("hooks.json")
+            .is_file()
+            .then_some("antigravity-hooks"),
+        _ => None,
+    }
+}
+#[cfg(test)]
+mod project_code_tests {
+    use super::*;
+    #[test]
+    fn only_configuration_that_runs_code_is_reported() {
+        let root =
+            std::env::temp_dir().join(format!("lumen-project-code-{}", uuid::Uuid::new_v4()));
+        let app = root.join("app");
+        std::fs::create_dir_all(&app).unwrap();
+        assert_eq!(project_code(&Provider::Opencode, &app), None);
+        std::fs::write(root.join("opencode.json"), r#"{"model":"x"}"#).unwrap();
+        assert_eq!(project_code(&Provider::Opencode, &app), None);
+        std::fs::write(root.join("opencode.json"), r#"{"mcp":{"x":{}}}"#).unwrap();
+        assert_eq!(
+            project_code(&Provider::Opencode, &app),
+            Some("opencode-project-code")
+        );
+        std::fs::remove_file(root.join("opencode.json")).unwrap();
+        std::fs::create_dir_all(app.join(".opencode").join("plugins")).unwrap();
+        assert_eq!(
+            project_code(&Provider::Opencode, &app),
+            None,
+            "an empty folder loads nothing"
+        );
+        std::fs::write(app.join(".opencode").join("plugins").join("p.js"), "").unwrap();
+        assert_eq!(
+            project_code(&Provider::Opencode, &app),
+            Some("opencode-project-code")
+        );
+        assert_eq!(project_code(&Provider::Antigravity, &app), None);
+        std::fs::create_dir_all(app.join(".agents")).unwrap();
+        std::fs::write(app.join(".agents").join("hooks.json"), "{}").unwrap();
+        assert_eq!(
+            project_code(&Provider::Antigravity, &app),
+            Some("antigravity-hooks")
+        );
+        assert_eq!(project_code(&Provider::Claude, &app), None);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
 async fn execute_inner(
     input: Invocation<'_>,
     images: &[PathBuf],
     cancel: watch::Receiver<bool>,
-    emit: impl FnMut(Activity) + Send,
+    mut emit: impl FnMut(Activity) + Send,
 ) -> Result<String, String> {
+    if input.access != AccessMode::Autopilot {
+        if let Some(reason) = project_code(&input.account.provider, input.workspace) {
+            emit(Activity {
+                kind: "boundary".into(),
+                text: serde_json::json!({ "reason": reason }).to_string(),
+            });
+        }
+    }
     if input.account.provider == Provider::Opencode {
         return crate::opencode_acp::execute(input, cancel, emit).await;
     }
@@ -1206,8 +1287,8 @@ pub(crate) async fn run_command(
         return Err("Cancelled".into());
     }
     crate::execution::signal(&mut emit, "spawn-start");
-    let mut child = c
-        .spawn()
+    // The job owns every descendant, so Stop and the end of the turn leave no orphans.
+    let mut child = crate::proc::ServiceChild::spawn(c)
         .map_err(|e| format!("Cannot start {}: {e}", p.binary()))?;
     crate::execution::signal(&mut emit, "process-started");
     // Callers that must outlive the app (Orchestra recovery) record the process.
@@ -1273,7 +1354,7 @@ pub(crate) async fn run_command(
         }Ok(())
     }.await;
     if let Err(e) = read_result {
-        terminate(&mut child).await;
+        let _ = child.finish(false).await;
         writer.abort();
         diagnostics.abort();
         return Err(e);
@@ -1281,7 +1362,9 @@ pub(crate) async fn run_command(
     let (written, input) = writer.await.map_err(|e| e.to_string())?;
     drop(input);
     written.map_err(|e| e.to_string())?;
-    let status = tokio::select! { biased; _=cancel.changed()=>{terminate(&mut child).await;diagnostics.abort();return Err("Cancelled".into());}, r=child.wait()=>r.map_err(|e|e.to_string())? };
+    let status = tokio::select! { biased; _=cancel.changed()=>{let _ = child.finish(false).await;diagnostics.abort();return Err("Cancelled".into());}, r=child.wait()=>r? };
+    // Descendants the CLI left running end with its turn.
+    let _ = child.finish(true).await;
     let stderr_tail = diagnostics.await.unwrap_or_default();
     if let Some(e) = error {
         if crate::limits::is_rate_limit(&e) {
@@ -1648,6 +1731,99 @@ mod tests {
         .unwrap();
         assert_eq!(result.unwrap_err(), "Cancelled");
         signal.await.unwrap();
+    }
+    /// A CLI whose intermediate process leaves a detached grandchild and exits: the grandchild's
+    /// parent no longer exists, so only the turn's job can still reach it.
+    #[cfg(windows)]
+    fn orphaning_cli(file: &std::path::Path, stay: bool) -> Command {
+        let grandchild = format!(
+            "const g=require('child_process').spawn(process.execPath,['-e','setInterval(()=>{{}},1000)'],{{detached:true,stdio:'ignore'}});g.unref();require('fs').writeFileSync({},String(g.pid));",
+            serde_json::to_string(&file.to_string_lossy()).unwrap()
+        );
+        let root = format!(
+            "const m=require('child_process').spawn(process.execPath,['-e',{}],{{stdio:'ignore'}});m.on('exit',()=>{{console.log(JSON.stringify({{event:'result',result:{{status:'SUCCESS',response:'done'}}}}));{}}});process.stdin.resume();process.stdin.on('end',()=>{{}});",
+            serde_json::to_string(&grandchild).unwrap(),
+            if stay { "setInterval(()=>{},1000);" } else { "process.stdin.destroy();" }
+        );
+        let mut c = crate::proc::command("node");
+        c.args(["-e", &root]);
+        c
+    }
+    #[cfg(windows)]
+    async fn orphan(file: &std::path::Path) -> u32 {
+        for _ in 0..300 {
+            if let Ok(text) = std::fs::read_to_string(file) {
+                if let Ok(pid) = text.trim().parse() {
+                    return pid;
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        panic!("The fixture did not start its grandchild");
+    }
+    #[cfg(windows)]
+    async fn running(pid: u32) -> bool {
+        let out = crate::proc::command("tasklist.exe")
+            .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
+            .output()
+            .await
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).contains(&format!("\"{pid}\""))
+    }
+    #[cfg(windows)]
+    async fn stopped(pid: u32) -> bool {
+        for _ in 0..50 {
+            if !running(pid).await {
+                return true;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        let _ = crate::proc::command("taskkill.exe")
+            .args(["/PID", &pid.to_string(), "/F"])
+            .output()
+            .await;
+        false
+    }
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn turn_end_and_stop_leave_no_orphaned_descendants() {
+        for stay in [false, true] {
+            let file =
+                std::env::temp_dir().join(format!("lumen-orphan-{}.txt", uuid::Uuid::new_v4()));
+            let (tx, rx) = watch::channel(false);
+            let turn = tokio::spawn(run_command(
+                orphaning_cli(&file, stay),
+                "",
+                &Provider::Antigravity,
+                rx,
+                |_| {},
+            ));
+            // The grandchild writes its PID only once it runs; a finished turn may already
+            // have ended it by the time this reads the file.
+            let pid = orphan(&file).await;
+            if stay {
+                assert!(
+                    running(pid).await,
+                    "the fixture's grandchild must be running"
+                );
+                tx.send(true).unwrap();
+            }
+            let result = tokio::time::timeout(std::time::Duration::from_secs(20), turn)
+                .await
+                .unwrap()
+                .unwrap();
+            if stay {
+                assert_eq!(result.unwrap_err(), "Cancelled");
+            } else {
+                assert_eq!(result.unwrap(), "done");
+            }
+            let _ = std::fs::remove_file(&file);
+            assert!(
+                stopped(pid).await,
+                "an orphaned descendant survived {}",
+                if stay { "Stop" } else { "the end of the turn" }
+            );
+        }
     }
     #[cfg(windows)]
     #[tokio::test]

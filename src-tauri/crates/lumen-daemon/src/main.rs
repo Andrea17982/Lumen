@@ -259,6 +259,14 @@ async fn serve_peer(mut io: Peer, service: Arc<Service>) -> Result<(), String> {
         gate,
         cancel,
     } = &*service;
+    // Identify the process before reading: an open handle pins the client that connected.
+    #[cfg(windows)]
+    let started_by_service = {
+        use std::os::windows::io::AsRawHandle;
+        ownership::started_by_service(io.as_raw_handle())
+    };
+    #[cfg(unix)]
+    let started_by_service = ownership::started_by_service(&io);
     let bytes = tokio::time::timeout(
         std::time::Duration::from_secs(10),
         lumen_ipc::read_packet(&mut io),
@@ -272,6 +280,19 @@ async fn serve_peer(mut io: Peer, service: Arc<Service>) -> Result<(), String> {
         lumen_ipc::peer::verify_client(io.as_raw_handle())?;
     }
     let request: Request = serde_json::from_slice(&bytes).map_err(|_| "Invalid local IPC JSON")?;
+    if started_by_service {
+        eprintln!(
+            "Lumen: refused `{}` from a process the service started",
+            request.command
+        );
+        return write(
+            &mut io,
+            &Reply {
+                result: Err(lumen_ipc::STARTED_BY_LUMEN.into()),
+            },
+        )
+        .await;
+    }
     if request.protocol != lumen_ipc::PROTOCOL || request.build != *build {
         return write(
             &mut io,

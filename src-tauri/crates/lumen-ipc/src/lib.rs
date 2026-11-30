@@ -23,6 +23,7 @@ pub fn receipted(command: &str) -> bool {
             | "orchestra_cancel"
             | "orchestra_resume"
             | "orchestra_raise"
+            | "merge_task_pr"
     )
 }
 
@@ -34,6 +35,7 @@ pub fn deadline(command: &str) -> std::time::Duration {
         command,
         "run_project_check"
             | "publish_task"
+            | "merge_task_pr"
             | "apply_task"
             | "discard_task"
             | "compact_session"
@@ -211,6 +213,79 @@ pub fn verify_unix(io: &tokio::net::UnixStream) -> Result<(), String> {
     Ok(())
 }
 
+/// The reply to a client the service started itself: an agent's command must never approve,
+/// send or stop anything through the channel that the user's window uses.
+pub const STARTED_BY_LUMEN: &str = "Lumen does not accept commands from processes it started, such as an agent's tools or checks. Use the Lumen window.";
+
+/// Whether the connected client descends from `service` (the daemon's PID): directly, or through
+/// the private process group of a child Lumen started, which outlives a reparented descendant.
+/// A process that leaves its group and session on purpose is not recognised; see docs/permissions.md.
+#[cfg(unix)]
+pub fn started_by(io: &tokio::net::UnixStream, service: u32) -> Result<bool, String> {
+    let pid = io
+        .peer_cred()
+        .map_err(|e| e.to_string())?
+        .pid()
+        .and_then(|p| u32::try_from(p).ok())
+        .ok_or("Cannot identify the IPC client process")?;
+    if unix_tree::descends(pid, service) {
+        return Ok(true);
+    }
+    // SAFETY: getpgid only reads the process table; an unknown pid returns -1.
+    let group = unsafe { libc::getpgid(pid as libc::pid_t) };
+    // SAFETY: as above, for this process.
+    let own = unsafe { libc::getpgid(0) };
+    if group < 0 {
+        // The client exited after connecting: nothing can vouch for it.
+        return Err("Cannot identify the IPC client process".into());
+    }
+    Ok(group != own && unix_tree::descends(group as u32, service))
+}
+
+#[cfg(unix)]
+mod unix_tree {
+    /// True when an ancestor of `pid` (not `pid` itself) is `ancestor`.
+    pub fn descends(mut pid: u32, ancestor: u32) -> bool {
+        // A cycle is impossible in a live tree, but the depth bound keeps a racing
+        // reparent from looping.
+        for _ in 0..128 {
+            match parent(pid) {
+                Some(next) if next == ancestor => return true,
+                Some(next) if next > 1 && next != pid => pid = next,
+                _ => return false,
+            }
+        }
+        false
+    }
+    #[cfg(target_os = "linux")]
+    fn parent(pid: u32) -> Option<u32> {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        // The command name may hold spaces and parentheses; fields resume after the last ')'.
+        let rest = &stat[stat.rfind(')')? + 1..];
+        rest.split_whitespace().nth(1)?.parse().ok()
+    }
+    #[cfg(target_os = "macos")]
+    fn parent(pid: u32) -> Option<u32> {
+        let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+        let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+        // SAFETY: `info` is a writable buffer of exactly `size` bytes for PROC_PIDTBSDINFO.
+        let read = unsafe {
+            libc::proc_pidinfo(
+                pid as libc::c_int,
+                libc::PROC_PIDTBSDINFO,
+                0,
+                (&mut info as *mut libc::proc_bsdinfo).cast(),
+                size,
+            )
+        };
+        (read == size).then_some(info.pbi_ppid)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    fn parent(_pid: u32) -> Option<u32> {
+        None
+    }
+}
+
 #[derive(Clone)]
 pub struct Client {
     pub endpoint: PathBuf,
@@ -339,6 +414,27 @@ pub mod peer {
             OpenProcessToken(process.0, TOKEN_QUERY, &mut token).map_err(|e| e.to_string())?;
             let token = Token(token);
             same(token.0)
+        }
+    }
+    /// Whether the pipe client runs inside `job`. The service places itself in a kill-on-close
+    /// job without breakaway, so every process it starts (an agent CLI, its tools, a check)
+    /// inherits that job and cannot leave it. Call this before reading the request. The
+    /// process id is reported by the pipe for the client that connected; it could only name
+    /// another process if that client exited and its id was reused before `OpenProcess`.
+    pub fn client_in_job(raw: *mut std::ffi::c_void, job: HANDLE) -> Result<bool, String> {
+        use windows::Win32::System::{
+            JobObjects::IsProcessInJob, Pipes::GetNamedPipeClientProcessId,
+        };
+        unsafe {
+            let mut pid = 0;
+            GetNamedPipeClientProcessId(HANDLE(raw), &mut pid).map_err(|e| e.to_string())?;
+            let process = Token(
+                OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+                    .map_err(|_| "Cannot identify the IPC client process".to_string())?,
+            );
+            let mut inside = windows::core::BOOL(0);
+            IsProcessInJob(process.0, Some(job), &mut inside).map_err(|e| e.to_string())?;
+            Ok(inside.as_bool())
         }
     }
     pub fn verify_client(raw: *mut std::ffi::c_void) -> Result<(), String> {

@@ -23,7 +23,7 @@ Automated checks, live observations and open limits. Evidence for earlier versio
 ## Worktree and Publish
 
 - **Rust end-to-end test** with a temporary repository, a bare remote and a fake `gh`. It covers branch creation, the commit of uncommitted work, copying `.env` but not `node_modules`, the automatic commit, the push, `gh pr create`, Apply and Discard.
-- **Correction loop.** Failed logs and owner reviews reach the correction request, untrusted reviewers are ignored, green checks lead to the merge, and a correction without a commit stops the loop.
+- **Correction loop.** Failed logs and owner reviews reach the correction request, untrusted reviewers are ignored, green checks mark the pull request ready without merging it, and a correction without a commit stops the loop. Merge merges only the head commit that was checked (`--match-head-commit`), refuses a pull request that changed since, keeps it ready when GitHub refuses, falls back to auto-merge under branch protection and never merges twice.
 - **Live run** on a disposable private GitHub repository with Claude Code. Worktree, commit, Publish, green CI and merge all worked. The run found and fixed three bugs: a line-ending commit, a premature `gh pr merge --auto`, and a missing Claude session.
 
 ## Code Mode measurements

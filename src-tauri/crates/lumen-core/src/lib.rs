@@ -1444,6 +1444,7 @@ pub async fn dispatch(
         "apply_task" => task_worktree::__ipc_apply_task(app, core, args).await,
         "discard_task" => task_worktree::__ipc_discard_task(app, core, args).await,
         "stop_watching_task" => task_worktree::__ipc_stop_watching_task(app, core, args).await,
+        "merge_task_pr" => task_worktree::__ipc_merge_task_pr(app, core, args).await,
         "get_usage" => __ipc_get_usage(app, core, args).await,
         "refresh_usage" => __ipc_refresh_usage(app, core, args).await,
         "integration_status" => __ipc_integration_status(app, core, args).await,

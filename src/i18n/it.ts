@@ -145,6 +145,14 @@ export const it: Catalog = {
         : reason === 'limit'
           ? 'Autopilot si è messo in pausa dopo 10 tentativi. Il lavoro svolto resta; invia un messaggio per proseguire.'
           : 'Autopilot si è messo in pausa perché gli ultimi tentativi non hanno fatto nuovi progressi. Il lavoro svolto resta; invia un messaggio per proseguire.',
+    boundary: (reason: string) =>
+      reason === 'project-settings'
+        ? 'In Chiedi prima le impostazioni Claude di questo progetto (.claude/settings.json) non valgono: i suoi hook e le sue regole di permesso non sono stati applicati. Il CLAUDE.md è stato letto comunque.'
+        : reason === 'opencode-project-code'
+          ? 'I plugin e i server MCP OpenCode di questo progetto girano in ogni modo di permesso: OpenCode non permette di escluderli. Ogni chiamata a uno strumento resta decisa dai permessi di Lumen.'
+          : reason === 'antigravity-hooks'
+            ? 'Gli hook Antigravity di questo progetto (.agents/hooks.json) girano in ogni modo di permesso: Antigravity non permette di escluderli.'
+            : 'Lumen ha tenuto questa risposta entro i suoi permessi.',
   },
   kinds: {
     tool: 'Strumento',
@@ -437,6 +445,7 @@ export const it: Catalog = {
       subagents: 'Usare aiutanti',
       turnCost: 'Indicare il costo',
       fallback: 'Passare il lavoro a quota esaurita',
+      projectConfiguration: 'Escludere le impostazioni del progetto nei modi ristretti',
     } as Record<string, string>,
   },
   general: {
@@ -621,8 +630,12 @@ export const it: Catalog = {
     discardBody: (path: string) => `La conversazione torna alla cartella del progetto. Il branch e tutti i file del task restano in ${path}.`,
     discardPr: (url: string) => `La pull request ${url} resta aperta su GitHub e Lumen smette di seguirla.`,
     pr: 'Pull request',
-    watching: 'Lumen la controlla ogni minuto e corregge verifiche fallite e modifiche richieste.',
+    watching: 'Lumen la controlla ogni minuto e corregge verifiche fallite e modifiche richieste. La unisce solo quando scegli Unisci.',
     stopWatching: 'Smetti di controllare',
+    ready: 'Pronta per il merge',
+    merge: 'Unisci',
+    mergeTitle: 'Unire questa pull request?',
+    mergeBody: (branch, base) => `GitHub unisce ${branch} in ${base}, al commit le cui verifiche sono passate. Lumen non può annullarlo.`,
     rounds: (n) => plural(n, 'it', { one: '1 giro di correzioni', other: `${n} giri di correzioni` }),
   },
   composer: {

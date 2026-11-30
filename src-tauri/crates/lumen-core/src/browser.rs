@@ -1337,11 +1337,19 @@ pub(crate) mod tests {
             assert_eq!(response(&mut lines).await["result"]["isError"], true);
             assert!(!project.join("denied.txt").exists());
 
-            write_frame(&mut send, &call(8, r#"(async () => {
+            write_frame(
+                &mut send,
+                &call(
+                    8,
+                    r#"(async () => {
                 const graph = await tools.lumen_graph_find_symbol({query:'anchorMarker'});
-                const shared = await tools[Object.keys(tools).find(name => name.startsWith('shared_'))]({count:3,enabled:false});
-                return [graph.content[0].text.includes('anchor.ts'), shared.content[0].text.includes('code-bridge-fixture')];
-            })()"#)).await.unwrap();
+                const shared = Object.keys(tools).find(name => name.startsWith('shared_'));
+                return [graph.content[0].text.includes('anchor.ts'), shared === undefined];
+            })()"#,
+                ),
+            )
+            .await
+            .unwrap();
             assert_eq!(
                 response(&mut lines).await["result"]["content"][0]["text"],
                 "[true,true]"
@@ -1420,7 +1428,7 @@ pub(crate) mod tests {
             prompt: "",
             model: None,
             effort: "low",
-            access: AccessMode::ReadOnly,
+            access: AccessMode::Autopilot,
             approvals: None,
             resume: None,
         };
@@ -1455,7 +1463,8 @@ pub(crate) mod tests {
             assert_eq!(names.last(), Some(&crate::code_mode::TOOL));
             assert!(names.contains(&"browser_navigate"));
             assert!(!names.contains(&"lumen_read_file"));
-            // Shared tools carry readable names in Automatic.
+            // Shared tools carry readable names in Automatic (Autopilot: external MCP tools
+            // are offered; restricted profiles hide them, see shared_tools tests).
             assert!(names.contains(&"fixture_echo"), "{names:?}");
             let echo = "fixture_echo".to_string();
             // The CLI's own file tools are not proxied.

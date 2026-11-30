@@ -4,7 +4,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { realpath, writeFile } from 'node:fs/promises';
+import { readFile, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { startDaemon } from './daemon-fixture';
 
@@ -85,4 +85,30 @@ test('Discard retains the task files and returns the same chat to the project', 
   await page.reload();
   await page.getByRole('navigation').getByRole('button', { name: /^Work on branch feat-discard/ }).click();
   await expect(page.getByRole('log').getByText('Work on branch feat-discard: WRITE_FIXTURE', { exact: true })).toBeVisible();
+});
+
+test('a pull request whose checks passed waits for the user to merge it', async ({ page }) => {
+  test.setTimeout(150_000);
+  const chat = await start(page, 'feat-merge');
+  // The watcher marks a pull request ready when its checks pass; Lumen never merges it itself.
+  const file = path.join(daemon.data, 'worktrees', chat.id.replace(/[^A-Za-z0-9-]/g, ''), 'task.json');
+  const task = JSON.parse(await readFile(file, 'utf8'));
+  task.pr = { url: 'https://github.com/o/r/pull/7', base: 'main', watching: true, rounds: 0, handled: [], options: {}, last: 'Checks running' };
+  await writeFile(file, JSON.stringify(task));
+  await page.reload();
+  await expect(bar(page)).toContainText('Checks running');
+  await expect(bar(page).getByRole('button', { name: 'Merge' })).toHaveCount(0);
+  // The watcher's next look sends no conversation event: the bar still offers Merge without a reload.
+  task.pr.ready = 'a'.repeat(40);
+  await writeFile(file, JSON.stringify(task));
+  await expect(bar(page)).toContainText('Ready to merge', { timeout: 45_000 });
+  await bar(page).getByRole('button', { name: 'Merge' }).click();
+  const dialog = page.getByRole('alertdialog');
+  await expect(dialog).toContainText('into main');
+  await expect(dialog).toContainText('Lumen cannot undo this.');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(bar(page)).toContainText('Ready to merge');
+  const saved = JSON.parse(await readFile(file, 'utf8'));
+  expect(saved.pr.ready).toBe('a'.repeat(40));
 });

@@ -1,7 +1,8 @@
 //! Follows pull requests published from a task worktree: failed checks and requested
 //! changes go back to the conversation as a correction request (at most `ROUNDS`), Lumen
 //! pushes the corrected commits, and a merged pull request returns the conversation to its
-//! project folder.
+//! project folder. Lumen never merges on its own: a pull request whose checks passed is
+//! marked ready, and only the user's Merge (`merge`) merges that exact head commit.
 use crate::{
     gitops,
     models::{Message, RunOptions},
@@ -22,8 +23,9 @@ pub(crate) enum Step {
     Wait(String),
     /// Send this correction request to the conversation.
     Fix(String),
-    /// Checks passed and no trusted reviewer is waiting on changes: Lumen merges.
-    Merge,
+    /// Checks passed and no trusted reviewer is waiting on changes, on this head commit: the
+    /// pull request waits for the user's Merge.
+    Ready(String),
     Merged,
     Closed,
     /// Lumen stops following the pull request and says why; the user takes over.
@@ -156,7 +158,7 @@ pub(crate) async fn check(task: &mut Task) -> Result<Step, String> {
                 "view",
                 &pr.url,
                 "--json",
-                "state,headRefOid,statusCheckRollup,reviewDecision",
+                "state,headRefOid,statusCheckRollup,reviewDecision,autoMergeRequest",
             ],
         )
         .await?,
@@ -296,7 +298,15 @@ pub(crate) async fn check(task: &mut Task) -> Result<Step, String> {
         if !reported && pr.last != NO_CHECKS {
             return Ok(Step::Wait(NO_CHECKS.into()));
         }
-        return Ok(Step::Merge);
+        if sha.is_empty() {
+            // Without the head commit there is nothing exact to offer for merging.
+            return Ok(Step::Wait("Checks running".into()));
+        }
+        if !view["autoMergeRequest"].is_null() {
+            // The user already asked GitHub to merge: Merge is not offered a second time.
+            return Ok(Step::Wait(AUTO_MERGE.into()));
+        }
+        return Ok(Step::Ready(sha));
     }
     if pr.rounds >= ROUNDS {
         return Ok(Step::GaveUp(format!(
@@ -426,6 +436,13 @@ async fn tick(app: &crate::host::EventHub, core: &Arc<Core>, session: &str) -> R
     if task_worktree::active(core, &s).is_none() {
         return Ok(());
     }
+    // Readiness belongs to the head commit just checked; any other outcome withdraws it.
+    if let Some(pr) = &mut task.pr {
+        pr.ready = match &step {
+            Step::Ready(sha) => Some(sha.clone()),
+            _ => None,
+        };
+    }
     match step {
         Step::Wait(last) => {
             if let Some(pr) = &mut task.pr {
@@ -433,41 +450,9 @@ async fn tick(app: &crate::host::EventHub, core: &Arc<Core>, session: &str) -> R
             }
             task_worktree::save(core, session, &task)
         }
-        Step::Merge => {
-            let path = Path::new(&task.path);
-            let upstream = task.upstream().to_string();
-            let Some(pr) = &mut task.pr else {
-                return Ok(());
-            };
-            // A plain merge works when the base branch has no further requirements; with
-            // branch protection GitHub's automatic merge waits for them instead.
-            let merged = task_worktree::gh_run(path, &["pr", "merge", &pr.url, "--merge"]).await;
-            let outcome = match &merged {
-                Ok(_) => Ok("merge pull request"),
-                Err(_) => {
-                    task_worktree::gh_run(path, &["pr", "merge", &pr.url, "--auto", "--merge"])
-                        .await
-                        .map(|_| "enable automatic merge")
-                }
-            };
-            match outcome {
-                Ok(action) => {
-                    crate::autonomy::append_log(
-                        &core.root,
-                        session,
-                        &crate::autonomy::decision(
-                            crate::autonomy::Class::External,
-                            action,
-                            &format!("{upstream} → {}: {}", pr.base, pr.url),
-                        ),
-                    );
-                    pr.last = if merged.is_ok() {
-                        "Merging".into()
-                    } else {
-                        "Checks passed · GitHub merges once its requirements are met".into()
-                    };
-                }
-                Err(e) => pr.last = format!("Checks passed · merge blocked: {}", tail(&e, 200)),
+        Step::Ready(_) => {
+            if let Some(pr) = &mut task.pr {
+                pr.last = READY.into();
             }
             task_worktree::save(core, session, &task)
         }
@@ -517,6 +502,145 @@ async fn tick(app: &crate::host::EventHub, core: &Arc<Core>, session: &str) -> R
             }
             task_worktree::save(core, session, &task)?;
             submit_correction(app, core, session, task, job).await
+        }
+    }
+}
+
+pub(crate) const READY: &str = "Ready to merge";
+pub(crate) const AUTO_MERGE: &str = "GitHub merges once its requirements are met";
+
+/// The user's Merge. A merge is external and cannot be undone, so it never follows from the
+/// conversation's permission profile: only this command merges, and only the head commit
+/// that was shown as ready, after checking it again (`--match-head-commit`). Returns whether
+/// GitHub merged now (`false`: it merges once the base branch's requirements are met).
+pub(crate) async fn merge(core: &Core, session: &str) -> Result<bool, String> {
+    let s = core.store.session(session)?;
+    let mut task = task_worktree::active(core, &s).ok_or("This conversation has no task branch")?;
+    let pr = task
+        .pr
+        .as_ref()
+        .ok_or("This task has no pull request")?
+        .clone();
+    let ready = pr
+        .ready
+        .clone()
+        .ok_or("The pull request is not ready to merge")?;
+    let mut fresh = task.clone();
+    match check(&mut fresh).await? {
+        Step::Ready(sha) if sha == ready => {}
+        Step::Merged => {
+            // Already merged on GitHub: Merge is no longer offered, and the next look
+            // returns the conversation to its folder.
+            if let Some(pr) = &mut task.pr {
+                pr.ready = None;
+                pr.last = "Merging".into();
+            }
+            task_worktree::save(core, session, &task)?;
+            return Ok(true);
+        }
+        _ => {
+            if let Some(pr) = &mut task.pr {
+                pr.ready = None;
+                pr.last = "Changed since it was ready · Lumen checks it again".into();
+            }
+            task_worktree::save(core, session, &task)?;
+            return Err(
+                "The pull request changed since it was ready to merge. Lumen checks it again."
+                    .into(),
+            );
+        }
+    }
+    let path = Path::new(&task.path);
+    let upstream = task.upstream().to_string();
+    // A plain merge works when the base branch has no further requirements; with branch
+    // protection GitHub's automatic merge waits for them instead. Both refuse another head.
+    // A failed command may still have reached GitHub (a timeout, a dropped connection), so
+    // the state is read again before anything else is sent or reported.
+    let exact = ["--merge", "--match-head-commit", ready.as_str()];
+    let after = || async {
+        let mut fresh = task.clone();
+        check(&mut fresh).await.ok()
+    };
+    let outcome = match task_worktree::gh_run(
+        path,
+        &[&["pr", "merge", &pr.url][..], &exact].concat(),
+    )
+    .await
+    {
+        Ok(_) => Ok(true),
+        Err(direct) => match after().await {
+            Some(Step::Merged) => Ok(true),
+            Some(Step::Ready(sha)) if sha == ready => {
+                match task_worktree::gh_run(
+                    path,
+                    &[&["pr", "merge", &pr.url, "--auto"][..], &exact].concat(),
+                )
+                .await
+                {
+                    Ok(_) => Ok(false),
+                    Err(auto) => match after().await {
+                        Some(Step::Merged) => Ok(true),
+                        Some(Step::Wait(last)) if last == AUTO_MERGE => Ok(false),
+                        Some(Step::Ready(sha)) if sha == ready => Err((auto, true)),
+                        _ => Err((auto, false)),
+                    },
+                }
+            }
+            Some(Step::Wait(last)) if last == AUTO_MERGE => Ok(false),
+            // Unknown or changed state: nothing else is sent; the next look decides.
+            _ => Err((direct, false)),
+        },
+    };
+    let Some(saved) = &mut task.pr else {
+        return Err("This task has no pull request".into());
+    };
+    match outcome {
+        Ok(merged) => {
+            crate::autonomy::append_log(
+                &core.root,
+                session,
+                &crate::autonomy::decision(
+                    crate::autonomy::Class::External,
+                    if merged {
+                        "merge pull request"
+                    } else {
+                        "enable automatic merge"
+                    },
+                    &format!(
+                        "{upstream} → {} at {}: {} (confirmed by the user)",
+                        pr.base,
+                        &ready[..ready.len().min(12)],
+                        pr.url
+                    ),
+                ),
+            );
+            saved.ready = None;
+            saved.last = if merged {
+                "Merging".into()
+            } else {
+                AUTO_MERGE.into()
+            };
+            task_worktree::save(core, session, &task)?;
+            Ok(merged)
+        }
+        Err((e, still_ready)) => {
+            // Still ready only when GitHub confirms nothing changed: the user may retry
+            // after fixing the cause. Otherwise the next look decides what is offered.
+            if still_ready {
+                saved.last = format!("Merge blocked: {}", tail(&e, 200));
+                task_worktree::save(core, session, &task)?;
+                return Err(format!(
+                    "GitHub did not merge the pull request: {}",
+                    tail(&e, 300)
+                ));
+            }
+            saved.ready = None;
+            saved.last = "Merge not confirmed · Lumen checks it again".into();
+            task_worktree::save(core, session, &task)?;
+            Err(format!(
+                "Lumen could not confirm the merge. It checks the pull request again before offering Merge: {}",
+                tail(&e, 300)
+            ))
         }
     }
 }

@@ -31,7 +31,7 @@ const isApi = (p: Provider) => p.endsWith('api');
 /** CLI agents that sign in through their official app; Ollama runs locally and APIs use a key. */
 const signsIn = (p: Provider) => !isApi(p) && p !== 'ollama';
 const ACTIVE = ['starting', 'browser', 'code', 'checking'];
-const SHOWN_CAPABILITIES = ['nativeResume', 'askFirst', 'cancellation', 'inputImages', 'subagents', 'fallback'] as const;
+const SHOWN_CAPABILITIES = ['nativeResume', 'askFirst', 'cancellation', 'inputImages', 'subagents', 'fallback', 'projectConfiguration'] as const;
 
 interface Health {
   accountId: string;

@@ -653,10 +653,9 @@ async fn run_cancellable(
     c.stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
-    // A group of its own lets a timeout stop the shell and everything it started.
-    #[cfg(unix)]
-    c.process_group(0);
-    let mut child = c.spawn().map_err(|e| e.to_string())?;
+    // A job (Unix: a group) of its own lets Stop or a timeout end the shell and everything it
+    // started, including descendants whose parent already exited.
+    let mut child = crate::proc::ServiceChild::spawn(c).map_err(|e| e.to_string())?;
     let out = tokio::spawn(capture_stream(
         child.stdout.take().ok_or("No output stream")?,
     ));
@@ -669,9 +668,9 @@ async fn run_cancellable(
         result = tokio::time::timeout(limit, child.wait()) => Some(result),
     };
     let status = match result {
-        Some(Ok(r)) => r.map_err(|e| e.to_string())?,
+        Some(Ok(r)) => r?,
         _ => {
-            crate::providers::terminate(&mut child).await;
+            let _ = child.finish(false).await;
             out.abort();
             err.abort();
             if result.is_none() {
@@ -683,6 +682,8 @@ async fn run_cancellable(
             ));
         }
     };
+    // A watcher or server the check left running ends with it and releases the output pipes.
+    let _ = child.finish(true).await;
     let (out, out_cut) = out.await.map_err(|e| e.to_string())?;
     let (err, err_cut) = err.await.map_err(|e| e.to_string())?;
     let text = format!(

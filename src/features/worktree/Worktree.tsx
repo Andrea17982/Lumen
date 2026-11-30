@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button, ConfirmDialog } from '../../design/components';
 import { useT } from '../../i18n';
 import { isSessionActive, type Session } from '../../protocol/types';
-import { useSyncClient } from '../../sync/react';
+import { useSyncClient, useSyncState } from '../../sync/react';
 import { visibleText } from '../attention/requests';
 import s from './Worktree.module.css';
 
@@ -13,8 +13,10 @@ interface WorktreeStatus {
   base: string;
   upstream: string;
   blocked: string | null;
-  pr: { url: string; watching: boolean; rounds: number; last: string } | null;
+  pr: { url: string; watching: boolean; rounds: number; last: string; ready: boolean } | null;
 }
+
+const WATCH_REFRESH_MS = 30_000;
 
 export function WorktreeBar({ session }: { session: Session }) {
   const t = useT();
@@ -25,11 +27,33 @@ export function WorktreeBar({ session }: { session: Session }) {
   const [configure, setConfigure] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const busy = isSessionActive(session.status);
-  const load = () => sync.call<WorktreeStatus | null>('task_worktree_status', { id: session.id, preview: false }).then(setStatus, (e) => setError(visibleText(String(e))));
+  // Reads overlap (a conversation change, the poll, the read after Merge): only the newest
+  // one is shown, so an older reply cannot bring back a Merge that was withdrawn.
+  const reads = useRef(0);
+  const load = (quiet = false) => {
+    const read = ++reads.current;
+    return sync.call<WorktreeStatus | null>('task_worktree_status', { id: session.id, preview: false }).then(
+      (next) => {
+        if (read === reads.current) setStatus(next);
+      },
+      (e) => {
+        // A failed background read stays quiet: the next one a minute later tries again.
+        if (read === reads.current && !quiet) setError(visibleText(String(e)));
+      },
+    );
+  };
   // Read again whenever the conversation changes state: a turn may have started or ended the branch.
   useEffect(() => {
     void load();
   }, [sync, session.id, session.status, session.workspace]);
+  // The watcher looks at the pull request every minute without a conversation event, so a
+  // followed pull request is read again on the same rhythm: Merge appears when it is ready.
+  const watching = status?.pr?.watching ?? false;
+  useEffect(() => {
+    if (!watching) return;
+    const timer = setInterval(() => void load(true), WATCH_REFRESH_MS);
+    return () => clearInterval(timer);
+  }, [sync, session.id, watching]);
   if (!status) return error && <p className={s.error} role="alert">{error}</p>;
   const undo = () => {
     setError(null);
@@ -66,7 +90,7 @@ export function WorktreeBar({ session }: { session: Session }) {
       <span className={s.quiet}>{t.worktree.commits(status.ahead)}</span>
       <span className={s.spacer} />
       {status.pr ? (
-        <PullRequest session={session} status={status} onChange={load} onError={(e) => setError(visibleText(String(e)))} />
+        <PullRequest session={session} status={status} onChange={() => void load()} onStart={() => setError(null)} onError={(e) => setError(visibleText(String(e)))} />
       ) : (
         <Button variant="secondary" isDisabled={busy || publishing} onPress={() => void publish()}>
           {t.worktree.publish}
@@ -86,20 +110,48 @@ export function WorktreeBar({ session }: { session: Session }) {
   );
 }
 
-function PullRequest({ session, status, onChange, onError }: { session: Session; status: WorktreeStatus; onChange: () => void; onError: (e: unknown) => void }) {
+function PullRequest({ session, status, onChange, onStart, onError }: { session: Session; status: WorktreeStatus; onChange: () => void; onStart: () => void; onError: (e: unknown) => void }) {
   const t = useT();
   const sync = useSyncClient();
   const pr = status.pr!;
+  const [confirm, setConfirm] = useState(false);
+  const [merging, setMerging] = useState(false);
+  const pressed = useRef(false);
+  // An action whose outcome was not confirmed blocks another irreversible one until it is reviewed.
+  const unconfirmed = useSyncState((st) => st.unconfirmed.some((u) => u.sessionId === session.id));
+  const busy = isSessionActive(session.status) || merging;
+  // The merge is external and cannot be undone: it happens only here, after confirmation.
+  // Either way the bar reads the daemon again, so a withdrawn readiness hides Merge.
+  const merge = () => {
+    if (pressed.current) return;
+    pressed.current = true;
+    setMerging(true);
+    onStart();
+    sync
+      .mutate('merge_task_pr', { id: session.id })
+      .catch(onError)
+      .finally(() => {
+        pressed.current = false;
+        setMerging(false);
+        onChange();
+      });
+  };
   return (
     <span className={s.pr}>
       <button type="button" className={s.link} onClick={() => void sync.call('open_response_link', { folder: session.workspace, href: pr.url }).catch(onError)}>
         {t.worktree.pr}
       </button>
-      <span className={s.quiet} title={pr.watching ? t.worktree.watching : undefined}>
-        {[visibleText(pr.last), pr.rounds ? t.worktree.rounds(pr.rounds) : ''].filter(Boolean).join(' · ')}
+      <span className={s.quiet} role="status" title={pr.watching ? t.worktree.watching : undefined}>
+        {[pr.ready ? t.worktree.ready : visibleText(pr.last), pr.rounds ? t.worktree.rounds(pr.rounds) : ''].filter(Boolean).join(' · ')}
       </span>
+      {pr.ready && (
+        <Button variant="secondary" isDisabled={busy || unconfirmed} onPress={() => setConfirm(true)}>
+          {t.worktree.merge}
+        </Button>
+      )}
+      <ConfirmDialog isOpen={confirm} onOpenChange={setConfirm} title={t.worktree.mergeTitle} body={t.worktree.mergeBody(visibleText(status.upstream), visibleText(status.base))} confirmLabel={t.worktree.merge} cancelLabel={t.cancel} onConfirm={merge} />
       {pr.watching && (
-        <Button variant="plain" isDisabled={isSessionActive(session.status)} onPress={() => void sync.call('stop_watching_task', { id: session.id }).then(onChange, onError)}>
+        <Button variant="plain" isDisabled={busy} onPress={() => void sync.call('stop_watching_task', { id: session.id }).then(onChange, onError)}>
           {t.worktree.stopWatching}
         </Button>
       )}

@@ -68,6 +68,13 @@ describe('activity', () => {
     expect(parts.steps).toEqual([]);
   });
 
+  it('shows ignored project settings as a note of their own, not as a step', () => {
+    const parts = partsOf(message('Done.', [{ kind: 'boundary', text: '{"reason":"project-settings"}' }]));
+    expect(parts.boundaries).toEqual(['project-settings']);
+    expect(parts.notices).toEqual([]);
+    expect(parts.steps).toEqual([]);
+  });
+
   it('words a quota stop in the user’s language in place of the daemon’s English error', () => {
     const stop = { provider: 'gpt', model: 'gpt-6.2', reason: 'observed', detail: 'You’ve hit your usage limit. Try again at 1:18 PM.' };
     const parts = partsOf(

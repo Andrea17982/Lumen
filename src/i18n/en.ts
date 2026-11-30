@@ -145,6 +145,14 @@ export const en = {
         : reason === 'limit'
           ? 'Autopilot paused after 10 attempts. The work so far is kept; send a message to continue.'
           : 'Autopilot paused because the last attempts made no new progress. The work so far is kept; send a message to continue.',
+    boundary: (reason: string) =>
+      reason === 'project-settings'
+        ? 'In Ask first, this project’s Claude settings (.claude/settings.json) do not apply: its hooks and permission rules did not run. Its CLAUDE.md was still read.'
+        : reason === 'opencode-project-code'
+          ? 'This project’s OpenCode plugins and MCP servers run in every permission mode: OpenCode has no switch to leave them out. Lumen’s permissions still decide each tool call.'
+          : reason === 'antigravity-hooks'
+            ? 'This project’s Antigravity hooks (.agents/hooks.json) run in every permission mode: Antigravity has no switch to leave them out.'
+            : 'Lumen kept this reply within its permissions.',
   },
   kinds: {
     tool: 'Tool',
@@ -437,6 +445,7 @@ export const en = {
       subagents: 'Use helpers',
       turnCost: 'Report cost',
       fallback: 'Hand over when out of quota',
+      projectConfiguration: 'Keep a project’s own settings out of restricted modes',
     } as Record<string, string>,
   },
   general: {
@@ -621,8 +630,12 @@ export const en = {
     discardBody: (path: string) => `The conversation returns to the project folder. The branch and all task files stay at ${path}.`,
     discardPr: (url: string) => `The pull request ${url} stays open on GitHub, and Lumen stops following it.`,
     pr: 'Pull request',
-    watching: 'Lumen checks it every minute and fixes failed checks and requested changes.',
+    watching: 'Lumen checks it every minute and fixes failed checks and requested changes. It merges only when you choose Merge.',
     stopWatching: 'Stop watching',
+    ready: 'Ready to merge',
+    merge: 'Merge',
+    mergeTitle: 'Merge this pull request?',
+    mergeBody: (branch: string, base: string) => `GitHub merges ${branch} into ${base}, at the commit whose checks passed. Lumen cannot undo this.`,
     rounds: (n: number) => plural(n, 'en', { one: '1 round of fixes', other: `${n} rounds of fixes` }),
   },
   composer: {

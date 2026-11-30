@@ -488,7 +488,8 @@ async fn run(
                         continue;
                     };
                     for (key, tool) in server["tools"].as_object().into_iter().flatten() {
-                        if read_only && !crate::integrations::read_only_tool(tool) {
+                        // A server's readOnlyHint is advisory, never a permission grant.
+                        if read_only {
                             continue;
                         }
                         let name = tool["name"].as_str().unwrap_or(key);

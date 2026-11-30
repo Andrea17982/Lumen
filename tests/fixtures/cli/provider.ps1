@@ -80,12 +80,32 @@ if ($Provider -eq 'claude' -and $promptText.Contains('DAEMON_RESUME_FIXTURE')) {
     Emit @{type='result';is_error=$false;result='DAEMON_RESUMED <!-- lumen-autopilot: done -->'}
     exit 0
 }
+if ($Provider -eq 'claude' -and $promptText.Contains('CLAUDE_ASK_SETTINGS_FIXTURE')) {
+    # The arguments reach claude.cmd, this script's parent.
+    $parent = (Get-CimInstance Win32_Process -Filter "ProcessId=$PID").ParentProcessId
+    $line = (Get-CimInstance Win32_Process -Filter "ProcessId=$parent").CommandLine
+    $problems = @()
+    if ($line -notmatch '--setting-sources\s+"?user"?(\s|$)') { $problems += 'project settings are loaded' }
+    if ($line -notmatch '--append-system-prompt-file\s+"([^"]+)"|--append-system-prompt-file\s+(\S+)') { $problems += 'no instructions file' }
+    else {
+        $file = if ($Matches[1]) { $Matches[1] } else { $Matches[2] }
+        $text = Get-Content -LiteralPath $file -Raw
+        if (!$text.Contains('PROJECT_INSTRUCTIONS_MARKER')) { $problems += 'project instructions are missing' }
+        if ($text.Contains('PROJECT_HOOK_MARKER')) { $problems += 'project settings reached the instructions' }
+    }
+    Emit @{type='result';is_error=$false;result=$(if ($problems.Count) { 'ASK_SETTINGS_BAD: ' + ($problems -join ', ') } else { 'ASK_SETTINGS_OK' })}
+    exit 0
+}
 if ($Provider -eq 'claude' -and $promptText.Contains('DAEMON_TURN_FIXTURE')) {
     Add-Content -LiteralPath (Join-Path (Get-Location).Path 'daemon-effect.txt') -Value 'once'
     Set-Content -LiteralPath 'daemon-native.txt' -Value $env:LUMEN_FIXTURE_SESSION
     Emit @{type='assistant';message=@{content=@(@{type='tool_use';id='daemon-write';name='Write';input=@{file_path='daemon-effect.txt'}})}}
     $ownedChild = Start-Process powershell.exe -ArgumentList '-NoProfile -NonInteractive -Command "Start-Sleep -Seconds 60"' -WindowStyle Hidden -PassThru
-    Set-Content -LiteralPath (Join-Path (Get-Location).Path 'daemon-owned-pids.json') -Value (ConvertTo-Json -Compress @($PID, $ownedChild.Id))
+    # An orphan: its parent exits at once, so only the turn's job can still reach it on Stop.
+    Set-Content -LiteralPath 'daemon-orphan.cjs' -Value "const g=require('child_process').spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{detached:true,stdio:'ignore'});g.unref();require('fs').writeFileSync('daemon-orphan-pid.txt',String(g.pid));"
+    & node daemon-orphan.cjs
+    $orphan = [int](Get-Content -LiteralPath 'daemon-orphan-pid.txt')
+    Set-Content -LiteralPath (Join-Path (Get-Location).Path 'daemon-owned-pids.json') -Value (ConvertTo-Json -Compress @($PID, $ownedChild.Id, $orphan))
     Emit @{type='stream_event';parent_tool_use_id='daemon-child';event=@{delta=@{text='Child started'}}}
     Emit @{type='stream_event';event=@{delta=@{text='DAEMON_PARTIAL'}}}
     Start-Sleep -Seconds 1

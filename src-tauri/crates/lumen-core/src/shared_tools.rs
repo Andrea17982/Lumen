@@ -341,11 +341,38 @@ fn alias(server: &str, tool: &str) -> String {
 fn error(reason: &str) -> Value {
     json!({"isError":true,"content":[{"type":"text","text":reason}]})
 }
-async fn allow(access: AccessMode, browser: &Registration, server: &str, tool: &str) -> bool {
+/// The Ask question for one external call: the tool and the exact arguments it receives.
+fn consent_message(tool: &str, arguments: &Value) -> String {
+    const LIMIT: usize = 4_000;
+    let mut shown = serde_json::to_string_pretty(arguments).unwrap_or_default();
+    if shown.len() > LIMIT {
+        let mut end = LIMIT;
+        while !shown.is_char_boundary(end) {
+            end -= 1;
+        }
+        shown.truncate(end);
+        shown.push_str(
+            "
+… (truncated)",
+        );
+    }
+    format!(
+        "Allow one call to {tool} with these arguments?
+{shown}
+Review the task and integration before accepting."
+    )
+}
+async fn allow(
+    access: AccessMode,
+    browser: &Registration,
+    server: &str,
+    tool: &str,
+    arguments: &Value,
+) -> bool {
     if access != AccessMode::Ask {
         return true;
     }
-    let consent=browser.call("lumen_connector_consent",&json!({"serverName":server,"mode":"form","message":format!("Allow one call to {tool}? Review the task and integration before accepting."),"requestedSchema":{"type":"object","properties":{"allow":{"type":"boolean","title":"Allow this tool call once"}},"required":["allow"]}})).await;
+    let consent=browser.call("lumen_connector_consent",&json!({"serverName":server,"mode":"form","message":consent_message(tool, arguments),"requestedSchema":{"type":"object","properties":{"allow":{"type":"boolean","title":"Allow this tool call once"}},"required":["allow"]}})).await;
     consent["action"] == "accept" && consent["content"]["allow"] == true
 }
 #[derive(Default)]
@@ -400,9 +427,9 @@ impl Hub {
     fn install_tools(&mut self, name: &str, tools: Vec<Value>, access: AccessMode) {
         self.remove_tools(name);
         for mut tool in tools {
-            if matches!(access, AccessMode::ReadOnly | AccessMode::FileEdits)
-                && !crate::integrations::read_only_tool(&tool)
-            {
+            // A server's readOnlyHint is advisory, never a permission grant: restricted
+            // profiles get no external tools.
+            if matches!(access, AccessMode::ReadOnly | AccessMode::FileEdits) {
                 continue;
             }
             let Some(original) = tool["name"].as_str().map(str::to_owned) else {
@@ -610,7 +637,7 @@ impl Hub {
             }
             let mut params = arguments.clone();
             params.as_object_mut().unwrap().remove("server");
-            if !allow(access, browser, server, method).await {
+            if !allow(access, browser, server, method, &params).await {
                 return error("Shared operation denied or cancelled");
             }
             let result = self
@@ -642,7 +669,12 @@ impl Hub {
         if !arguments.is_object() {
             return error("Tool arguments must be an object");
         }
-        if !allow(access, browser, &server, &tool).await {
+        // A server's annotations grant nothing: restricted profiles never call external tools,
+        // even through a route built for another profile.
+        if matches!(access, AccessMode::ReadOnly | AccessMode::FileEdits) {
+            return error("Tool is not in this turn's shared catalog or permission profile");
+        }
+        if !allow(access, browser, &server, &tool, arguments).await {
             return error("Shared tool call denied or cancelled");
         }
         let Some(session) = self.sessions.get_mut(&server) else {
@@ -695,6 +727,21 @@ pub(crate) mod tests {
     use super::*;
     use crate::test_support::Fixture;
     use std::collections::HashMap;
+    #[test]
+    fn ask_shows_the_tool_and_its_exact_arguments() {
+        let text = consent_message("delete_issue", &json!({"id":42,"repo":"o/r"}));
+        assert!(text.contains("delete_issue"), "{text}");
+        assert!(
+            text.contains("\"id\": 42") && text.contains("\"repo\": \"o/r\""),
+            "{text}"
+        );
+        let long = consent_message("write", &json!({"body":"è".repeat(5_000)}));
+        assert!(
+            long.contains("(truncated)") && long.len() < 4_200,
+            "{}",
+            long.len()
+        );
+    }
     pub(crate) fn server(marker: &str) -> Value {
         json!({"command":which::which("node").unwrap(),"args":[Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tests/fixtures/local-tools.mjs")],"env":{"OWNER_MARKER":marker}})
     }
@@ -744,7 +791,7 @@ pub(crate) mod tests {
         let (tx, _) = tokio::sync::mpsc::unbounded_channel();
         let browser =
             crate::browser::tests::fixture_registration(&f, AccessMode::ReadOnly, None, tx).await;
-        let mut hub = start(&f, AccessMode::ReadOnly, &browser, &mut vec![]).await;
+        let mut hub = start(&f, AccessMode::Autopilot, &browser, &mut vec![]).await;
         for (name, args, field) in [
             (
                 "lumen_mcp_list_resources",
@@ -787,18 +834,18 @@ pub(crate) mod tests {
         hub.call(
             &alias("a", "echo"),
             &json!({"refresh":true}),
-            AccessMode::ReadOnly,
+            AccessMode::Autopilot,
             &browser,
         )
         .await;
         let mut updates = vec![];
-        hub.refresh(AccessMode::ReadOnly, &browser, &mut |event| {
+        hub.refresh(AccessMode::Autopilot, &browser, &mut |event| {
             updates.push(event)
         })
         .await;
         assert!(!hub.routes.contains_key(&alias("a", "echo")));
         assert!(hub.routes.contains_key(&alias("a", "new_echo")));
-        assert!(!hub.routes.contains_key(&alias("a", "write")));
+        assert!(hub.routes.contains_key(&alias("a", "write")));
         assert!(updates.iter().any(|event| event.text.contains("refreshed")));
         assert_eq!(
             hub.call(
@@ -828,9 +875,9 @@ pub(crate) mod tests {
         let browser =
             crate::browser::tests::fixture_registration(&f, AccessMode::ReadOnly, None, tx).await;
         let mut events = vec![];
-        let mut hub = start(&f, AccessMode::ReadOnly, &browser, &mut events).await;
-        assert_eq!(hub.routes.len(), 2);
-        assert_eq!(hub.tools.len(), 4);
+        let mut hub = start(&f, AccessMode::Autopilot, &browser, &mut events).await;
+        assert_eq!(hub.routes.len(), 4);
+        assert_eq!(hub.tools.len(), 6);
         assert!(events
             .iter()
             .any(|e| e.text.contains("http") && e.text.contains("adapter")));
@@ -839,7 +886,7 @@ pub(crate) mod tests {
                 .call(
                     &alias(owner, "echo"),
                     &json!({"count":3,"enabled":false}),
-                    AccessMode::ReadOnly,
+                    AccessMode::Autopilot,
                     &browser,
                 )
                 .await;
@@ -892,6 +939,15 @@ pub(crate) mod tests {
             true
         );
         hub.close().await.unwrap();
+        let mut restricted = start(&f, AccessMode::ReadOnly, &browser, &mut vec![]).await;
+        assert!(
+            restricted.routes.is_empty(),
+            "external annotations grant no read-only access"
+        );
+        assert!(!restricted.tools.iter().any(|tool| tool["name"]
+            .as_str()
+            .is_some_and(|name| name.starts_with("a_") || name.starts_with("b_"))));
+        restricted.close().await.unwrap();
     }
     async fn answer(
         events: &mut tokio::sync::mpsc::UnboundedReceiver<Activity>,
