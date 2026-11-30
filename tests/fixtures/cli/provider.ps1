@@ -161,7 +161,7 @@ if ($Provider -eq 'gpt' -and $promptText.Contains('CONNECTOR_FIXTURE')) {
 }
 $autopilotContinuation = $promptText.Contains('Continue the current user request from this native session.')
 if ($Provider -eq 'claude' -and $promptText.Contains('AUTOPILOT_FIXTURE_HANDOFF')) {
-    Emit @{type='result';is_error=$true;result="You've hit your usage limit. Resets in 30 minutes."}
+    Emit @{type='result';is_error=$true;result="You've hit your monthly spend limit - your 5-hour limit resets 2:10pm (Europe/Rome)"}
     exit 0
 }
 if ($Provider -eq 'gpt' -and $AppServer -and (Test-Path -LiteralPath 'elsewhere-project.txt')) {

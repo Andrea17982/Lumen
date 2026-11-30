@@ -592,7 +592,16 @@ pub async fn execute(
             for activity in providers::normalize(&Provider::Claude,&value) {
                 match activity.kind.as_str() {
                     "delta" => { text.push_str(&activity.text); emit(activity); },
-                    "final" => { if text.trim().is_empty() { text=activity.text; emit(Activity { kind:"replace".into(),text:text.clone() }); } },
+                    "final" => {
+                        if !activity.text.trim().is_empty() && activity.text != text {
+                            text = activity.text;
+                            emit(Activity { kind:"replace".into(),text:text.clone() });
+                        }
+                    },
+                    "tool-start" => {
+                        providers::move_progress(&mut text, &mut emit);
+                        emit(activity);
+                    },
                     "error" => return Err(if crate::limits::is_rate_limit(&activity.text) { format!("{}{}",crate::limits::RATE_LIMIT,activity.text) } else { activity.text }),
                     _ => emit(activity),
                 }

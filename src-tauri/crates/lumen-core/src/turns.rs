@@ -459,22 +459,21 @@ pub(crate) async fn submit(
     } else {
         let a = account(&core, &plan.account_id)?;
         let models = models_in(&core, &a, false, None, &session.workspace).await?;
-        if a.provider == Provider::Claude && plan.model.as_deref().is_none_or(str::is_empty) {
-            plan.model = Some(
-                models
-                    .iter()
-                    .find(|model| model.is_default)
-                    .or_else(|| router::select_tier(&models, 1))
-                    .ok_or("No model is enabled for this Claude Code account")?
-                    .id
-                    .clone(),
-            );
+        if plan.model.is_none() {
+            let default = models.iter().find(|model| {
+                model.is_default && (a.provider != Provider::Claude || model.id != "default")
+            });
+            plan.model = default
+                .or_else(|| {
+                    if a.provider == Provider::Claude {
+                        router::select_tier(&models, 1)
+                    } else {
+                        models.first()
+                    }
+                })
+                .map(|model| model.id.clone());
         }
         crate::catalog::validate(&models, plan.model.as_deref(), &plan.effort)?;
-    }
-    if options.mode != "auto" {
-        let a = account(&core, &plan.account_id)?;
-        let models = models_in(&core, &a, false, None, &session.workspace).await?;
         if let Some(selected) = plan
             .model
             .as_ref()
@@ -482,10 +481,8 @@ pub(crate) async fn submit(
             .or_else(|| models.iter().find(|m| m.is_default))
         {
             verdict.task.tier = verdict.task.tier.max(router::model_tier(selected));
-            verdict.task.effort = verdict
-                .task
-                .effort
-                .max(router::effort_grade(&options.effort));
+            plan.effort = resolve_effort(selected, &plan.effort);
+            verdict.task.effort = verdict.task.effort.max(router::effort_grade(&plan.effort));
         }
     }
     for f in &options.attachments {
@@ -1342,12 +1339,16 @@ async fn stage_observed(
             return Err(e);
         }
     };
-    let Some(selected) = model
-        .and_then(|id| models.iter().find(|m| m.id == id))
-        .or_else(|| models.iter().find(|m| m.is_default))
-        .or_else(|| models.first())
-    else {
-        let error = "No provider model available".to_string();
+    let selected = if let Some(id) = model {
+        models.iter().find(|m| m.id == id)
+    } else {
+        models
+            .iter()
+            .find(|m| m.is_default)
+            .or_else(|| models.first())
+    };
+    let Some(selected) = selected else {
+        let error = "The requested model is unavailable in this account's catalog".to_string();
         trace.finish(&Err(error.clone()));
         trace.publish(app, &s.id, out, true);
         return Err(error);
@@ -1789,9 +1790,8 @@ fn autopilot_stop(
     app: &crate::host::EventHub,
     s: &Session,
     out: &mut Message,
-    account: Account,
     reason: &str,
-) -> (String, Account) {
+) -> String {
     note(
         app,
         &s.id,
@@ -1799,7 +1799,7 @@ fn autopilot_stop(
         AUTOPILOT_STOPPED,
         serde_json::json!({ "reason": reason }).to_string(),
     );
-    (out.text.clone(), account)
+    out.text.clone()
 }
 
 /// Session status when a turn ends.
@@ -1874,68 +1874,18 @@ fn quota_stop(
         &s.id,
         out,
         "quota-stop",
-        serde_json::json!({"provider":account.provider,"account":account.name,"model":model,"reason":reason,"detail":detail}).to_string(),
+        serde_json::json!({"provider":account.provider,"account":account.name,"accountId":account.id,"model":model,"reason":reason,"detail":detail}).to_string(),
     );
 }
 
-/// Another account that can take this task at the same model tier: subscriptions first, a
-/// different provider before a second account of the same one. Accounts that are cooling,
-/// exhausted, already tried or unable to ask first in Ask mode are left out.
-async fn equivalent_elsewhere(
-    core: &Core,
-    current: &Account,
-    target: i32,
-    effort: &str,
-    access: AccessMode,
-    attempted: &std::collections::HashSet<String>,
-    cancel: &watch::Receiver<bool>,
-) -> Result<Option<(Account, ModelInfo, String)>, String> {
-    let usage = crate::read_usage(core)?;
-    let mut alternatives = core
-        .store
-        .accounts()?
-        .into_iter()
-        .filter(|b| {
-            b.id != current.id
-                && !attempted.contains(&b.id)
-                && can_take_over(core, b, access, &usage)
-        })
-        .collect::<Vec<_>>();
-    alternatives.sort_by_key(|b| (b.provider.fallback_rank(), b.provider == current.provider));
-    for candidate in alternatives {
-        match models_for(core, &candidate, false, Some(cancel.clone())).await {
-            Ok(models) => {
-                if let Some(selected) = router::select_tier(&models, target) {
-                    let effort = resolve_effort(selected, effort);
-                    let selected = selected.clone();
-                    return Ok(Some((candidate, selected, effort)));
-                }
-            }
-            Err(e) => eprintln!(
-                "Lumen: models of account {} unavailable for a quota fallback: {e}",
-                candidate.id
-            ),
-        }
-        if *cancel.borrow() {
-            return Err("Cancelled".into());
-        }
-    }
-    Ok(None)
-}
-
-/// Whether an account may take over a task stopped by another account's quota: a subscription or
-/// eligible API account in the Auto chain, not cooling or exhausted, and able to ask first when
-/// the conversation is in Ask.
+/// Recheck the account selected in the handoff composer before starting a new turn.
 pub(crate) fn can_take_over(
     core: &Core,
     b: &Account,
     access: AccessMode,
     usage: &[AccountUsage],
 ) -> bool {
-    !matches!(
-        b.provider,
-        Provider::Opencode | Provider::Cursor | Provider::Droid
-    ) && (!b.provider.is_api() || crate::api::eligible(&core.root, b))
+    core.logins.recent(&b.id) != Some(true)
         && !core.limits.cooling(&b.id, now())
         && !usage
             .iter()
@@ -1949,9 +1899,9 @@ pub(crate) fn can_take_over(
                 == crate::adapter_contract::Support::Available)
 }
 
-/// On a rate limit, cool the account; switch once only before observed work.
+/// Keep partial work on a quota stop and let the user choose how to continue.
 #[allow(clippy::too_many_arguments)]
-async fn stage_fallback(
+async fn writer_turn(
     app: &crate::host::EventHub,
     core: &Core,
     s: &Session,
@@ -1964,39 +1914,22 @@ async fn stage_fallback(
     cancel: watch::Receiver<bool>,
     single: bool,
     resume: Option<&Resume>,
-) -> Result<(String, Account), String> {
+) -> Result<String, String> {
     let access = options.access();
-    let models = models_in(core, a, false, Some(cancel.clone()), &s.workspace).await?;
-    let target = model
-        .and_then(|id| models.iter().find(|m| m.id == id))
-        .map(router::model_tier)
-        .unwrap_or(1);
-    let mut current = a.clone();
-    let mut current_model = model.map(str::to_owned);
-    let mut current_effort = effort.to_owned();
-    let mut attempted = std::collections::HashSet::new();
-    let mut first = true;
+    let current = a;
+    let current_model = model;
+    let current_effort = effort;
     let mut continuation = None;
     let mut progress = AutopilotProgress::default();
     let mut checked_attempts = 0;
     let mut partial = String::new();
     loop {
-        attempted.insert(current.id.clone());
         let mut guard = ResumeReplayGuard::default();
         let check_completion = single
             && access == AccessMode::Autopilot
             && current.provider == Provider::Gpt
             && core.approvals.is_some()
             && options.audit_of.is_none();
-        let replay = if !first && continuation.is_none() && prompt.is_empty() {
-            if let Some(options) = resume.and_then(|r| r.replay.as_ref()) {
-                Some(build_prompt(core, s, &[&out.id], options).await?.0)
-            } else {
-                None
-            }
-        } else {
-            None
-        };
         let images = if continuation.is_none()
             && current.provider == Provider::Gpt
             && core.approvals.is_some()
@@ -2010,20 +1943,19 @@ async fn stage_fallback(
             core,
             s,
             out,
-            &current,
-            replay.as_deref().unwrap_or(prompt),
-            current_model.as_deref(),
-            &current_effort,
+            current,
+            prompt,
+            current_model,
+            current_effort,
             access,
             cancel.clone(),
             true,
-            continuation.as_ref().or(if first { resume } else { None }),
+            continuation.as_ref().or(resume),
             &mut guard,
             check_completion.then_some(&mut progress),
             &images,
         )
         .await;
-        first = false;
         let error = match result {
             Ok(text) if check_completion => {
                 checked_attempts += 1;
@@ -2035,7 +1967,7 @@ async fn stage_fallback(
                 };
                 event(app, &s.id, &out.id, "replace", &out.text);
                 if outcome == AutopilotOutcome::Done {
-                    return Ok((out.text.clone(), current));
+                    return Ok(out.text.clone());
                 }
                 // A Stop wins over any stop reason the assistant gave.
                 if *cancel.borrow() {
@@ -2044,19 +1976,19 @@ async fn stage_fallback(
                 // The assistant explained why it stopped: its reply is the outcome, not a
                 // Lumen or provider failure.
                 if outcome == AutopilotOutcome::Blocked {
-                    return Ok(autopilot_stop(app, s, out, current, "blocked"));
+                    return Ok(autopilot_stop(app, s, out, "blocked"));
                 }
                 let advanced = std::mem::take(&mut progress.advanced);
                 if !advanced && progress.retried_stall {
-                    return Ok(autopilot_stop(app, s, out, current, "stalled"));
+                    return Ok(autopilot_stop(app, s, out, "stalled"));
                 }
                 if checked_attempts >= AUTOPILOT_MAX_ATTEMPTS {
-                    return Ok(autopilot_stop(app, s, out, current, "limit"));
+                    return Ok(autopilot_stop(app, s, out, "limit"));
                 }
                 progress.retried_stall = !advanced;
                 let mut next = continue_reply(
                     out,
-                    &current,
+                    current,
                     &s.workspace,
                     if advanced {
                         AUTOPILOT_CONTINUE.into()
@@ -2083,7 +2015,7 @@ async fn stage_fallback(
                 continuation = Some(next);
                 continue;
             }
-            Ok(text) => return Ok((text, current)),
+            Ok(text) => return Ok(text),
             Err(e) => e,
         };
         if continuation.is_some() && out.text.is_empty() {
@@ -2093,8 +2025,8 @@ async fn stage_fallback(
         if !limits::is_rate_limit(&error) {
             return Err(error);
         }
-        if current.provider == Provider::Claude && limits::is_spend_limit(&error) {
-            if let Some(model) = current_model.as_deref() {
+        if current.provider == Provider::Claude && limits::is_model_spend_limit(&error) {
+            if let Some(model) = current_model {
                 let resolved = core.catalogs.lock().ok().and_then(|catalogs| {
                     let (_, models) = catalogs.get(&current.id)?;
                     models
@@ -2109,24 +2041,14 @@ async fn stage_fallback(
                 );
             }
             let detail = error.strip_prefix(limits::RATE_LIMIT).unwrap_or(&error);
-            quota_stop(
-                app,
-                s,
-                out,
-                &current,
-                current_model.as_deref(),
-                "model-access",
-                detail,
-            );
-            return Err(format!("Claude Code rejected {} with a spending or model-access limit. Lumen could not verify an account quota limit. {detail}", current_model.as_deref().unwrap_or("the selected model")));
+            quota_stop(app, s, out, current, current_model, "model-access", detail);
+            return Err(format!("Claude Code rejected {} with a spending or model-access limit. Lumen could not verify an account quota limit. {detail}", current_model.unwrap_or("the selected model")));
         }
         let (reset, estimated) = crate::quota_resume::reset(core, &current.id, &error);
         core.limits.cool(&current.id, reset);
-        // A spending cap does not reset with a quota window: nothing to resume at.
-        if !limits::is_spend_limit(&error) {
-            note(app, &s.id, out, "quota-reset", serde_json::json!({"at":reset,"estimated":estimated,"accountId":current.id,"model":current_model,"effort":current_effort}).to_string());
+        if !limits::is_model_spend_limit(&error) {
+            note(app, &s.id, out, "quota-reset", serde_json::json!({"at":reset,"estimated":estimated,"accountId":current.id,"model":current_model,"effort":current_effort,"workspace":s.workspace}).to_string());
         }
-        core.store.save_message(&s.id, out)?;
         let detail = error
             .strip_prefix(limits::RATE_LIMIT)
             .unwrap_or(&error)
@@ -2136,118 +2058,17 @@ async fn stage_fallback(
                 .and_then(|r| r.replay.as_ref())
                 .is_some_and(|o| o.resume_only);
         let observed = resumed || !guard.before_work(&out.text, *cancel.borrow());
-        let fallback = core
-            .settings
-            .lock()
-            .map(|s| s.auto_fallback)
-            .unwrap_or(true);
-        if observed || !fallback {
-            // Work was already observed, or switching alone is off: nothing is sent again by
-            // itself. The user may still choose to continue the task with an equivalent model.
-            // Only a proposal: failing to find one never hides why the reply stopped.
-            let alternative =
-                equivalent_elsewhere(core, &current, target, effort, access, &attempted, &cancel)
-                    .await
-                    .unwrap_or_else(|e| {
-                        if e != "Cancelled" {
-                            eprintln!("Lumen: no equivalent model could be proposed: {e}");
-                        }
-                        None
-                    });
-            if let Some((account, model, effort)) = &alternative {
-                note(app, &s.id, out, "quota-alternative", serde_json::json!({"accountId":account.id,"account":account.name,"provider":account.provider,"model":model.id,"modelName":model.name,"effort":effort,"weaker":router::model_tier(model) < target || account.provider == Provider::Ollama}).to_string());
-            }
-            quota_stop(
-                app,
-                s,
-                out,
-                &current,
-                current_model.as_deref(),
-                if observed { "observed" } else { "fallback-off" },
-                &detail,
-            );
-            core.store.save_message(&s.id, out)?;
-            return Err(if observed && !resumed {
-                format!("{error}. Lumen did not replay: work or output was already observed. Inspect the recorded work before retrying.")
-            } else {
-                error
-            });
-        }
-        core.store.save_message(&s.id, out)?;
-        let Some((candidate, selected, next_effort)) =
-            equivalent_elsewhere(core, &current, target, effort, access, &attempted, &cancel)
-                .await?
-        else {
-            quota_stop(
-                app,
-                s,
-                out,
-                &current,
-                current_model.as_deref(),
-                "no-alternative",
-                &detail,
-            );
-            core.store.save_message(&s.id, out)?;
-            return Err(format!(
-                "{error}. No other available account can handle this request."
-            ));
-        };
-        let weaker =
-            router::model_tier(&selected) < target || candidate.provider == Provider::Ollama;
-        let warning = if weaker {
-            " This task may need a stronger model; expect a possible drop in quality."
-        } else {
-            ""
-        };
-        let question = crate::interactions::Question {
-            id: "switch".into(), header: "Provider limit".into(),
-            question: format!("{} ({}) is out of credits or rate limited. Send the same request to {} · {} ({})?{}", current.provider.binary(), current.name, selected.name, if next_effort.is_empty() { "provider default" } else { &next_effort }, candidate.name, warning),
-            options: vec![crate::interactions::OptionItem { label: "Continue".into(), description: "Send this request to the proposed model.".into() }, crate::interactions::OptionItem { label: "Stop".into(), description: "Keep the conversation here without another model request.".into() }],
-            multi_select: false, secret: false, optional: false,
-        };
-        let connection = crate::interactions::Connection::default();
-        let (mut activity, receive) = connection.ask(vec![question], "quota-fallback".into())?;
-        // The facts behind the question, so the client can word it in the user's language.
-        if let Some(mut value) = (activity.kind == "interaction")
-            .then(|| serde_json::from_str::<serde_json::Value>(&activity.text).ok())
-            .flatten()
-        {
-            value["kind"] = "quota-fallback".into();
-            value["quota"] = serde_json::json!({"provider":current.provider,"account":current.name,"toProvider":candidate.provider,"toAccount":candidate.name,"model":selected.name,"effort":next_effort,"weaker":weaker});
-            activity.text = value.to_string();
-        }
-        note(app, &s.id, out, &activity.kind, activity.text);
-        core.store.save_message(&s.id, out)?;
-        let mut cancelled = cancel.clone();
-        let answers = tokio::select! { biased;
-            _ = cancelled.changed() => { connection.cancel("quota-fallback"); None },
-            answer = receive => answer.ok(),
-        };
-        connection.drain(&mut |activity| note(app, &s.id, out, &activity.kind, activity.text));
-        core.store.save_message(&s.id, out)?;
-        if *cancel.borrow()
-            || !answers.is_some_and(|a| {
-                a.get("switch")
-                    .is_some_and(|v| v.as_slice() == ["Continue"])
-            })
-        {
-            return Err("Cancelled".into());
-        }
-        note(
+        quota_stop(
             app,
-            &s.id,
+            s,
             out,
-            "fallback",
-            format!(
-                "Approved switch to {} · {} · {}",
-                candidate.provider.binary(),
-                selected.name,
-                next_effort
-            ),
+            a,
+            current_model,
+            if observed { "observed" } else { "paused" },
+            &detail,
         );
-        current = candidate;
-        current_model = Some(selected.id);
-        current_effort = next_effort;
+        core.store.save_message(&s.id, out)?;
+        return Err(error);
     }
 }
 
@@ -2315,7 +2136,7 @@ pub(crate) async fn build_prompt(
     Ok((prompt, format!("{state}\n{history}")))
 }
 
-/// Points Claude and Codex at the code-graph tools when the setting is on. The CLIs query the
+/// Points agents at the code-graph tools when the setting is on. The adapters query the
 /// graph themselves, so nothing is guessed from the request's words.
 async fn repo_references(
     core: &Core,
@@ -2791,7 +2612,7 @@ async fn run_plan(
             "Continuing the native session with the new request and current permissions.".into(),
         );
     }
-    let (mut draft, writer) = stage_fallback(
+    let mut draft = writer_turn(
         app,
         core,
         s,
@@ -2806,11 +2627,6 @@ async fn run_plan(
         resume.as_ref(),
     )
     .await?;
-    let writer_model = if writer.id == plan.account_id {
-        plan.model.clone()
-    } else {
-        None
-    };
     let verify_draft = async |out: &mut Message| {
         self_heal(
             app,
@@ -2818,7 +2634,7 @@ async fn run_plan(
             s,
             out,
             &writer,
-            writer_model.as_deref(),
+            plan.model.as_deref(),
             &plan.effort,
             options,
             baseline.clone(),
@@ -2851,8 +2667,7 @@ async fn run_plan(
                 router::review_partner(&available, &writer).cloned()
             });
         if let Some(reviewer) = reviewer {
-            // Resolve against the actual independent account after writer fallback, not
-            // a model ID belonging to the originally planned reviewer.
+            // Resolve the model against the currently available reviewer.
             let models = models_for(core, &reviewer, false, Some(cancel.clone())).await?;
             let task = history.rsplit("user:\n").next().unwrap_or(&history);
             let target = core
@@ -2946,7 +2761,7 @@ async fn run_plan(
                     out,
                     &writer,
                     &revise,
-                    writer_model.as_deref(),
+                    plan.model.as_deref(),
                     &plan.effort,
                     options.access(),
                     cancel.clone(),

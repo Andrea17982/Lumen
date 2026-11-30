@@ -365,17 +365,35 @@ textarea.input {
   background: var(--surface-hover);
 }
 /* Same type and color as the toolbar's other selects; long names end in an ellipsis. */
-.modelInput {
-  width: 15rem;
+.modelValue {
+  position: relative;
   min-width: 0;
+  max-width: 15rem;
+  font: inherit;
+  font-size: var(--text-m);
+  font-weight: var(--weight-regular);
+}
+.modelSizer,
+.modelInput {
+  min-width: 0;
+  padding: var(--space-1) 0 var(--space-1) var(--space-2);
+}
+.modelSizer {
+  display: block;
+  visibility: hidden;
+  white-space: pre;
+  overflow: hidden;
+}
+.modelInput {
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  width: 100%;
   border: 0;
   background: transparent;
   color: var(--text-secondary);
   font: inherit;
-  font-size: var(--text-m);
-  font-weight: var(--weight-regular);
   text-overflow: ellipsis;
-  padding: var(--space-1) 0 var(--space-1) var(--space-2);
   outline: none;
 }
 .modelInput:focus {
@@ -385,6 +403,7 @@ textarea.input {
   box-shadow: var(--focus-ring);
 }
 .modelButton {
+  flex: none;
   width: auto;
   padding: 0 var(--space-2) 0 var(--space-1);
 }

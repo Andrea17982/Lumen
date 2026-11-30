@@ -1037,6 +1037,9 @@ pub fn serve_graph(data: std::path::PathBuf, root: std::path::PathBuf) -> std::i
 }
 
 fn resolve_effort(model: &ModelInfo, requested: &str) -> String {
+    if requested.is_empty() {
+        return model.default_effort.clone();
+    }
     if model.efforts.iter().any(|effort| effort == requested) {
         return requested.into();
     }

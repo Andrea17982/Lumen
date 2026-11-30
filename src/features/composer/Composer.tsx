@@ -14,13 +14,14 @@ const MAX_IMAGE = 24 * 1024 * 1024;
 // /every <interval> [HH:MM] <task>: the daemon parses the interval and the time.
 const EVERY = /^\/every(?:\s+(\S+))?(?:\s+(\d{1,2}:\d{2})(?=\s))?(?:\s+([\s\S]+))?$/i;
 type Queued = { id: string; text: string; starting: boolean };
+type Health = { accountId: string; state: string };
 
 /**
  * Sends work to the daemon. Choices are run options for the next message; access mode belongs to
  * the session and is saved at once. Stop asks the daemon to cancel; "stopped" shows only when
  * the daemon reports it.
  */
-export function Composer({ session, draft }: { session: Session; draft?: { text: string } | null }) {
+export function Composer({ session, draft, continuation, onContinuationDone }: { session: Session; draft?: { text: string } | null; continuation?: string; onContinuationDone?: () => void }) {
   const t = useT();
   const locale = useLocale();
   const sync = useSyncClient();
@@ -28,6 +29,7 @@ export function Composer({ session, draft }: { session: Session; draft?: { text:
   const connected = useSyncState((st) => st.connection.state === 'connected');
   const [text, setText] = useState('');
   const [route, setRoute] = useState<string>(AUTO);
+  const [health, setHealth] = useState<Health[] | null>(null);
   const [policy, setPolicy] = useState<AutoPolicy>('default');
   const accounts = useSyncState((st) => st.accounts);
   const [models, setModels] = useState<ModelInfo[]>([]);
@@ -43,6 +45,7 @@ export function Composer({ session, draft }: { session: Session; draft?: { text:
   const [taking, setTaking] = useState<string>();
   const [queueing, setQueueing] = useState(false);
   const queueState = useSyncState((st) => st.messageQueue?.[session.id]);
+  const form = useRef<HTMLFormElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   // Stop is offered from the moment a message is sent: Auto may still be preparing the turn.
@@ -77,7 +80,24 @@ ${text}` : text));
     ? [{ name: 'every', description: t.slash.every, prompt: '/every ' }, ...pluginCommands.map((c) => ({ name: c.name, description: visibleText(c.description), prompt: visibleText(c.prompt) }))].filter((c) => c.name.toLowerCase().startsWith(slash[1].toLowerCase()))
     : [];
 
-  const account = accounts.find((a) => a.id === route);
+  useEffect(() => {
+    if (!continuation) return;
+    let live = true;
+    setRoute(AUTO);
+    setHealth(null);
+    setError(null);
+    form.current?.querySelector<HTMLButtonElement>('[data-tour-target="agent"]')?.focus();
+    sync.call<Health[]>('provider_health').then(
+      (health) => { if (live) setHealth(health); },
+      (e) => { if (live) setError(String(e)); },
+    );
+    return () => { live = false; };
+  }, [sync, continuation]);
+
+  const eligible = continuation
+    ? accounts.filter((a) => health?.some((h) => h.accountId === a.id && h.state !== 'cooldown'))
+    : accounts;
+  const account = eligible.find((a) => a.id === route);
   useEffect(() => {
     if (!account) return setModels([]);
     let live = true;
@@ -85,7 +105,9 @@ ${text}` : text));
       (list) => {
         if (!live) return;
         setModels(list);
-        const chosen = list.find((m) => m.isDefault) ?? list[0];
+        const named = list.find((m) => m.isDefault && m.id !== 'default');
+        const chosen = named ?? (account.provider === 'claude' ? list.find((m) => m.id === 'sonnet') : undefined)
+          ?? list.find((m) => m.id !== 'default') ?? list[0];
         setModel(chosen?.id ?? null);
         setEffort(chosen?.defaultEffort ?? '');
       },
@@ -112,7 +134,7 @@ ${text}` : text));
   }, [text]);
 
   const current = models.find((m) => m.id === model);
-  const ready = connected && !blocked && !queueing && text.trim().length > 0 && (route === AUTO || (!!account && !!current));
+  const ready = connected && !blocked && !queueing && (!!continuation || text.trim().length > 0) && (route === AUTO || (!!account && !!current));
   const canSend = ready && !running;
 
   async function send(queue = false) {
@@ -121,6 +143,19 @@ ${text}` : text));
       route === AUTO
         ? { mode: AUTO, effort: '', autoPolicy: policy, accessMode: session.accessMode, attachments }
         : { mode: account!.provider, accountId: account!.id, model, effort, accessMode: session.accessMode, attachments };
+    if (continuation) {
+      setSending(true);
+      setError(null);
+      try {
+        await sync.call('continue_elsewhere', { id: session.id, message: continuation, options: { ...options, attachments: [] } });
+        onContinuationDone?.();
+      } catch (e) {
+        setError(String(e));
+      } finally {
+        setSending(false);
+      }
+      return;
+    }
     const routine = EVERY.exec(text.trim());
     if (queue && running && !routine) {
       const sent = text;
@@ -234,9 +269,10 @@ ${current}` : sent));
     );
   }
 
-  const routes = [{ id: AUTO, label: t.modeAuto }, ...accounts.map((a) => ({ id: a.id, label: a.name }))];
+  const routes = [{ id: AUTO, label: t.modeAuto }, ...eligible.map((a) => ({ id: a.id, label: a.name }))];
   return (
     <form
+      ref={form}
       className={s.composer}
       data-tour-target="composer"
       aria-label={t.composer.label}
@@ -295,7 +331,7 @@ ${current}` : sent));
             e.target.value = '';
           }}
         />
-        {attachments.length > 0 && (
+        {!continuation && attachments.length > 0 && (
           <ul className={s.attachments} aria-label={t.conversationText.attachments}>
             {attachments.map((a) => (
               <li key={a}>
@@ -307,7 +343,7 @@ ${current}` : sent));
             ))}
           </ul>
         )}
-        {commands.length > 0 && (
+        {!continuation && commands.length > 0 && (
           <ul className={s.commands} aria-label={t.composer.commands}>
             {commands.map((c) => (
               <li key={c.name}>
@@ -325,7 +361,7 @@ ${current}` : sent));
             ))}
           </ul>
         )}
-        <textarea
+        {continuation ? <p className={s.handoffHelp}>{t.recovery.elsewhereHelp}</p> : <textarea
           ref={input}
           className={s.input}
           rows={1}
@@ -338,20 +374,25 @@ ${current}` : sent));
           }}
           onKeyDown={onKeyDown}
           onPaste={onPaste}
-        />
+        />}
         <div className={s.toolbar}>
-          <Select compact tourTarget="agent" label={t.composer.agent} value={route} options={routes} onChange={setRoute} />
+          <Select compact tourTarget="agent" label={t.composer.agent} value={route} options={routes} onChange={(id) => {
+            if (id === route) return;
+            setModels([]);
+            setRoute(id);
+          }} />
           {route === AUTO ? (
             <Select compact tourTarget="auto" label={t.composer.policy} value={policy} options={POLICIES.map((p) => ({ id: p, label: t.composer.policies[p] }))} onChange={setPolicy} />
           ) : (
             <>
-              {models.length > 0 && model && <ModelSelect label={t.composer.model} value={model} options={models.map((m) => ({ id: m.id, label: m.description === 'OpenCode · console credit' ? `${m.name} · ${t.composer.consoleCredit}` : m.description === 'OpenCode · free' ? `${m.name} · ${t.composer.free}` : m.name }))} onChange={(id) => {
+              {models.length > 0 && model && <ModelSelect label={t.composer.model} value={model} options={models.map((m) => ({ id: m.id, label: m.id === 'default' && account?.provider === 'claude' ? t.composer.claudeDefault(m.resolvedId) : m.description === 'OpenCode · console credit' ? `${m.name} · ${t.composer.consoleCredit}` : m.description === 'OpenCode · free' ? `${m.name} · ${t.composer.free}` : m.name }))} onChange={(id) => {
                 setModel(id);
                 setEffort(models.find((m) => m.id === id)?.defaultEffort ?? '');
               }} />}
-              {current && current.efforts.length > 0 && effort && <Select compact label={t.composer.effort} value={effort} options={current.efforts.map((e) => ({ id: e, label: e }))} onChange={setEffort} />}
+              {current && current.efforts.length > 0 && <Select compact label={t.composer.effort} value={current.efforts.includes(effort) ? effort : 'default'} options={[{ id: 'default', label: t.composer.effortDefault }, ...current.efforts.map((e) => ({ id: e, label: e }))]} onChange={(id) => setEffort(id === 'default' ? '' : id)} />}
             </>
           )}
+          {continuation ? <Button variant="plain" onPress={onContinuationDone}>{t.cancel}</Button> : <>
           <Select
             compact
             tourTarget="access"
@@ -364,15 +405,16 @@ ${current}` : sent));
             input.current?.focus();
             picker.current?.click();
           }} />
+          </>}
           <span className={s.spacer} />
-          {tokens !== null && <span className={s.tokens}>{t.composer.tokens(formatNumber(locale, tokens))}</span>}
+          {!continuation && tokens !== null && <span className={s.tokens}>{t.composer.tokens(formatNumber(locale, tokens))}</span>}
           {running ? (
             <Button variant="secondary" data-tour-target="stop" onPress={() => sync.call('cancel_run', { id: session.id }).catch((e) => setError(String(e)))}>
               {t.stop}
             </Button>
           ) : (
             <Button variant="primary" type="submit" isDisabled={!canSend}>
-              {t.send}
+              {continuation ? t.recovery.continueTask : t.send}
             </Button>
           )}
         </div>

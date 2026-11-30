@@ -34,6 +34,11 @@
 .input::placeholder {
   color: var(--text-tertiary);
 }
+.handoffHelp {
+  margin: var(--space-2) var(--space-3) 0;
+  color: var(--text-secondary);
+  font-size: var(--text-m);
+}
 .toolbar {
   display: flex;
   flex-wrap: wrap;

@@ -23,6 +23,8 @@ export function Conversation({ session }: { session: Session }) {
   const connected = useSyncState((st) => st.connection.state === 'connected');
   // A rewind gives the original prompt back to the composer, to edit and send again.
   const [draft, setDraft] = useState<{ text: string } | null>(null);
+  const [handoff, setHandoff] = useState<string>();
+  const continuation = transcript?.messages.at(-1)?.id === handoff && !running ? handoff : undefined;
   const [linkError, setLinkError] = useState<string | null>(null);
   const rewind = useRewind(session.id, (command, args) => sync.call(command, args), (prompt) => {
     setDraft({ text: prompt });
@@ -57,8 +59,8 @@ export function Conversation({ session }: { session: Session }) {
         )}
         {rewind.dialog}
         {linkError && <p className={s.error} role="alert">{linkError}</p>}
-        <Attention session={session} />
-        <Composer session={session} draft={draft} />
+        <Attention session={session} choosing={!!continuation} onChoose={setHandoff} />
+        <Composer session={session} draft={draft} continuation={continuation} onContinuationDone={() => setHandoff(undefined)} />
       </MarkdownHostContext>
       </RewindContext>
     </ConversationContext>

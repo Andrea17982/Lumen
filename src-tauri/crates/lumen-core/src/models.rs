@@ -164,7 +164,7 @@ pub struct Activity {
     pub kind: String,
     pub text: String,
 }
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct RunOptions {
     pub mode: String,

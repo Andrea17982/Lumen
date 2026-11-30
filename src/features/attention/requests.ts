@@ -1,5 +1,5 @@
 import { isSessionActive, type ApprovalRequest, type ApprovalSession, type Interaction, type InteractionResult, type Message, type Scope } from '../../protocol/types';
-import { alternativeOf, type QuotaAlternative } from './quota';
+import { quotaStopOf } from './quota';
 
 /**
  * Invisible formatting and control characters shown as escapes, so a command cannot hide a
@@ -102,18 +102,14 @@ export type Recovery =
   | {
       kind: 'quota';
       messageId: string;
-      /** Resume the same native session once at the reset. */
+      /** Continue with the same model once at the reset. */
       resume: { at: number; estimated: boolean } | null;
-      /** Continue the task in a new turn on the equivalent model Lumen proposed elsewhere. */
-      elsewhere: QuotaAlternative | null;
     }
   | { kind: 'scheduled'; at: number }
   | { kind: 'interrupted' };
 
 /**
- * What the latest reply offers after it stopped. A quota stop with a native session can resume
- * once at the reset, and one with a proposed equivalent model can continue there, each on
- * request; any other interruption is shown and never continued by itself.
+ * What the latest reply offers after it stopped. Continuing always requires an explicit choice.
  */
 export function recovery(messages: readonly Message[], status: string): Recovery | null {
   const last = messages.at(-1);
@@ -127,10 +123,9 @@ export function recovery(messages: readonly Message[], status: string): Recovery
   if (isSessionActive(status)) return null;
   // Only a reply that ended in an error or an interruption can still be recovered.
   const stoppedOnQuota = (status === 'error' || status === 'interrupted') && last.activity.some((a) => a.kind === 'error') && scheduled?.state !== 'resuming';
-  const reset = latest('quota-reset');
+  const reset = latest<{ at?: number; estimated?: boolean; workspace?: string }>('quota-reset');
   const native = last.activity.some((a) => a.kind === 'native');
-  const resume = stoppedOnQuota && native && reset && typeof reset.at === 'number' && reset.at > 0 ? { at: reset.at, estimated: reset.estimated === true } : null;
-  const elsewhere = stoppedOnQuota ? alternativeOf(latest<unknown>('quota-alternative')) : null;
-  if (resume || elsewhere) return { kind: 'quota', messageId: last.id, resume, elsewhere };
+  const resume = (native || reset?.workspace) && reset && typeof reset.at === 'number' && reset.at > 0 ? { at: reset.at, estimated: reset.estimated === true } : null;
+  if (stoppedOnQuota && (resume || quotaStopOf(latest('quota-stop')))) return { kind: 'quota', messageId: last.id, resume };
   return status === 'interrupted' ? { kind: 'interrupted' } : null;
 }

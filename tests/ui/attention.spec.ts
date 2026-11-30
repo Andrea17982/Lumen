@@ -191,7 +191,7 @@ test('a scheduled resume can be cancelled right after it was scheduled', async (
   expect(await resumes()).toBe(before);
 });
 
-test('a quota stop reads in Italian and can continue on the equivalent model of another provider', async ({ page }) => {
+test('a quota stop reads in Italian and lets the user choose another provider and model', async ({ page }) => {
   test.setTimeout(90_000);
   const chat = (await daemon.client.call('create_session', { workspace: daemon.workspace })) as { id: string };
   await daemon.client.call('set_session_access_mode', { id: chat.id, mode: 'ask' });
@@ -201,7 +201,7 @@ test('a quota stop reads in Italian and can continue on the equivalent model of 
   await page.goto(italian);
   await page.getByRole('navigation').getByRole('listitem').first().getByRole('button').first().click();
   const region = page.getByRole('region', { name: 'Richiede la tua attenzione' });
-  const elsewhere = region.getByRole('button', { name: new RegExp(`^Continua con .+ · ${CODEX}$`) });
+  const elsewhere = region.getByRole('button', { name: 'Continua con un altro modello' });
   await expect(elsewhere).toBeVisible({ timeout: 30_000 });
   await expect(region.getByRole('button', { name: /Riprendi al ripristino della quota/ })).toBeVisible();
   // The stop reads in the app's language; the provider's own words follow, marked as its message.
@@ -211,6 +211,11 @@ test('a quota stop reads in Italian and can continue on the equivalent model of 
   await expect(page.getByRole('log').getByText(/^Rate limit reached/)).toHaveCount(0);
   expect(await seriousViolations(page)).toEqual([]);
   await elsewhere.click();
+  const composer = page.getByRole('form');
+  await composer.getByRole('button', { name: /Agente/ }).click();
+  await page.getByRole('option', { name: CODEX }).click();
+  await expect(composer.getByRole('combobox', { name: 'Modello' })).toBeVisible();
+  await composer.getByRole('button', { name: 'Continua il lavoro' }).click();
   await expect(page.getByRole('log').getByText('CONTINUED_ON_CODEX')).toBeVisible({ timeout: 30_000 });
   // A new turn elsewhere, not a replay: the Claude edit stays as it was.
   const attempts = (await readFile(path.join(daemon.workspace, 'quota-reset-attempts.txt'), 'utf8')).trim().split(/\r?\n/);

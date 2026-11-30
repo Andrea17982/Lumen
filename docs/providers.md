@@ -20,6 +20,8 @@ Lumen uses each provider only through its official interface. Subscription login
 - Separate directories do not prove separate identities: OS keychains can be shared.
 - Catalogs are cached for 5 minutes. Lumen accepts only model and reasoning combinations the provider advertises, and never fabricates a list.
 - Cursor and Droid are always selected explicitly. OpenCode is explicit too, and the only automatic fallback: Auto uses it when every Claude and ChatGPT account is unavailable (absent, in cooldown, out of quota, or confirmed signed out), with one curated model per difficulty tier (or the single emergency model pinned in Settings). Failed or ambiguous sign-in checks do not count as signed out. Console-credit models are never automatic. None of them are Orchestra workers.
+- The composer starts with a named Claude model when available. The Claude Code account default delegates model selection to Claude Code and shows the resolved identifier when the CLI reports it.
+- Auto reads the connected catalogs and prefers newer versions within recognized families and capability tiers. A new name with no recognized family enters the balanced tier until Lumen can classify it. OpenCode exposes the effort variants advertised for each model.
 - Ollama runs on loopback only. Lumen rejects remote hosts, proxies, redirects and cloud models, and never pulls a model automatically.
 
 ### Sign-in

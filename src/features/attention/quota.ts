@@ -3,7 +3,7 @@ import type { Interaction, Provider } from '../../protocol/types';
 import { providerName } from '../settings/Accounts';
 import { visibleText } from './requests';
 
-const REASONS = ['observed', 'fallback-off', 'no-alternative', 'model-access'] as const;
+const REASONS = ['observed', 'paused', 'fallback-off', 'no-alternative', 'model-access'] as const;
 
 /** The `quota-stop` activity: why a reply stopped on a quota and did not continue by itself. */
 export interface QuotaStop {
@@ -64,7 +64,10 @@ export function quotaText(t: Catalog, stop: QuotaStop): { summary: string; detai
   const summary =
     stop.reason === 'model-access'
       ? t.quota.modelAccess(stop.model ? shown(stop.model) : t.quota.selectedModel)
-      : `${t.quota.stopped(name)} ${stop.reason === 'observed' ? t.quota.observed : stop.reason === 'fallback-off' ? t.quota.fallbackOff : t.quota.noAlternative}`;
+      : [
+          t.quota.stopped(name),
+          { observed: t.quota.observed, paused: '', 'fallback-off': t.quota.fallbackOff, 'no-alternative': t.quota.noAlternative }[stop.reason],
+        ].filter(Boolean).join(' ');
   const detail = stop.detail.length > 600 ? `${stop.detail.slice(0, 599)}…` : stop.detail;
   return { summary, detail: detail ? t.quota.detail(name, visibleText(detail)) : '' };
 }

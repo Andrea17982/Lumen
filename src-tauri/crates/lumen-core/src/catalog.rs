@@ -35,14 +35,19 @@ pub fn parse_models(provider: &Provider, rows: &Value) -> Vec<ModelInfo> {
                     .filter_map(|e| e.as_str().map(str::to_owned))
                     .collect()
             };
+            let resolved_id = v["resolvedModel"]
+                .as_str()
+                .map(str::trim)
+                .filter(|resolved| !resolved.is_empty() && *resolved != id);
+            let name = if *provider == Provider::Claude && id == "default" {
+                resolved_id.unwrap_or("Claude Code account default")
+            } else {
+                v["displayName"].as_str().unwrap_or(id)
+            };
             Some(ModelInfo {
                 id: id.into(),
-                resolved_id: v["resolvedModel"]
-                    .as_str()
-                    .map(str::trim)
-                    .filter(|resolved| !resolved.is_empty() && *resolved != id)
-                    .map(str::to_owned),
-                name: v["displayName"].as_str().unwrap_or(id).into(),
+                resolved_id: resolved_id.map(str::to_owned),
+                name: name.into(),
                 description: v["description"].as_str().unwrap_or("").into(),
                 efforts,
                 default_effort: v["defaultReasoningEffort"].as_str().unwrap_or("").into(),

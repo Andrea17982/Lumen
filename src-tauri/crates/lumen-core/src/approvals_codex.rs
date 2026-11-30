@@ -232,8 +232,14 @@ fn activity(v: &Value, text: &mut String, emit: &mut impl FnMut(Activity)) {
             match item["type"].as_str().unwrap_or("") {
                 "agentMessage" => {
                     if let Some(t) = item["text"].as_str() {
-                        *text = t.to_string();
-                        push("replace", t.into());
+                        if item["phase"] == "commentary" {
+                            push("thinking", format!("{t}\n\n"));
+                            text.clear();
+                            push("replace", String::new());
+                        } else {
+                            *text = t.to_string();
+                            push("replace", t.into());
+                        }
                     }
                 }
                 "commandExecution" => push(

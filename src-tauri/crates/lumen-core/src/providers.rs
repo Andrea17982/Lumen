@@ -912,6 +912,20 @@ pub(crate) fn graph_enabled(data: &Path) -> bool {
         .unwrap_or(true)
 }
 
+/// Text emitted before the next tool call is progress. Keep it in the transcript disclosure.
+pub(crate) fn move_progress(text: &mut String, emit: &mut impl FnMut(Activity)) {
+    if !text.trim().is_empty() {
+        emit(Activity {
+            kind: "thinking".into(),
+            text: std::mem::take(text) + "\n\n",
+        });
+        emit(Activity {
+            kind: "replace".into(),
+            text: String::new(),
+        });
+    }
+}
+
 /// Adds the code-graph MCP server and, in restricted Claude modes, allows its tools.
 pub(crate) fn add_graph(args: &mut Vec<String>, extra: Vec<String>, p: &Provider) {
     let tools = format!("mcp__{}", crate::graph_mcp::SERVER);

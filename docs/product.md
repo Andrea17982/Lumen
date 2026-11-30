@@ -50,10 +50,10 @@ Every Orchestra run ends with **Team result by Lumen**. Lumen writes this summar
   - permission, browser-action and connector requests.
 
   In the other modes every question waits for you.
-- **Quota.** Exhausted or cooling accounts are excluded before routing. A runtime quota error offers the next model and asks before sending. It warns when that model is weaker. Once work has been observed, Lumen never replays it: partial output stays, and the account cools down.
-- **Resume at quota reset.** This schedules one native continuation with the same account, model and permissions. The local service keeps it across window closes and restarts. The time is the one the provider states, such as Codex's "try again at 1:18 PM" or Claude Code's "resets 3pm". When the provider gives none, the button says the time is an estimate.
-- **Continue on an equivalent model.** After a quota stop, Lumen can propose the same tier on another account, preferring another provider, for example Opus after GPT. Choosing it starts a new turn there with the same permissions. That turn reads the conversation and the files as they are, and nothing already done is sent again.
-- **Continuation.** "Prosegui" inherits the previous task class. A weaker model requires your consent.
+- **Quota.** Auto skips exhausted and cooling accounts. A quota stop keeps partial output and offers recovery before sending another request. The account's cooldown survives a daemon restart.
+- **Resume at quota reset.** This schedules one continuation with the same account, model and permissions. The local service keeps it across window closes and restarts. The button shows the provider's time when available, or an estimated time. A model-access limit without a quota reset offers a model change.
+- **Continue with another model.** Use the composer to pick an available account, model and effort, or choose one of the Auto priorities. The continuation reads the conversation and current files with the same permissions.
+- **Continuation.** Requests such as “Prosegui” or a request to finish after the previous agent ran out of quota inherit the original task class. Auto asks before using a weaker model.
 - **Codex Autopilot.** Lumen continues unfinished work in the same native thread while it observes new tool evidence. Repeated operations with the same outcome do not extend the run. It tries once to recover when progress stalls and pauses for your answer to any structured question. A run stops after 10 attempts at most. When the agent reports a blocker, progress stalls or the limit is reached, the reply and its work are kept, a note says why it stopped and the conversation is marked **Partial**: send a message to continue. Errors are reserved for real failures of Lumen or the provider.
 
 ## Task worktree and Publish
