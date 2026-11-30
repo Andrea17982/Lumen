@@ -13,7 +13,7 @@ interface WorktreeStatus {
   base: string;
   upstream: string;
   blocked: string | null;
-  pr: { url: string; watching: boolean; rounds: number; last: string } | null;
+  pr: { url: string; watching: boolean; rounds: number; last: string; ready: boolean } | null;
 }
 
 export function WorktreeBar({ session }: { session: Session }) {
@@ -90,16 +90,33 @@ function PullRequest({ session, status, onChange, onError }: { session: Session;
   const t = useT();
   const sync = useSyncClient();
   const pr = status.pr!;
+  const [confirm, setConfirm] = useState(false);
+  const [merging, setMerging] = useState(false);
+  const busy = isSessionActive(session.status) || merging;
+  // The merge is external and cannot be undone: it happens only here, after confirmation.
+  const merge = () => {
+    setMerging(true);
+    sync
+      .mutate('merge_task_pr', { id: session.id })
+      .then(onChange, onError)
+      .finally(() => setMerging(false));
+  };
   return (
     <span className={s.pr}>
       <button type="button" className={s.link} onClick={() => void sync.call('open_response_link', { folder: session.workspace, href: pr.url }).catch(onError)}>
         {t.worktree.pr}
       </button>
       <span className={s.quiet} title={pr.watching ? t.worktree.watching : undefined}>
-        {[visibleText(pr.last), pr.rounds ? t.worktree.rounds(pr.rounds) : ''].filter(Boolean).join(' · ')}
+        {[pr.ready ? t.worktree.ready : visibleText(pr.last), pr.rounds ? t.worktree.rounds(pr.rounds) : ''].filter(Boolean).join(' · ')}
       </span>
+      {pr.ready && (
+        <Button variant="secondary" isDisabled={busy} onPress={() => setConfirm(true)}>
+          {t.worktree.merge}
+        </Button>
+      )}
+      <ConfirmDialog isOpen={confirm} onOpenChange={setConfirm} title={t.worktree.mergeTitle} body={t.worktree.mergeBody(visibleText(status.upstream), visibleText(status.base))} confirmLabel={t.worktree.merge} cancelLabel={t.cancel} onConfirm={merge} />
       {pr.watching && (
-        <Button variant="plain" isDisabled={isSessionActive(session.status)} onPress={() => void sync.call('stop_watching_task', { id: session.id }).then(onChange, onError)}>
+        <Button variant="plain" isDisabled={busy} onPress={() => void sync.call('stop_watching_task', { id: session.id }).then(onChange, onError)}>
           {t.worktree.stopWatching}
         </Button>
       )}

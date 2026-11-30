@@ -81,6 +81,10 @@ pub struct Pr {
     pub options: serde_json::Value,
     /// Last state seen on GitHub, for the conversation bar.
     pub last: String,
+    /// The head commit whose checks passed with no change requested: it waits for the user's
+    /// Merge. Withdrawn by any other outcome of the next look.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ready: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -97,6 +101,8 @@ pub struct PrStatus {
     pub watching: bool,
     pub rounds: u32,
     pub last: String,
+    /// Checks passed: the bar offers Merge.
+    pub ready: bool,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -891,6 +897,7 @@ async fn status_of(t: &Task, preview: bool) -> Status {
             watching: p.watching,
             rounds: p.rounds,
             last: p.last.clone(),
+            ready: p.watching && p.ready.is_some(),
         }),
     }
 }
@@ -1305,9 +1312,17 @@ pub async fn stop_watching_task(core: crate::CoreRef<'_>, id: String) -> Result<
     let (_, mut t) = require(&core, &id)?;
     if let Some(pr) = &mut t.pr {
         pr.watching = false;
+        pr.ready = None;
         pr.last = "Not watched".into();
     }
     save(&core, &id, &t)
+}
+
+/// Merges the task's pull request once the user confirms it in the bar.
+#[crate::command]
+pub async fn merge_task_pr(core: crate::CoreRef<'_>, id: String) -> Result<bool, String> {
+    let _job = crate::turns::PreparingJob::reserve_soon(core.inner(), &id).await?;
+    crate::pr_watch::merge(&core, &id).await
 }
 
 #[cfg(test)]
@@ -1383,9 +1398,18 @@ error: expected 1 got 2".into()),
                 {"id":11,"state":"APPROVED","author_association":"OWNER","user":{"login":"andrea"}}
             ])
             .to_string()),
+            ["pr", "merge", ..] => {
+                GH_CALLS.lock().unwrap().push(args.join(" "));
+                match (*MERGE.lock().unwrap(), args.contains(&"--auto")) {
+                    ("direct", false) | ("auto", true) => Ok(String::new()),
+                    _ => Err("Pull request is not mergeable: base branch policy prohibits the merge".into()),
+                }
+            }
             _ => Err("unexpected".into()),
         }
     }
+    /// How the fake GitHub answers `pr merge`: "direct", "auto" (protected base) or "none".
+    static MERGE: std::sync::Mutex<&str> = std::sync::Mutex::new("direct");
 
     fn fake_gh(args: &[&str]) -> Result<String, String> {
         GH_CALLS.lock().unwrap().push(args.join(" "));
@@ -1983,12 +2007,70 @@ node_modules/
             crate::pr_watch::check(&mut task).await.unwrap(),
             crate::pr_watch::Step::GaveUp(_)
         ));
-        // Green checks and no outstanding change request: Lumen merges.
+        // Green checks and no outstanding change request: ready for the user's Merge, at
+        // this head commit. Lumen itself never merges.
         *FAKE_GH.lock().unwrap() = Some(fake_green);
+        let head = HEAD.lock().unwrap().clone();
         assert_eq!(
             crate::pr_watch::check(&mut task).await.unwrap(),
-            crate::pr_watch::Step::Merge
+            crate::pr_watch::Step::Ready(head.clone())
         );
+        let merges = || {
+            GH_CALLS
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|call| call.starts_with("pr merge"))
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        GH_CALLS.lock().unwrap().clear();
+        // As the watcher does after each look.
+        save(&f.core, &s.id, &task).unwrap();
+        let set_ready = |ready: Option<&str>| {
+            let mut saved = load(&f.core, &s.id).unwrap();
+            saved.pr.as_mut().unwrap().ready = ready.map(str::to_owned);
+            save(&f.core, &s.id, &saved).unwrap();
+        };
+        // Not ready: nothing to merge.
+        set_ready(None);
+        let refused = crate::pr_watch::merge(&f.core, &s.id).await.unwrap_err();
+        assert!(refused.contains("not ready"), "{refused}");
+        // Ready on an older head: the pull request changed, so Lumen looks again first.
+        set_ready(Some("0000000000000000000000000000000000000000"));
+        let changed = crate::pr_watch::merge(&f.core, &s.id).await.unwrap_err();
+        assert!(changed.contains("changed since"), "{changed}");
+        assert!(load(&f.core, &s.id).unwrap().pr.unwrap().ready.is_none());
+        assert!(
+            merges().is_empty(),
+            "nothing is merged without a fresh match"
+        );
+        // A protected base branch where GitHub refuses both: nothing merged, still ready.
+        *MERGE.lock().unwrap() = "none";
+        set_ready(Some(&head));
+        let blocked = crate::pr_watch::merge(&f.core, &s.id).await.unwrap_err();
+        assert!(blocked.contains("did not merge"), "{blocked}");
+        let after = load(&f.core, &s.id).unwrap().pr.unwrap();
+        assert_eq!(after.ready.as_deref(), Some(head.as_str()));
+        assert!(after.last.starts_with("Merge blocked"), "{}", after.last);
+        // Automatic merge waits for the base branch's requirements.
+        *MERGE.lock().unwrap() = "auto";
+        assert!(!crate::pr_watch::merge(&f.core, &s.id).await.unwrap());
+        // The user's Merge merges exactly the head commit that was checked, once.
+        *MERGE.lock().unwrap() = "direct";
+        set_ready(Some(&head));
+        GH_CALLS.lock().unwrap().clear();
+        assert!(crate::pr_watch::merge(&f.core, &s.id).await.unwrap());
+        assert_eq!(
+            merges(),
+            vec![format!(
+                "pr merge https://github.com/o/r/pull/7 --merge --match-head-commit {head}"
+            )]
+        );
+        let merged = load(&f.core, &s.id).unwrap().pr.unwrap();
+        assert!(merged.ready.is_none() && merged.last == "Merging");
+        assert!(crate::pr_watch::merge(&f.core, &s.id).await.is_err());
+        assert_eq!(merges().len(), 1, "a second Merge does not merge again");
         *FAKE_GH.lock().unwrap() = Some(fake_pr);
         *STATE.lock().unwrap() = "MERGED";
         assert_eq!(
@@ -2289,7 +2371,7 @@ node_modules/
         match args {
             ["pr", "view", ..] => Ok(serde_json::json!({
                 "state": "OPEN",
-                "headRefOid": "",
+                "headRefOid": *HEAD.lock().unwrap(),
                 "reviewDecision": "",
                 "statusCheckRollup": [{"name":"build","status":"COMPLETED","conclusion":"SUCCESS"}]
             })
@@ -2308,7 +2390,26 @@ node_modules/
     #[tokio::test]
     async fn green_checks_merge_only_after_the_reviews_were_read() {
         let _serial = SERIAL.lock().await;
-        let dir = std::env::temp_dir();
+        // A real repository: readiness names the head commit GitHub and the task agree on.
+        let dir = std::env::temp_dir().join(format!("lumen-ready-{}", crate::models::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        git(&dir, &["init", "-q"]).await;
+        git(
+            &dir,
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.invalid",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "x",
+            ],
+        )
+        .await;
+        *HEAD.lock().unwrap() = git(&dir, &["rev-parse", "HEAD"]).await.trim().to_string();
         let mut task = Task {
             origin: dir.to_string_lossy().into(),
             top: dir.to_string_lossy().into(),
@@ -2335,6 +2436,10 @@ node_modules/
         let read = crate::pr_watch::check(&mut task).await;
         *FAKE_GH.lock().unwrap() = None;
         assert!(unread.unwrap_err().contains("502"));
-        assert_eq!(read.unwrap(), crate::pr_watch::Step::Merge);
+        assert_eq!(
+            read.unwrap(),
+            crate::pr_watch::Step::Ready(HEAD.lock().unwrap().clone())
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

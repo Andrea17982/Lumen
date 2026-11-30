@@ -23,6 +23,7 @@ pub fn receipted(command: &str) -> bool {
             | "orchestra_cancel"
             | "orchestra_resume"
             | "orchestra_raise"
+            | "merge_task_pr"
     )
 }
 
@@ -34,6 +35,7 @@ pub fn deadline(command: &str) -> std::time::Duration {
         command,
         "run_project_check"
             | "publish_task"
+            | "merge_task_pr"
             | "apply_task"
             | "discard_task"
             | "compact_session"

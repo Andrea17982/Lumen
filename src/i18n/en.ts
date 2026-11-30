@@ -630,8 +630,12 @@ export const en = {
     discardBody: (path: string) => `The conversation returns to the project folder. The branch and all task files stay at ${path}.`,
     discardPr: (url: string) => `The pull request ${url} stays open on GitHub, and Lumen stops following it.`,
     pr: 'Pull request',
-    watching: 'Lumen checks it every minute and fixes failed checks and requested changes.',
+    watching: 'Lumen checks it every minute and fixes failed checks and requested changes. It merges only when you choose Merge.',
     stopWatching: 'Stop watching',
+    ready: 'Ready to merge',
+    merge: 'Merge',
+    mergeTitle: 'Merge this pull request?',
+    mergeBody: (branch: string, base: string) => `GitHub merges ${branch} into ${base}, at the commit whose checks passed. Lumen cannot undo this.`,
     rounds: (n: number) => plural(n, 'en', { one: '1 round of fixes', other: `${n} rounds of fixes` }),
   },
   composer: {

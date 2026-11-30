@@ -630,8 +630,12 @@ export const it: Catalog = {
     discardBody: (path: string) => `La conversazione torna alla cartella del progetto. Il branch e tutti i file del task restano in ${path}.`,
     discardPr: (url: string) => `La pull request ${url} resta aperta su GitHub e Lumen smette di seguirla.`,
     pr: 'Pull request',
-    watching: 'Lumen la controlla ogni minuto e corregge verifiche fallite e modifiche richieste.',
+    watching: 'Lumen la controlla ogni minuto e corregge verifiche fallite e modifiche richieste. La unisce solo quando scegli Unisci.',
     stopWatching: 'Smetti di controllare',
+    ready: 'Pronta per il merge',
+    merge: 'Unisci',
+    mergeTitle: 'Unire questa pull request?',
+    mergeBody: (branch, base) => `GitHub unisce ${branch} in ${base}, al commit le cui verifiche sono passate. Lumen non può annullarlo.`,
     rounds: (n) => plural(n, 'it', { one: '1 giro di correzioni', other: `${n} giri di correzioni` }),
   },
   composer: {
