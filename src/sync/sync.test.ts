@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { ApprovalRequest, Connection, Frame, Message, RunEvent } from '../protocol/types';
+import type { ApprovalRequest, Connection, Frame, Message, RunEvent, Session } from '../protocol/types';
 import type { Transport } from '../transport/types';
 import { apply, FIRST_PAGE, PAGE, START_TAIL, Sync } from './sync';
 
@@ -33,13 +33,14 @@ const ev = (seq: number | undefined, kind: string, text: string, messageId = 'm2
 const run = (...args: Parameters<typeof ev>): Frame => ({ event: 'lumen:run', payload: ev(...args) });
 const user: Message = { id: 'm1', role: 'user', text: 'Hello', activity: [], eventSeq: 0, snapshotSeq: 10 };
 const partial = (text: string, seq: number): Message => ({ id: 'm2', role: 'assistant', text, activity: [], eventSeq: seq, snapshotSeq: seq });
-const session = (status: string) => ({ id: 's1', title: 'Fixture', pinned: false, status, workspace: 'C:/w', updatedAt: 1, workspaceId: null, accessMode: 'read-only' });
+const session = (status: string): Session => ({ id: 's1', title: 'Fixture', pinned: false, status, workspace: 'C:/w', updatedAt: 1, workspaceId: null, accessMode: 'read-only' });
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((r) => (resolve = r));
-  return { promise, resolve };
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((r, j) => ((resolve = r), (reject = j)));
+  return { promise, resolve, reject };
 }
 
 describe('apply', () => {
@@ -73,6 +74,72 @@ describe('apply', () => {
 });
 
 describe('Sync', () => {
+  it('drops an older session-list response after a newer search wins', async () => {
+    const old = deferred<Session[]>();
+    const daemon = fakeDaemon({
+      list_sessions: (args) => args.search === '' ? old.promise : [{ ...session('completed'), id: 'new', title: 'New result' }],
+    });
+    const sync = new Sync(daemon.transport);
+    await sync.start();
+    await sync.searchSessions('new');
+    old.resolve([session('completed')]);
+    await settle();
+    expect(sync.getState().sessions.map((item) => item.id)).toEqual(['new']);
+    expect(sync.getState().search).toBe('new');
+  });
+
+  it('keeps the newest of two reads of the same search', async () => {
+    const old = deferred<Session[]>();
+    let reads = 0;
+    const daemon = fakeDaemon({
+      list_sessions: () => (++reads === 1 ? old.promise : [{ ...session('completed'), id: 'new' }]),
+    });
+    const sync = new Sync(daemon.transport);
+    await sync.start();
+    await sync.showMore();
+    old.resolve([{ ...session('completed'), id: 'old' }]);
+    await settle();
+    expect(sync.getState().sessions.map((item) => item.id)).toEqual(['new']);
+  });
+
+  it('does not publish the error of a superseded session read', async () => {
+    const old = deferred<Session[]>();
+    let reads = 0;
+    const daemon = fakeDaemon({
+      list_sessions: () => (++reads === 1 ? old.promise : [{ ...session('completed'), id: 'new' }]),
+    });
+    const sync = new Sync(daemon.transport);
+    await sync.start();
+    await sync.searchSessions('new');
+    old.reject('database is locked');
+    await settle();
+    expect(sync.getState().sessions.map((item) => item.id)).toEqual(['new']);
+    expect(sync.getState().error).toBeUndefined();
+  });
+
+  it('shows a failed start instead of connecting forever', async () => {
+    const daemon = fakeDaemon({ list_sessions: () => [] });
+    daemon.transport.connection = () => Promise.reject('bridge unavailable');
+    const sync = new Sync(daemon.transport);
+    await sync.start();
+    expect(sync.getState().connection).toEqual({ state: 'failed', detail: 'bridge unavailable' });
+  });
+
+  it('does not subscribe or connect after stop wins a pending start', async () => {
+    const subscription = deferred<() => void>();
+    const daemon = fakeDaemon({ list_sessions: () => [] });
+    let unsubscribed = false;
+    daemon.transport.subscribe = () => subscription.promise;
+    const sync = new Sync(daemon.transport);
+    const starting = sync.start();
+    sync.stop();
+    subscription.resolve(() => { unsubscribed = true; });
+    await starting;
+    expect(unsubscribed).toBe(true);
+    expect(sync.getState().connection.state).toBe('connecting');
+    expect(daemon.calls).not.toContain('list_sessions');
+  });
+
   it('shows a failed transcript read and reads again by itself instead of loading forever', async () => {
     vi.useFakeTimers();
     try {

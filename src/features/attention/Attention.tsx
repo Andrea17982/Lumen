@@ -6,7 +6,7 @@ import { formatDate, formatTime } from '../../i18n/format';
 import type { Locale } from '../../i18n';
 import { isSessionActive, type Session } from '../../protocol/types';
 import { useSyncClient, useSyncState } from '../../sync/react';
-import { openQuestions, recovery, shown, type Recovery } from './requests';
+import { openQuestions, recovery, shown, visibleText, type Recovery } from './requests';
 import { elsewhereLabel } from './quota';
 import { ApprovalCard } from './ApprovalCard';
 import { QuestionCard } from './QuestionCard';
@@ -73,7 +73,8 @@ export function Attention({ session }: { session: Session }) {
           onOpenSignIn={() => sync.call('open_connector_url', { id: q.request.id }, session.id)}
         />
       ))}
-      {stopped && <RecoveryCard recovery={stopped} session={session} />}
+      {/* A new key per offer: the one-press latch of one action never disables the next one. */}
+      {stopped && <RecoveryCard key={stopped.kind === 'quota' ? `quota:${stopped.messageId}` : stopped.kind === 'scheduled' ? `scheduled:${stopped.at}` : stopped.kind} recovery={stopped} session={session} />}
     </section>
   );
 }
@@ -90,15 +91,19 @@ function RecoveryCard({ recovery, session }: { recovery: Recovery; session: Sess
   const sync = useSyncClient();
   const [working, setWorking] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const sending = useRef(false);
   const blocked = useSyncState((st) => st.unconfirmed.some((u) => u.sessionId === session.id));
   const help = useId();
-  const run =(command: string, args: Record<string, unknown>) => {
+  const run = (command: string, args: Record<string, unknown>) => {
+    if (sending.current) return;
+    sending.current = true;
     setWorking(true);
     setError(null);
-    sync
-      .call(command, args)
-      .catch((e) => setError(String(e)))
-      .finally(() => setWorking(false));
+    sync.call(command, args).catch((e) => {
+      setError(visibleText(String(e)));
+      sending.current = false;
+      setWorking(false);
+    });
   };
   return (
     <div className={s.card}>

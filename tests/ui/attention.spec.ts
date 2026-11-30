@@ -172,6 +172,25 @@ test('a reply stopped by the quota resumes once, on request, when the quota rese
   await expect(resume).toHaveCount(0);
 });
 
+test('a scheduled resume can be cancelled right after it was scheduled', async ({ page }) => {
+  test.setTimeout(90_000);
+  await open(page, CLAUDE);
+  await send(page, 'QUOTA_RESET_FIXTURE QUOTA_RESET_CANCEL');
+  const resume = attention(page).getByRole('button', { name: /Resume when the quota resets/ });
+  await expect(resume).toBeVisible({ timeout: 30_000 });
+  const resumes = async () => (await readFile(path.join(daemon.workspace, 'quota-reset-attempts.txt'), 'utf8')).split(/\r?\n/).filter((line) => line.trim() === 'resume').length;
+  const before = await resumes();
+  await resume.click();
+  // The scheduled card replaces the quota card: the press on Resume does not disable Cancel.
+  const cancel = attention(page).getByRole('button', { name: 'Cancel', exact: true });
+  await expect(cancel).toBeEnabled();
+  await cancel.click();
+  await expect(cancel).toHaveCount(0, { timeout: 10_000 });
+  // Past the 5-second reset: nothing resumed.
+  await page.waitForTimeout(7_000);
+  expect(await resumes()).toBe(before);
+});
+
 test('a quota stop reads in Italian and can continue on the equivalent model of another provider', async ({ page }) => {
   test.setTimeout(90_000);
   const chat = (await daemon.client.call('create_session', { workspace: daemon.workspace })) as { id: string };

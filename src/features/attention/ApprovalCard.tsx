@@ -36,7 +36,6 @@ export function ApprovalCard({ request, sessions, now, onDecide }: { request: Ap
       await onDecide(action, note.trim() || null);
     } catch (e) {
       setError(visibleText(String(e)));
-    } finally {
       sending.current = false;
       setWorking(false);
     }

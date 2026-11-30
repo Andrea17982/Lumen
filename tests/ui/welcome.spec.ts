@@ -20,6 +20,8 @@ async function accessible(page: Page) {
 }
 
 test('configures appearance, verifies CLI sign-in, opens a folder and finishes the tour', async ({ page }) => {
+  // About 30 s alone (four axe passes and the tour): the default limit failed it under a full run.
+  test.setTimeout(60_000);
   const codex = await daemon.client.call('add_account', { provider: 'gpt', name: 'Codex fixture' });
   await writeFile(path.join(daemon.data, 'accounts', codex.id, 'signed-out-fixture'), '');
   await page.emulateMedia({ reducedMotion: 'reduce' });

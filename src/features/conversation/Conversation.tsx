@@ -8,6 +8,7 @@ import { MarkdownHostContext, type MarkdownHost } from './Markdown';
 import { ConversationContext, type ConversationHost } from './MessageView';
 import { RewindContext, useRewind, type RewindHost } from './Rewind';
 import { Transcript } from './Transcript';
+import { visibleText } from '../attention/requests';
 import s from './Conversation.module.css';
 
 
@@ -22,6 +23,7 @@ export function Conversation({ session }: { session: Session }) {
   const connected = useSyncState((st) => st.connection.state === 'connected');
   // A rewind gives the original prompt back to the composer, to edit and send again.
   const [draft, setDraft] = useState<{ text: string } | null>(null);
+  const [linkError, setLinkError] = useState<string | null>(null);
   const rewind = useRewind(session.id, (command, args) => sync.call(command, args), (prompt) => {
     setDraft({ text: prompt });
     void sync.resync();
@@ -32,7 +34,10 @@ export function Conversation({ session }: { session: Session }) {
   const links = useMemo<MarkdownHost>(
     () => ({
       // The daemon validates the target and the shell opens it; nothing opens from the page.
-      openLink: (href) => void sync.call('open_response_link', { folder: session.workspace, href }).catch(() => {}),
+      openLink: (href) => {
+        setLinkError(null);
+        void sync.call('open_response_link', { folder: session.workspace, href }).catch((error) => setLinkError(visibleText(String(error))));
+      },
       image: (href) => sync.call<string>('response_image_data', { folder: session.workspace, href }),
     }),
     [sync, session.workspace],
@@ -51,6 +56,7 @@ export function Conversation({ session }: { session: Session }) {
           <Transcript messages={transcript.messages} running={running} outgoing={outgoing} onDismiss={(id) => sync.dismiss(id)} />
         )}
         {rewind.dialog}
+        {linkError && <p className={s.error} role="alert">{linkError}</p>}
         <Attention session={session} />
         <Composer session={session} draft={draft} />
       </MarkdownHostContext>

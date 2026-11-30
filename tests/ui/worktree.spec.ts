@@ -93,10 +93,15 @@ test('a pull request whose checks passed waits for the user to merge it', async 
   // The watcher marks a pull request ready when its checks pass; Lumen never merges it itself.
   const file = path.join(daemon.data, 'worktrees', chat.id.replace(/[^A-Za-z0-9-]/g, ''), 'task.json');
   const task = JSON.parse(await readFile(file, 'utf8'));
-  task.pr = { url: 'https://github.com/o/r/pull/7', base: 'main', watching: true, rounds: 0, handled: [], options: {}, last: 'Checks running', ready: 'a'.repeat(40) };
+  task.pr = { url: 'https://github.com/o/r/pull/7', base: 'main', watching: true, rounds: 0, handled: [], options: {}, last: 'Checks running' };
   await writeFile(file, JSON.stringify(task));
   await page.reload();
-  await expect(bar(page)).toContainText('Ready to merge');
+  await expect(bar(page)).toContainText('Checks running');
+  await expect(bar(page).getByRole('button', { name: 'Merge' })).toHaveCount(0);
+  // The watcher's next look sends no conversation event: the bar still offers Merge without a reload.
+  task.pr.ready = 'a'.repeat(40);
+  await writeFile(file, JSON.stringify(task));
+  await expect(bar(page)).toContainText('Ready to merge', { timeout: 45_000 });
   await bar(page).getByRole('button', { name: 'Merge' }).click();
   const dialog = page.getByRole('alertdialog');
   await expect(dialog).toContainText('into main');

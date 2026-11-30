@@ -113,18 +113,34 @@ export class Sync {
   /** Approval snapshots being read; true when a change arrived meanwhile and it must be read again. */
   private approvalLoads = new Map<string, boolean>();
   private unsubscribe?: () => void;
+  private lifecycle = 0;
+  private sessionLoads = 0;
 
   constructor(private transport: Transport) {}
 
   async start() {
-    this.unsubscribe = await this.transport.subscribe((frame) => this.onFrame(frame));
-    this.onConnection(await this.transport.connection());
+    const lifecycle = ++this.lifecycle;
+    try {
+      const unsubscribe = await this.transport.subscribe((frame) => this.onFrame(frame));
+      if (lifecycle !== this.lifecycle) return unsubscribe();
+      this.unsubscribe?.();
+      this.unsubscribe = unsubscribe;
+      const connection = await this.transport.connection();
+      if (lifecycle === this.lifecycle) this.onConnection(connection);
+    } catch (error) {
+      // The shell could not attach: say so instead of showing Connecting forever.
+      if (lifecycle === this.lifecycle) this.set({ connection: { state: 'failed', detail: errorText(error) } });
+    }
   }
 
   stop() {
+    this.lifecycle++;
     this.unsubscribe?.();
+    this.unsubscribe = undefined;
     clearTimeout(this.refresh);
     clearTimeout(this.questionRefresh);
+    clearTimeout(this.retryTimer);
+    this.retryTimer = undefined;
   }
 
   getState = () => this.state;
@@ -419,20 +435,29 @@ ${text}` : text;
 
   private async loadSessions() {
     // M5 adds paging and search; the first page is enough for the shell.
+    const request = ++this.sessionLoads;
     const search = this.state.search;
     const pages = this.pages;
+    // A newer search, page or refresh may have started meanwhile: the newest read wins, and
+    // a superseded read neither publishes its list nor its error.
+    const stale = () => request !== this.sessionLoads || search !== this.state.search;
     const read: Session[] = [];
     let complete = true;
-    for (let page = 0; page < pages; page++) {
-      const chunk = (await this.transport.call('list_sessions', { search, offset: page * SESSION_PAGE })) as Session[];
-      read.push(...chunk);
-      complete = chunk.length < SESSION_PAGE;
-      if (complete) break;
+    try {
+      for (let page = 0; page < pages; page++) {
+        const chunk = (await this.transport.call('list_sessions', { search, offset: page * SESSION_PAGE })) as Session[];
+        read.push(...chunk);
+        complete = chunk.length < SESSION_PAGE;
+        if (complete) break;
+      }
+      if (stale()) return;
+      const workspaces = (await this.transport.call('list_workspaces', {})) as Workspace[];
+      if (stale()) return;
+      this.set({ sessions: read, sessionsComplete: complete, workspaces });
+    } catch (error) {
+      if (stale()) return;
+      throw error;
     }
-    // A newer search may have started meanwhile: its own read wins.
-    if (search !== this.state.search) return;
-    const workspaces = (await this.transport.call('list_workspaces', {})) as Workspace[];
-    this.set({ sessions: read, sessionsComplete: complete, workspaces });
   }
 
   /** The system folder picker, through the shell. */
