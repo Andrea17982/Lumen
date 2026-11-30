@@ -145,6 +145,10 @@ export const en = {
         : reason === 'limit'
           ? 'Autopilot paused after 10 attempts. The work so far is kept; send a message to continue.'
           : 'Autopilot paused because the last attempts made no new progress. The work so far is kept; send a message to continue.',
+    boundary: (reason: string) =>
+      reason === 'project-settings'
+        ? 'In Ask first, this project’s Claude settings (.claude/settings.json) do not apply: its hooks and permission rules did not run. Its CLAUDE.md was still read.'
+        : 'Lumen kept this reply within its permissions.',
   },
   kinds: {
     tool: 'Tool',

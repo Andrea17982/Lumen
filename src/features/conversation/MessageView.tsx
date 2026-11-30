@@ -70,6 +70,11 @@ export const MessageView = memo(function MessageView({ message, live }: { messag
           {t.conversationText.autopilotStopped(reason)}
         </p>
       ))}
+      {parts.boundaries.map((reason, i) => (
+        <p key={i} className={s.notice} role="note">
+          {t.conversationText.boundary(reason)}
+        </p>
+      ))}
       {parts.quota && <QuotaNote stop={parts.quota} />}
       {parts.errors.map((e, i) => (
         <p key={i} className={s.error} role="note">

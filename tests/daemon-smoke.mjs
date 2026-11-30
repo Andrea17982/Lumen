@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, readdir, rm } from 'node:fs/promises';
 import { spawn, execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -164,6 +164,32 @@ console.log(spawnSync(process.execPath,['ipc-probe.mjs','nested'],{encoding:'utf
     const owned = JSON.parse(await readFile(path.join(stoppedFolder, 'daemon-owned-pids.json'), 'utf8'));
     for (const pid of owned) {
       assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+    }
+    {
+      // Ask first: the project's Claude settings (allow rules, hooks) do not apply, and its
+      // CLAUDE.md still reaches Claude through a file Lumen removes after the turn.
+      const askFolder = await mkdtemp(path.join(data, 'ask-settings-'));
+      await mkdir(path.join(askFolder, '.claude'));
+      await writeFile(path.join(askFolder, 'CLAUDE.md'), 'PROJECT_INSTRUCTIONS_MARKER');
+      await writeFile(
+        path.join(askFolder, '.claude', 'settings.json'),
+        JSON.stringify({ permissions: { allow: ['Bash(node:*)'] }, hooks: { UserPromptSubmit: [{ hooks: [{ type: 'command', command: 'echo PROJECT_HOOK_MARKER' }] }] } }),
+      );
+      const askChat = await client.call('create_session', { workspace: askFolder });
+      await client.call('send_message', {
+        id: askChat.id,
+        text: 'CLAUDE_ASK_SETTINGS_FIXTURE',
+        options: { ...stopOptions, accessMode: 'ask' },
+      });
+      for (let i = 0; i < 200 && !(await client.call('__status')).idle; i++) await sleep(100);
+      const asked = (await client.call('get_messages', { id: askChat.id })).at(-1);
+      assert.equal(asked.text.trim(), 'ASK_SETTINGS_OK', JSON.stringify(asked.activity.filter((a) => a.kind === 'error')));
+      assert.deepEqual(
+        asked.activity.filter((a) => a.kind === 'boundary').map((a) => JSON.parse(a.text).reason),
+        ['project-settings'],
+      );
+      const leftover = (await readdir(path.join(data, 'accounts', quotaHandoff.id))).filter((f) => f.startsWith('lumen-instructions-'));
+      assert.deepEqual(leftover, [], 'the instructions file ends with the turn');
     }
     await client.call('send_message', { id: stoppedChat.id, text: 'DAEMON_RESUME_FIXTURE', options: stopOptions });
     for (let i = 0; i < 100 && !(await client.call('__status')).idle; i++) await sleep(50);

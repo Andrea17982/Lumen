@@ -145,6 +145,10 @@ export const it: Catalog = {
         : reason === 'limit'
           ? 'Autopilot si è messo in pausa dopo 10 tentativi. Il lavoro svolto resta; invia un messaggio per proseguire.'
           : 'Autopilot si è messo in pausa perché gli ultimi tentativi non hanno fatto nuovi progressi. Il lavoro svolto resta; invia un messaggio per proseguire.',
+    boundary: (reason: string) =>
+      reason === 'project-settings'
+        ? 'In Chiedi prima le impostazioni Claude di questo progetto (.claude/settings.json) non valgono: i suoi hook e le sue regole di permesso non sono stati applicati. Il CLAUDE.md è stato letto comunque.'
+        : 'Lumen ha tenuto questa risposta entro i suoi permessi.',
   },
   kinds: {
     tool: 'Strumento',

@@ -14,6 +14,111 @@ use tokio::{
 fn response(id: &Value, result: Value) -> Value {
     json!({"type":"control_response","response":{"subtype":"success","request_id":id,"response":result}})
 }
+
+/// Claude's project instructions, which `--setting-sources user` also stops the CLI from loading
+/// (verified with Claude Code 2.1.327): the CLAUDE.md files from the filesystem root down to the
+/// working folder. `@` imports are not expanded. Instructions only; a project's settings, hooks
+/// and permission rules are never passed on.
+fn project_memory(cwd: &std::path::Path) -> String {
+    const FILE: u64 = 256 * 1024;
+    const TOTAL: usize = 512 * 1024;
+    let mut folders: Vec<_> = cwd.ancestors().collect();
+    folders.reverse();
+    let mut out = String::new();
+    for folder in folders {
+        for name in ["CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md"] {
+            let path = folder.join(name);
+            let Ok(meta) = std::fs::metadata(&path) else {
+                continue;
+            };
+            if !meta.is_file() || meta.len() > FILE {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            if text.trim().is_empty() || out.len() + text.len() > TOTAL {
+                continue;
+            }
+            out.push_str(&format!(
+                "\nContents of {} (project instructions):\n\n{}\n",
+                path.display(),
+                text.trim_end()
+            ));
+        }
+    }
+    if out.is_empty() {
+        return out;
+    }
+    format!("Codebase and user instructions are shown below. Be sure to adhere to these instructions.\n{out}")
+}
+
+/// Whether the folder has Claude settings that a restricted turn leaves out, so the reply can
+/// say why its hooks and permission rules did not apply.
+fn has_project_settings(cwd: &std::path::Path) -> bool {
+    ["settings.json", "settings.local.json"].iter().any(|name| {
+        std::fs::read_to_string(cwd.join(".claude").join(name))
+            .ok()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+            .and_then(|value| value.as_object().map(|o| !o.is_empty()))
+            .unwrap_or(false)
+    })
+}
+
+#[cfg(test)]
+mod project_tests {
+    use super::*;
+    #[test]
+    fn instructions_come_from_every_level_and_settings_never_do() {
+        let root = std::env::temp_dir().join(format!("lumen-memory-{}", uuid::Uuid::new_v4()));
+        let nested = root.join("repo").join("app");
+        std::fs::create_dir_all(nested.join(".claude")).unwrap();
+        std::fs::write(root.join("repo").join("CLAUDE.md"), "OUTER_RULE").unwrap();
+        std::fs::write(nested.join("CLAUDE.md"), "INNER_RULE").unwrap();
+        std::fs::write(nested.join(".claude").join("CLAUDE.md"), "DOT_RULE").unwrap();
+        std::fs::write(nested.join("CLAUDE.local.md"), "LOCAL_RULE").unwrap();
+        std::fs::write(nested.join("empty.md"), "").unwrap();
+        assert!(!has_project_settings(&nested));
+        std::fs::write(nested.join(".claude").join("settings.json"), "{}").unwrap();
+        assert!(
+            !has_project_settings(&nested),
+            "an empty settings file changes nothing"
+        );
+        std::fs::write(
+            nested.join(".claude").join("settings.local.json"),
+            r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"HOOK_SECRET"}]}]}}"#,
+        )
+        .unwrap();
+        assert!(has_project_settings(&nested));
+        let memory = project_memory(&nested);
+        let at = |marker: &str| memory.find(marker).unwrap_or_else(|| panic!("{marker}"));
+        assert!(
+            at("OUTER_RULE") < at("INNER_RULE"),
+            "outer folders come first"
+        );
+        at("DOT_RULE");
+        at("LOCAL_RULE");
+        assert!(!memory.contains("HOOK_SECRET"));
+        std::fs::write(nested.join("CLAUDE.md"), "x".repeat(256 * 1024 + 1)).unwrap();
+        assert!(
+            !project_memory(&nested).contains("xxxx"),
+            "an oversized file is left out"
+        );
+        assert_eq!(
+            project_memory(&std::env::temp_dir().join("lumen-no-such-folder")),
+            ""
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+/// The instructions file lives only as long as the turn.
+struct MemoryFile(std::path::PathBuf);
+impl Drop for MemoryFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
 /// The empty successful result a resumed session sends when it closes queued work, such as
 /// the notice for a background task the previous process left running (Claude Code 2.1.327).
 fn stale_result(value: &Value) -> bool {
@@ -117,12 +222,36 @@ pub async fn execute(
         // The CLI echoes the prompt when it starts it: the turn's result is the one after it.
         "--replay-user-messages".into(),
     ]);
+    let mut _memory = None;
     if input.access == AccessMode::Ask {
         if let Some(model) = input.model {
             args.extend(["--model".into(), model.into()]);
         }
         if !input.effort.is_empty() {
             args.extend(["--effort".into(), input.effort.into()]);
+        }
+        // A repository must not approve its own commands or run hooks while every action waits
+        // for the user: only the account's own settings apply. Read only and File edits get
+        // the same from `--restricted`. The project's instructions are passed on by Lumen.
+        args.extend(["--setting-sources".into(), "user".into()]);
+        let memory = project_memory(&cwd);
+        if !memory.is_empty() {
+            let path = input
+                .config
+                .join(format!("lumen-instructions-{}.md", uuid::Uuid::new_v4()));
+            std::fs::write(&path, memory)
+                .map_err(|e| format!("Cannot pass the project instructions to Claude: {e}"))?;
+            args.extend([
+                "--append-system-prompt-file".into(),
+                path.to_string_lossy().into_owned(),
+            ]);
+            _memory = Some(MemoryFile(path));
+        }
+        if has_project_settings(&cwd) {
+            emit(Activity {
+                kind: "boundary".into(),
+                text: json!({"reason":"project-settings"}).to_string(),
+            });
         }
     }
     let native_id = input

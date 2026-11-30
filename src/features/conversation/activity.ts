@@ -2,7 +2,7 @@ import type { Activity, Interaction, InteractionResult, Message } from '../../pr
 import { quotaStopOf, type QuotaStop } from '../attention/quota';
 
 /** How one activity kind appears in a message. Unknown kinds become generic steps. */
-export type Role = 'step' | 'reasoning' | 'error' | 'notice' | 'image' | 'attachments' | 'model' | 'plan' | 'question' | 'hidden' | 'later';
+export type Role = 'step' | 'reasoning' | 'error' | 'notice' | 'boundary' | 'image' | 'attachments' | 'model' | 'plan' | 'question' | 'hidden' | 'later';
 
 // Telemetry and state the client reads elsewhere (or not at all), never listed as steps.
 const HIDDEN = new Set([
@@ -26,6 +26,7 @@ export function roleOf(kind: string): Role {
   if (kind === 'thinking') return 'reasoning';
   if (kind === 'error') return 'error';
   if (kind === 'autopilot-stopped') return 'notice';
+  if (kind === 'boundary') return 'boundary';
   if (kind === 'image') return 'image';
   if (kind === 'attachments') return 'attachments';
   if (kind === 'model') return 'model';
@@ -43,6 +44,8 @@ export interface MessageParts {
   errors: string[];
   /** Why Autopilot stopped on its own terms: blocked, stalled or limit. Not an error. */
   notices: string[];
+  /** Why part of the project's own configuration did not apply to this reply, as a reason code. */
+  boundaries: string[];
   images: string[];
   attachments: string[];
   model?: string;
@@ -78,7 +81,7 @@ const DIRECTIVES = /<lumen-(remember|routine)[\s\S]*?(<\/lumen-(remember|routine
 
 export function partsOf(message: Message): MessageParts {
   const split = message.role === 'assistant' ? splitReasoning(message.text.replace(DIRECTIVES, '')) : { reasoning: '', answer: message.text };
-  const parts: MessageParts = { answer: split.answer, reasoning: '', steps: [], errors: [], notices: [], images: [], attachments: [], asked: [] };
+  const parts: MessageParts = { answer: split.answer, reasoning: '', steps: [], errors: [], notices: [], boundaries: [], images: [], attachments: [], asked: [] };
   const reasoning: string[] = [];
   const stop = message.activity.findLast((a) => a.kind === 'quota-stop');
   parts.quota = (stop && quotaStopOf(parse(stop.text))) || undefined;
@@ -97,6 +100,9 @@ export function partsOf(message: Message): MessageParts {
         break;
       case 'notice':
         parts.notices.push(parse(activity.text)?.reason ?? '');
+        break;
+      case 'boundary':
+        parts.boundaries.push(parse(activity.text)?.reason ?? '');
         break;
       case 'image':
         parts.images.push(activity.text);
