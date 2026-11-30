@@ -501,11 +501,14 @@ mod tests {
             .any(|a| a.kind == "browser" && a.text.contains("web_fetch")));
         server.abort();
     }
-    async fn fixture_turn(fixture: &Fixture, address: &str, expected: &str) -> Vec<Activity> {
+    async fn fixture_turn(
+        fixture: &Fixture,
+        address: &str,
+        expected: &str,
+        access: AccessMode,
+    ) -> Vec<Activity> {
         let (tx, _) = tokio::sync::mpsc::unbounded_channel();
-        let browser =
-            crate::browser::tests::fixture_registration(fixture, AccessMode::ReadOnly, None, tx)
-                .await;
+        let browser = crate::browser::tests::fixture_registration(fixture, access, None, tx).await;
         let account = Account {
             id: "test".into(),
             name: "fixture".into(),
@@ -525,7 +528,7 @@ mod tests {
                 prompt: "Browse the fixture",
                 model: Some("fixture-local"),
                 effort: "",
-                access: AccessMode::ReadOnly,
+                access,
                 approvals: None,
                 resume: None,
                 browser_scope: None,
@@ -574,7 +577,7 @@ mod tests {
               let message=if step==0 {
                   let name=if shared {if native {body["tools"].as_array().unwrap().iter().find_map(|tool|tool["function"]["name"].as_str().filter(|name|name.starts_with("shared_"))).unwrap().to_owned()}else{body["format"]["properties"]["tool"]["enum"].as_array().unwrap().iter().find_map(|name|name.as_str().filter(|name|name.starts_with("shared_"))).unwrap().to_owned()}}else{"web_fetch".into()};
                   let arguments=if shared{json!({"count":3,"enabled":false})}else{json!({"url":format!("{base}page")})};
-                  if native {assert_eq!(body["tools"].as_array().unwrap().len(),if shared{9}else{8});json!({"role":"assistant","content":"","tool_calls":[{"function":{"name":name,"arguments":arguments}}]})}
+                  if native {assert_eq!(body["tools"].as_array().unwrap().len(),if shared{10}else{8});json!({"role":"assistant","content":"","tool_calls":[{"function":{"name":name,"arguments":arguments}}]})}
                   else {assert_eq!(body["format"]["type"],"object");json!({"role":"assistant","content":json!({"action":"tool","tool":name,"arguments":arguments,"text":""}).to_string()})}
               } else {
                   assert_eq!(step,1);let result=body["messages"].as_array().unwrap().last().unwrap();assert_eq!(result["role"],if native{"tool"}else{"user"});assert!(result["content"].as_str().unwrap().contains(if shared{"ollama-shared-result"}else{"ollama-moli-real-result"}),"{body}");
@@ -584,7 +587,17 @@ mod tests {
               format!("{}\n",json!({"message":message,"done":true}))
           }})).with_state(count);
         let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-        let events = fixture_turn(&f, &address, "Verified answer").await;
+        let events = fixture_turn(
+            &f,
+            &address,
+            "Verified answer",
+            if shared {
+                AccessMode::Autopilot
+            } else {
+                AccessMode::ReadOnly
+            },
+        )
+        .await;
         assert_eq!(seen.load(Ordering::SeqCst), 2);
         assert_eq!(
             events
@@ -670,7 +683,7 @@ mod tests {
                 }
             }));
         let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-        let events = fixture_turn(&fixture, &address, "finished").await;
+        let events = fixture_turn(&fixture, &address, "finished", AccessMode::ReadOnly).await;
         assert_eq!(
             events.iter().filter(|a| a.kind == "code-fallback").count(),
             1
@@ -729,7 +742,7 @@ mod tests {
                 }
             }));
         let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-        let events = fixture_turn(&fixture, &address, "finished").await;
+        let events = fixture_turn(&fixture, &address, "finished", AccessMode::ReadOnly).await;
         server.abort();
         events
     }

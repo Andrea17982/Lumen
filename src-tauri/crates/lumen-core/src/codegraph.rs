@@ -1149,7 +1149,10 @@ fn cochange(root: &Path) -> Arc<CoChange> {
     static C: OnceLock<Heads> = OnceLock::new();
     let git = |args: &[&str]| -> Option<String> {
         let mut c = crate::proc::std_command("git");
-        c.arg("-C").arg(root).args(args);
+        c.arg("-C")
+            .arg(root)
+            .envs(crate::gitops::guarded_config())
+            .args(args);
         let out = c.output().ok()?;
         out.status
             .success()

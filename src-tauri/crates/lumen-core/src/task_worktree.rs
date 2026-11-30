@@ -718,9 +718,13 @@ pub(crate) async fn commit_turn(
     if files.is_empty() {
         return;
     }
-    let stat = gitops::run(&path, &["diff", "--stat", "HEAD"], None)
-        .await
-        .unwrap_or_default();
+    let stat = gitops::run(
+        &path,
+        &["diff", "--no-ext-diff", "--no-textconv", "--stat", "HEAD"],
+        None,
+    )
+    .await
+    .unwrap_or_default();
     let names: String = files.iter().map(|(st, p)| format!("{st} {p}\n")).collect();
     let ask = format!(
         "Write a git commit message for this change. Reply with the message only: an imperative subject of at most 72 characters, a blank line, then at most three short lines on what changed and why. No code fences.\n\nRequest:\n{}\n\nFiles:\n{names}\n{}",
@@ -1387,10 +1391,11 @@ error: expected 1 got 2".into()),
     fn fake_green(args: &[&str]) -> Result<String, String> {
         match args {
             ["pr", "view", ..] => Ok(serde_json::json!({
-                "state": "OPEN",
+                "state": if GREEN_MERGED.load(SeqCst) { "MERGED" } else { "OPEN" },
                 "headRefOid": *HEAD.lock().unwrap(),
                 "reviewDecision": "",
-                "statusCheckRollup": [{"name":"build","status":"COMPLETED","conclusion":"SUCCESS"}]
+                "statusCheckRollup": [{"name":"build","status":"COMPLETED","conclusion":"SUCCESS"}],
+                "autoMergeRequest": if GREEN_AUTO.load(SeqCst) { serde_json::json!({"mergeMethod":"MERGE"}) } else { serde_json::Value::Null }
             })
             .to_string()),
             ["api", "--hostname", "github.com", "repos/o/r/pulls/7/reviews?per_page=100"] => Ok(serde_json::json!([
@@ -1401,15 +1406,29 @@ error: expected 1 got 2".into()),
             ["pr", "merge", ..] => {
                 GH_CALLS.lock().unwrap().push(args.join(" "));
                 match (*MERGE.lock().unwrap(), args.contains(&"--auto")) {
-                    ("direct", false) | ("auto", true) => Ok(String::new()),
+                    ("direct", false) => Ok(String::new()),
+                    ("auto", true) => {
+                        GREEN_AUTO.store(true, SeqCst);
+                        Ok(String::new())
+                    }
+                    // GitHub merged, but the reply never arrived.
+                    ("lost", false) => {
+                        GREEN_MERGED.store(true, SeqCst);
+                        Err("GitHub CLI timed out".into())
+                    }
                     _ => Err("Pull request is not mergeable: base branch policy prohibits the merge".into()),
                 }
             }
             _ => Err("unexpected".into()),
         }
     }
-    /// How the fake GitHub answers `pr merge`: "direct", "auto" (protected base) or "none".
+    use std::sync::atomic::Ordering::SeqCst;
+    /// How the fake GitHub answers `pr merge`: "direct", "auto" (protected base), "lost"
+    /// (merged, reply lost) or "none".
     static MERGE: std::sync::Mutex<&str> = std::sync::Mutex::new("direct");
+    /// The green pull request was merged, or has automatic merge enabled, on GitHub.
+    static GREEN_MERGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    static GREEN_AUTO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
     fn fake_gh(args: &[&str]) -> Result<String, String> {
         GH_CALLS.lock().unwrap().push(args.join(" "));
@@ -2011,10 +2030,12 @@ node_modules/
         // this head commit. Lumen itself never merges.
         *FAKE_GH.lock().unwrap() = Some(fake_green);
         let head = HEAD.lock().unwrap().clone();
+        GH_CALLS.lock().unwrap().clear();
         assert_eq!(
             crate::pr_watch::check(&mut task).await.unwrap(),
             crate::pr_watch::Step::Ready(head.clone())
         );
+        assert!(GH_CALLS.lock().unwrap().is_empty(), "a look never merges");
         let merges = || {
             GH_CALLS
                 .lock()
@@ -2053,9 +2074,28 @@ node_modules/
         let after = load(&f.core, &s.id).unwrap().pr.unwrap();
         assert_eq!(after.ready.as_deref(), Some(head.as_str()));
         assert!(after.last.starts_with("Merge blocked"), "{}", after.last);
-        // Automatic merge waits for the base branch's requirements.
+        // Automatic merge waits for the base branch's requirements, and the next look does
+        // not offer Merge again while GitHub has it enabled.
         *MERGE.lock().unwrap() = "auto";
         assert!(!crate::pr_watch::merge(&f.core, &s.id).await.unwrap());
+        assert_eq!(
+            load(&f.core, &s.id).unwrap().pr.unwrap().last,
+            crate::pr_watch::AUTO_MERGE
+        );
+        assert_eq!(
+            crate::pr_watch::check(&mut task).await.unwrap(),
+            crate::pr_watch::Step::Wait(crate::pr_watch::AUTO_MERGE.into())
+        );
+        GREEN_AUTO.store(false, SeqCst);
+        // A merge whose reply was lost is read back from GitHub: success, and no automatic
+        // merge is sent after it.
+        *MERGE.lock().unwrap() = "lost";
+        set_ready(Some(&head));
+        GH_CALLS.lock().unwrap().clear();
+        assert!(crate::pr_watch::merge(&f.core, &s.id).await.unwrap());
+        assert_eq!(merges().len(), 1, "{:?}", merges());
+        assert!(load(&f.core, &s.id).unwrap().pr.unwrap().ready.is_none());
+        GREEN_MERGED.store(false, SeqCst);
         // The user's Merge merges exactly the head commit that was checked, once.
         *MERGE.lock().unwrap() = "direct";
         set_ready(Some(&head));

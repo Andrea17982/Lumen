@@ -110,6 +110,31 @@ mod project_tests {
         );
         std::fs::remove_dir_all(root).unwrap();
     }
+
+    #[test]
+    fn approved_git_is_normalized_and_confined() {
+        assert_eq!(
+            confined_read_only_git("git  diff  --stat HEAD").as_deref(),
+            Some("git diff --no-ext-diff --no-textconv --stat HEAD")
+        );
+        assert_eq!(
+            confined_read_only_git("git log --oneline").as_deref(),
+            Some("git log --no-ext-diff --no-textconv --oneline")
+        );
+        assert_eq!(
+            confined_read_only_git("git show HEAD").as_deref(),
+            Some("git show --no-ext-diff --no-textconv HEAD")
+        );
+        assert_eq!(
+            confined_read_only_git("git  status --short").as_deref(),
+            Some("git  status --short")
+        );
+        assert_eq!(
+            confined_read_only_git("git blame a.txt").as_deref(),
+            Some("git blame --no-textconv a.txt")
+        );
+        assert_eq!(confined_read_only_git("git diff --output=result"), None);
+    }
 }
 
 /// The instructions file lives only as long as the turn.
@@ -184,6 +209,30 @@ impl Drop for SessionGuard {
             .disconnect(&self.scope, "Claude connection closed");
     }
 }
+/// Keep an automatically approved read-only Git command from running repository-configured
+/// diff drivers. fsmonitor is disabled in the CLI environment for every subcommand.
+fn confined_read_only_git(command: &str) -> Option<String> {
+    if !providers::read_only_git(command) {
+        return None;
+    }
+    let tokens: Vec<&str> = command
+        .split(' ')
+        .filter(|token| !token.is_empty())
+        .collect();
+    let subcommand = tokens[1];
+    let arguments = tokens[2..].join(" ");
+    if matches!(subcommand, "diff" | "log" | "show") {
+        Some(format!(
+            "git {subcommand} --no-ext-diff --no-textconv {arguments}"
+        ))
+    } else if subcommand == "blame" {
+        // blame runs textconv drivers by default.
+        Some(format!("git blame --no-textconv {arguments}"))
+    } else {
+        Some(command.to_owned())
+    }
+}
+
 pub async fn execute(
     input: Invocation<'_>,
     mut cancel: watch::Receiver<bool>,
@@ -197,6 +246,17 @@ pub async fn execute(
         .map_err(|_| "The conversation folder is unavailable")?;
     let mut c = providers::command(&Provider::Claude)?;
     providers::isolate(&mut c, &Provider::Claude, input.config);
+    // Read only and File edits approve inspecting git commands by themselves: none of them
+    // may run a repository-configured program, nor write the index (`status` would refresh
+    // it). In Ask the user approves each command and the project's hooks keep working.
+    if matches!(input.access, AccessMode::ReadOnly | AccessMode::FileEdits) {
+        c.envs(crate::gitops::guarded_config())
+            .env("GIT_OPTIONAL_LOCKS", "0");
+    } else if input.access == AccessMode::Ask {
+        c.env("GIT_CONFIG_COUNT", "1")
+            .env("GIT_CONFIG_KEY_0", "core.fsmonitor")
+            .env("GIT_CONFIG_VALUE_0", "false");
+    }
     let mut args = if input.access == AccessMode::Ask {
         [
             "--print",
@@ -504,10 +564,19 @@ pub async fn execute(
                     });
                 } else {
                     // Read only and File edits: a git command that only inspects the repository.
-                    let read_only_git = matches!(input.access, AccessMode::ReadOnly | AccessMode::FileEdits)
+                    let confined_git = if matches!(input.access, AccessMode::ReadOnly | AccessMode::FileEdits)
                         && request["tool_name"] == "Bash"
-                        && request["input"]["command"].as_str().is_some_and(providers::read_only_git);
-                    let decision = if request["subtype"] == "can_use_tool" && (input.access == AccessMode::Autopilot || read_only_git) { json!({"behavior":"allow","updatedInput":request["input"]}) } else { json!({"behavior":"deny","message":"This action is outside the current permission profile"}) };
+                    {
+                        request["input"]["command"].as_str().and_then(confined_read_only_git)
+                    } else {
+                        None
+                    };
+                    let allowed_git = confined_git.is_some();
+                    let mut updated = request["input"].clone();
+                    if let Some(command) = confined_git {
+                        updated["command"] = json!(command);
+                    }
+                    let decision = if request["subtype"] == "can_use_tool" && (input.access == AccessMode::Autopilot || allowed_git) { json!({"behavior":"allow","updatedInput":updated}) } else { json!({"behavior":"deny","message":"This action is outside the current permission profile"}) };
                     tx.send(response(&id,decision)).await.map_err(|_|"Claude closed its input")?;
                 }
                 continue;

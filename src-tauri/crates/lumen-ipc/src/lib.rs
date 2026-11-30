@@ -231,7 +231,9 @@ pub fn started_by(io: &tokio::net::UnixStream, service: u32) -> Result<bool, Str
     if unix_tree::descends(pid, service) {
         return Ok(true);
     }
+    // SAFETY: getpgid only reads the process table; an unknown pid returns -1.
     let group = unsafe { libc::getpgid(pid as libc::pid_t) };
+    // SAFETY: as above, for this process.
     let own = unsafe { libc::getpgid(0) };
     if group < 0 {
         // The client exited after connecting: nothing can vouch for it.
@@ -416,8 +418,9 @@ pub mod peer {
     }
     /// Whether the pipe client runs inside `job`. The service places itself in a kill-on-close
     /// job without breakaway, so every process it starts (an agent CLI, its tools, a check)
-    /// inherits that job and cannot leave it. Call this before reading the request: the open
-    /// process handle then pins the identity that connected.
+    /// inherits that job and cannot leave it. Call this before reading the request. The
+    /// process id is reported by the pipe for the client that connected; it could only name
+    /// another process if that client exited and its id was reused before `OpenProcess`.
     pub fn client_in_job(raw: *mut std::ffi::c_void, job: HANDLE) -> Result<bool, String> {
         use windows::Win32::System::{
             JobObjects::IsProcessInJob, Pipes::GetNamedPipeClientProcessId,

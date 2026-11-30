@@ -374,9 +374,6 @@ pub fn allow_unfiltered_mcp(access: crate::models::AccessMode) -> bool {
         crate::models::AccessMode::Ask | crate::models::AccessMode::Autopilot
     )
 }
-pub fn read_only_tool(tool: &Value) -> bool {
-    tool["annotations"]["readOnlyHint"] == true && tool["annotations"]["destructiveHint"] != true
-}
 /// With Code Mode on, shared and project MCP tools are reached through lumen_code scripts,
 /// so the CLI gets no direct copy that would compete with the script path.
 pub fn args_for_turn(

@@ -6,9 +6,30 @@ use std::{
 };
 use tokio::process::Command;
 
+/// Repository settings that would run a program on a git call nobody approved: fsmonitor,
+/// a pager and hooks (a repository may point `core.hooksPath` into its own, agent-writable
+/// tree). Environment config outranks every config file. System and global files stay:
+/// they hold the user's credential helper and safe.directory entries, and the repository
+/// cannot write them. Filter drivers stay too: Git LFS defines its own there.
+pub(crate) fn guarded_config() -> [(&'static str, &'static str); 7] {
+    [
+        ("GIT_CONFIG_COUNT", "3"),
+        ("GIT_CONFIG_KEY_0", "core.fsmonitor"),
+        ("GIT_CONFIG_VALUE_0", "false"),
+        ("GIT_CONFIG_KEY_1", "core.pager"),
+        ("GIT_CONFIG_VALUE_1", "cat"),
+        ("GIT_CONFIG_KEY_2", "core.hooksPath"),
+        (
+            "GIT_CONFIG_VALUE_2",
+            if cfg!(windows) { "NUL" } else { "/dev/null" },
+        ),
+    ]
+}
+
 pub(crate) fn git_cmd(dir: &Path) -> Command {
     let mut c = crate::proc::command("git");
     c.current_dir(dir)
+        .envs(guarded_config())
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_AUTHOR_NAME", "Lumen")
         .env("GIT_AUTHOR_EMAIL", "lumen@localhost")
@@ -395,14 +416,40 @@ async fn checkout_changes(top: &Path, current_tree: &str, tree: &str) -> Result<
 /// Unified diff (-U3) between a snapshot and the current working tree.
 pub async fn diff_since(top: &Path, tree: &str, limit: usize) -> Result<String, String> {
     let now = write_tree(top).await?;
-    let diff = run(top, &["diff", "-U3", "--no-color", tree, &now], None).await?;
+    let diff = run(
+        top,
+        &[
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "-U3",
+            "--no-color",
+            tree,
+            &now,
+        ],
+        None,
+    )
+    .await?;
     Ok(truncate(diff, limit))
 }
 
 /// Exact paths changed by this turn, including new files, relative to its checkpoint.
 pub async fn paths_since(top: &Path, tree: &str) -> Result<Vec<String>, String> {
     let current = write_tree(top).await?;
-    let changed = run(top, &["diff", "--name-only", "-z", tree, &current], None).await?;
+    let changed = run(
+        top,
+        &[
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--name-only",
+            "-z",
+            tree,
+            &current,
+        ],
+        None,
+    )
+    .await?;
     Ok(changed
         .split('\0')
         .filter(|p| !p.is_empty())
@@ -412,9 +459,13 @@ pub async fn paths_since(top: &Path, tree: &str) -> Result<Vec<String>, String> 
 
 /// Summary of uncommitted work relative to HEAD, for compact handoffs.
 pub async fn diff_head(top: &Path, limit: usize) -> Result<String, String> {
-    let stat = run(top, &["diff", "--stat", "HEAD"], None)
-        .await
-        .unwrap_or_default();
+    let stat = run(
+        top,
+        &["diff", "--no-ext-diff", "--no-textconv", "--stat", "HEAD"],
+        None,
+    )
+    .await
+    .unwrap_or_default();
     let new = run(top, &["ls-files", "--others", "--exclude-standard"], None)
         .await
         .unwrap_or_default();
@@ -423,9 +474,20 @@ pub async fn diff_head(top: &Path, limit: usize) -> Result<String, String> {
     } else {
         format!("New files:\n{new}")
     };
-    let diff = run(top, &["diff", "-U3", "--no-color", "HEAD"], None)
-        .await
-        .unwrap_or_default();
+    let diff = run(
+        top,
+        &[
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "-U3",
+            "--no-color",
+            "HEAD",
+        ],
+        None,
+    )
+    .await
+    .unwrap_or_default();
     Ok(truncate(format!("{stat}{new}\n{diff}"), limit))
 }
 
@@ -486,7 +548,20 @@ pub async fn add_lane(
 
 pub async fn lane_patch(path: &Path, base: &str) -> Result<String, String> {
     let now = write_tree(path).await?;
-    run(path, &["diff", "--binary", "--no-color", base, &now], None).await
+    run(
+        path,
+        &[
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--binary",
+            "--no-color",
+            base,
+            &now,
+        ],
+        None,
+    )
+    .await
 }
 
 pub(crate) async fn task_patch(path: &Path, base: &str, tree: &str) -> Result<Vec<u8>, String> {
@@ -629,6 +704,7 @@ pub async fn commit_all(dir: &Path, message: &str) -> Result<Option<String>, Str
         .is_ok_and(|e| !e.trim().is_empty());
     let mut c = crate::proc::command("git");
     c.current_dir(dir)
+        .envs(guarded_config())
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(std::process::Stdio::null())
         .kill_on_drop(true);
@@ -954,6 +1030,81 @@ mod tests {
         std::fs::write(top.join("data.bin"), b"overwritten").unwrap();
         restore(&top, &tree).await.unwrap();
         assert_eq!(bytes(&top, "data.bin"), b"\x00raw\r\nbytes");
+        let _ = std::fs::remove_dir_all(top);
+    }
+
+    /// External diff, textconv and fsmonitor commands in a repository must never run.
+    /// A failing executable makes every accidental invocation visible instead of creating
+    /// platform-specific marker files in this cross-platform test.
+    #[tokio::test]
+    async fn repository_diff_commands_are_neutralized() {
+        let Some(top) = setup().await else { return };
+        // A failing fsmonitor hook only prints a warning, so it leaves a marker instead.
+        let marker = top.parent().unwrap().join(format!(
+            "{}-fsmonitor-ran",
+            top.file_name().unwrap().to_string_lossy()
+        ));
+        let hook = format!(
+            "echo ran > '{}'",
+            marker.to_string_lossy().replace('\\', "/")
+        );
+        for (key, value) in [
+            ("core.fsmonitor", hook.as_str()),
+            ("diff.external", "false"),
+            ("diff.boom.textconv", "false"),
+        ] {
+            run(&top, &["config", key, value], None).await.unwrap();
+        }
+        std::fs::write(top.join(".gitattributes"), "*.txt diff=boom\n").unwrap();
+        std::fs::write(top.join("a.txt"), "changed").unwrap();
+        let before = checkpoint(&top, "safe-diff").await.unwrap();
+        std::fs::write(top.join("a.txt"), "changed again").unwrap();
+        assert!(diff_since(&top, &before, 10_000)
+            .await
+            .unwrap()
+            .contains("changed again"));
+        assert_eq!(paths_since(&top, &before).await.unwrap(), vec!["a.txt"]);
+        assert!(diff_head(&top, 10_000)
+            .await
+            .unwrap()
+            .contains("changed again"));
+        let lane = top.parent().unwrap().join(format!(
+            "{}-safe-diff",
+            top.file_name().unwrap().to_string_lossy()
+        ));
+        add_lane(&top, &before, &lane, "lumen/safe-diff", "HEAD")
+            .await
+            .unwrap();
+        std::fs::write(lane.join("a.txt"), "from lane").unwrap();
+        assert!(lane_patch(&lane, &before)
+            .await
+            .unwrap()
+            .contains("from lane"));
+        remove_lane(&top, &lane, "lumen/safe-diff").await;
+        // Hooks the repository keeps in its own tree do not run on Lumen's commits either.
+        let hooks = top.join(".hooks");
+        std::fs::create_dir_all(&hooks).unwrap();
+        let hooked = marker.with_extension("hook");
+        let script = hooks.join("post-commit");
+        std::fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\necho ran > '{}'\n",
+                hooked.to_string_lossy().replace('\\', "/")
+            ),
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        run(&top, &["config", "core.hooksPath", ".hooks"], None)
+            .await
+            .unwrap();
+        assert!(commit_all(&top, "guarded").await.unwrap().is_some());
+        assert!(!hooked.exists(), "a repository hook ran");
+        assert!(!marker.exists(), "the repository fsmonitor hook ran");
         let _ = std::fs::remove_dir_all(top);
     }
 

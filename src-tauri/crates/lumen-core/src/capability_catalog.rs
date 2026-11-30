@@ -677,12 +677,6 @@ mod tests {
             crate::integrations::args_for(&f.root, &Provider::Gpt, Some(&project), AccessMode::Ask)
                 .unwrap();
         assert_eq!(names.len(), 3);
-        assert!(!crate::integrations::read_only_tool(
-            &json!({"annotations":{"readOnlyHint":true,"destructiveHint":true}})
-        ));
-        assert!(crate::integrations::read_only_tool(
-            &json!({"annotations":{"readOnlyHint":true}})
-        ));
     }
     #[test]
     fn concurrent_claude_configs_keep_their_workspace_and_are_removed_on_drop() {
