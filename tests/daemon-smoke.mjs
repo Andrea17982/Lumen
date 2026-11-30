@@ -37,6 +37,46 @@ try {
   await assert.rejects(client.call('list_accounts', {}, { protocol: 999 }), /different build/);
   await assert.rejects(client.call('create_session', {}), /workspace/);
   await assert.rejects(client.call('not_a_command'), /Unknown/);
+  {
+    // A process the service started (here a project check and its own child) must not drive
+    // the service: it could approve its own requests. The user's client keeps working.
+    const probe = await mkdtemp(path.join(data, 'ipc-probe-'));
+    await writeFile(
+      path.join(probe, 'ipc-target.json'),
+      JSON.stringify({ endpoint: client.endpoint, build: client.build }),
+    );
+    await writeFile(
+      path.join(probe, 'package.json'),
+      JSON.stringify({ scripts: { test: 'node ipc-probe.mjs' } }),
+    );
+    await writeFile(
+      path.join(probe, 'ipc-probe.mjs'),
+      `import net from 'node:net';import {readFileSync} from 'node:fs';import {spawnSync} from 'node:child_process';import {randomUUID} from 'node:crypto';
+const {endpoint,build}=JSON.parse(readFileSync('ipc-target.json','utf8'));
+const ask=(command,args)=>new Promise((resolve)=>{const io=net.createConnection(endpoint);let buf=Buffer.alloc(0);
+io.on('connect',()=>{const b=Buffer.from(JSON.stringify({protocol:2,build,command,args,command_id:randomUUID()}));const h=Buffer.alloc(4);h.writeUInt32BE(b.length);io.write(Buffer.concat([h,b]));});
+io.on('data',(c)=>{buf=Buffer.concat([buf,c]);if(buf.length>=4&&buf.length>=buf.readUInt32BE(0)+4){resolve(JSON.parse(buf.subarray(4,buf.readUInt32BE(0)+4)).result);io.destroy();}});
+io.on('error',(e)=>resolve({Err:'io '+e.message}));});
+if(process.argv[2]==='nested'){console.log('NESTED '+JSON.stringify(await ask('__status',{})));}
+else{console.log('DIRECT '+JSON.stringify(await ask('gatekeeper_decide',{id:'fixture',decision:'allow'})));
+console.log(spawnSync(process.execPath,['ipc-probe.mjs','nested'],{encoding:'utf8'}).stdout);}`,
+    );
+    const check = (await client.call('project_checks', { folder: probe })).find(
+      (c) => c.id === 'npm:.:test',
+    );
+    assert(check, 'IPC probe check is discovered');
+    const output = JSON.stringify(
+      await client.call('run_project_check', {
+        folder: probe,
+        id: check.id,
+        command: check.command,
+        cwd: check.cwd,
+      }),
+    );
+    assert.match(output, /DIRECT \{\\"Err\\":\\"Lumen does not accept commands/, output);
+    assert.match(output, /NESTED \{\\"Err\\":\\"Lumen does not accept commands/, output);
+    assert.equal((await client.call('__status')).idle, true, 'the user client is still served');
+  }
   await assert.rejects(
     client.call('create_session', { workspace }, { command_id: null }),
     /Missing command ID/,

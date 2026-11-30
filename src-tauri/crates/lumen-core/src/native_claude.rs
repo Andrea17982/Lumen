@@ -193,7 +193,10 @@ pub async fn execute(
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
     crate::execution::signal(&mut emit, "spawn-start");
-    let mut child = c.spawn().map_err(|e| format!("Cannot start Claude: {e}"))?;
+    // The job owns every descendant (tools, shells, servers Claude started), so Stop and the
+    // end of the turn leave no orphans.
+    let mut child =
+        crate::proc::ServiceChild::spawn(c).map_err(|e| format!("Cannot start Claude: {e}"))?;
     crate::execution::signal(&mut emit, "process-started");
     if let Some(pid) = child.id() {
         emit(Activity {
@@ -408,7 +411,7 @@ pub async fn execute(
     if let (Some(approvals), Some(scope)) = (&input.approvals, &scope) {
         let _ = approvals.keeper.disconnect(scope, "Claude turn finished");
     }
-    providers::terminate(&mut child).await;
+    let _ = child.finish(false).await;
     writing.abort();
     diagnostics.abort();
     drop(session_guard);

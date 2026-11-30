@@ -78,15 +78,14 @@ async fn probe(
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .kill_on_drop(true);
-    let mut child = c
-        .spawn()
+    let mut child = crate::proc::ServiceChild::spawn(c)
         .map_err(|e| format!("unavailable: cannot start Claude: {e}"))?;
     // Reduced to a bool in one statement: the watch guard is not Send and must not span an await.
     let connected = matches!(
         tokio::time::timeout(PROBE_TIMEOUT, ready.wait_for(|r| *r)).await,
         Ok(Ok(_))
     );
-    providers::terminate(&mut child).await;
+    let _ = child.finish(false).await;
     serve.abort();
     let _ = approvals.keeper.disconnect(&scope, "Diagnostic finished");
     if connected {
