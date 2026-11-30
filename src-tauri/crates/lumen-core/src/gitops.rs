@@ -693,6 +693,69 @@ pub async fn remove_worktree(top: &Path, path: &Path) {
     let _ = run(top, &["worktree", "prune"], None).await;
 }
 
+/// Signing runs a program (`gpg.program`, `gpg.ssh.program`, an SSH key command). Lumen's
+/// commits sign only when the user's global or system configuration asks for it, with the
+/// programs named there: the repository's own configuration, which an agent may have
+/// written, can neither turn signing on nor choose what runs. Returns `-c` arguments.
+async fn trusted_signing(dir: &Path) -> Vec<String> {
+    // No match exits with status 1, and an unreadable list falls back to no signing.
+    let listed = run(
+        dir,
+        &[
+            "config",
+            "--show-scope",
+            "--get-regexp",
+            r"^(commit\.gpgsign|gpg\.)",
+        ],
+        None,
+    )
+    .await
+    .unwrap_or_default();
+    let mut trusted = std::collections::HashMap::new();
+    for line in listed.lines() {
+        let Some((scope, entry)) = line.split_once('\t') else {
+            continue;
+        };
+        if !matches!(scope, "global" | "system") {
+            continue;
+        }
+        let (key, value) = entry.split_once(' ').unwrap_or((entry, ""));
+        trusted.insert(key.to_ascii_lowercase(), value.to_string());
+    }
+    let get = |key: &str| trusted.get(key).cloned();
+    let openpgp = get("gpg.openpgp.program")
+        .or_else(|| get("gpg.program"))
+        .unwrap_or_else(|| "gpg".into());
+    [
+        (
+            "commit.gpgSign",
+            get("commit.gpgsign").unwrap_or_else(|| "false".into()),
+        ),
+        (
+            "gpg.format",
+            get("gpg.format").unwrap_or_else(|| "openpgp".into()),
+        ),
+        ("gpg.program", openpgp.clone()),
+        ("gpg.openpgp.program", openpgp),
+        (
+            "gpg.x509.program",
+            get("gpg.x509.program").unwrap_or_else(|| "gpgsm".into()),
+        ),
+        (
+            "gpg.ssh.program",
+            get("gpg.ssh.program").unwrap_or_else(|| "ssh-keygen".into()),
+        ),
+        // Empty runs nothing: without a trusted key command, signing without a key fails.
+        (
+            "gpg.ssh.defaultKeyCommand",
+            get("gpg.ssh.defaultkeycommand").unwrap_or_default(),
+        ),
+    ]
+    .into_iter()
+    .flat_map(|(key, value)| ["-c".to_string(), format!("{key}={value}")])
+    .collect()
+}
+
 /// Commits everything in `dir` with the user's git identity (Lumen's when none is set).
 /// Returns the new commit hash, or None when there is nothing to commit.
 pub async fn commit_all(dir: &Path, message: &str) -> Result<Option<String>, String> {
@@ -711,6 +774,7 @@ pub async fn commit_all(dir: &Path, message: &str) -> Result<Option<String>, Str
     if !identity {
         c.args(["-c", "user.name=Lumen", "-c", "user.email=lumen@localhost"]);
     }
+    c.args(trusted_signing(dir).await);
     run(dir, &["add", "-A"], None).await?;
     let file = std::env::temp_dir().join(format!("lumen-commit-{}.txt", crate::models::id()));
     std::fs::write(&file, message).map_err(|e| e.to_string())?;
