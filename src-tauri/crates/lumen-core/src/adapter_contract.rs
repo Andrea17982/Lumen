@@ -83,6 +83,8 @@ pub struct AdapterContract {
     pub input_images: Capability,
     pub subagents: Capability,
     pub native_extensions: Capability,
+    /// What a project's own agent configuration can still do in Read only, Ask first and File edits.
+    pub project_configuration: Capability,
     pub model_change: Capability,
     pub fallback: Capability,
     pub events: Capability,
@@ -205,6 +207,14 @@ pub fn contract(provider: &Provider) -> AdapterContract {
         native_extensions: if matches!(provider, Provider::Claude | Provider::Gpt | Provider::Opencode | Provider::Cursor | Provider::Droid) {
             limited("The native profile retains its supported instructions, commands, plugins and hooks. Proprietary cloud connectors and extension runtimes are not translated to other adapters.")
         } else { unavailable("Proprietary commands, hooks and extension runtimes are not executed by this adapter. Portable instructions and shared MCP are separate capabilities.") },
+        project_configuration: match provider {
+            Provider::Claude => limited("Read only and File edits run with --restricted and Ask first with --setting-sources user, so the project's .claude settings, hooks and allow rules do not apply; its CLAUDE.md files still do (Lumen passes them in Ask first). Autopilot applies the project's settings."),
+            Provider::Gpt => limited("Codex loads a project's .codex/config.toml only for a project trusted in the account, and Lumen never marks one trusted. Sandbox and approvals are set for each turn and outrank project values."),
+            Provider::Opencode => unavailable("OpenCode loads the project's opencode.json, MCP servers and .opencode plugins in every profile, and plugins run code when the session starts. Lumen's session rules still decide each tool call. OpenCode has no official switch that excludes them, and Lumen does not rewrite your global OpenCode configuration."),
+            Provider::Antigravity => unavailable("Antigravity runs the workspace hooks in .agents/hooks.json in every profile; its CLI documents no switch that excludes them."),
+            Provider::Cursor | Provider::Droid => unavailable("Uses the existing native profile, including the project's own configuration."),
+            _ => available(),
+        },
         model_change: limited("Selected model IDs are validated against the official catalog before a turn. No automatic substitution for a rejected explicit selection."),
         fallback: if *provider == Provider::Opencode {
             limited("Selected explicitly, or automatically only when every Claude and ChatGPT account is out of quota. Auto uses curated tier models; console-credit models are never automatic. No automatic review worker selection.")
@@ -275,6 +285,7 @@ mod tests {
                 "inputImages",
                 "subagents",
                 "nativeExtensions",
+                "projectConfiguration",
                 "modelChange",
                 "fallback",
                 "events",
@@ -289,6 +300,16 @@ mod tests {
                     );
                 }
             }
+            // Project configuration that still applies is declared, never claimed as contained.
+            assert_eq!(
+                adapter["projectConfiguration"]["support"],
+                match provider {
+                    "claude" | "gpt" => "limited",
+                    "opencode" | "antigravity" | "cursor" | "droid" => "unavailable",
+                    _ => "available",
+                },
+                "{provider}"
+            );
             assert_eq!(
                 adapter["turnCost"]["support"],
                 if provider.ends_with("api") {

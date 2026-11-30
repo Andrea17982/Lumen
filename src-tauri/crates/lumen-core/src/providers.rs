@@ -534,12 +534,93 @@ async fn configuration_lease(
     };
     tokio::select! {biased;_=cancel.changed()=>Err("Cancelled".into()),guard=lock.lock_owned()=>Ok(guard)}
 }
+/// Project configuration that runs code whatever the permission profile, because the official
+/// CLI offers no switch to leave it out (see `adapter_contract`): OpenCode plugins and MCP
+/// servers, Antigravity workspace hooks. The reply says so instead of implying containment.
+fn project_code(provider: &Provider, workspace: &Path) -> Option<&'static str> {
+    match provider {
+        Provider::Opencode => workspace
+            .ancestors()
+            .any(|folder| {
+                let plugins = std::fs::read_dir(folder.join(".opencode").join("plugins"))
+                    .is_ok_and(|mut entries| entries.next().is_some());
+                plugins
+                    || [
+                        "opencode.json",
+                        "opencode.jsonc",
+                        ".opencode/opencode.json",
+                        ".opencode/opencode.jsonc",
+                    ]
+                    .iter()
+                    .any(|name| {
+                        std::fs::read_to_string(folder.join(name)).is_ok_and(|text| {
+                            ["\"plugin", "\"mcp\""].iter().any(|key| text.contains(key))
+                        })
+                    })
+            })
+            .then_some("opencode-project-code"),
+        Provider::Antigravity => workspace
+            .join(".agents")
+            .join("hooks.json")
+            .is_file()
+            .then_some("antigravity-hooks"),
+        _ => None,
+    }
+}
+#[cfg(test)]
+mod project_code_tests {
+    use super::*;
+    #[test]
+    fn only_configuration_that_runs_code_is_reported() {
+        let root =
+            std::env::temp_dir().join(format!("lumen-project-code-{}", uuid::Uuid::new_v4()));
+        let app = root.join("app");
+        std::fs::create_dir_all(&app).unwrap();
+        assert_eq!(project_code(&Provider::Opencode, &app), None);
+        std::fs::write(root.join("opencode.json"), r#"{"model":"x"}"#).unwrap();
+        assert_eq!(project_code(&Provider::Opencode, &app), None);
+        std::fs::write(root.join("opencode.json"), r#"{"mcp":{"x":{}}}"#).unwrap();
+        assert_eq!(
+            project_code(&Provider::Opencode, &app),
+            Some("opencode-project-code")
+        );
+        std::fs::remove_file(root.join("opencode.json")).unwrap();
+        std::fs::create_dir_all(app.join(".opencode").join("plugins")).unwrap();
+        assert_eq!(
+            project_code(&Provider::Opencode, &app),
+            None,
+            "an empty folder loads nothing"
+        );
+        std::fs::write(app.join(".opencode").join("plugins").join("p.js"), "").unwrap();
+        assert_eq!(
+            project_code(&Provider::Opencode, &app),
+            Some("opencode-project-code")
+        );
+        assert_eq!(project_code(&Provider::Antigravity, &app), None);
+        std::fs::create_dir_all(app.join(".agents")).unwrap();
+        std::fs::write(app.join(".agents").join("hooks.json"), "{}").unwrap();
+        assert_eq!(
+            project_code(&Provider::Antigravity, &app),
+            Some("antigravity-hooks")
+        );
+        assert_eq!(project_code(&Provider::Claude, &app), None);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
 async fn execute_inner(
     input: Invocation<'_>,
     images: &[PathBuf],
     cancel: watch::Receiver<bool>,
-    emit: impl FnMut(Activity) + Send,
+    mut emit: impl FnMut(Activity) + Send,
 ) -> Result<String, String> {
+    if input.access != AccessMode::Autopilot {
+        if let Some(reason) = project_code(&input.account.provider, input.workspace) {
+            emit(Activity {
+                kind: "boundary".into(),
+                text: serde_json::json!({ "reason": reason }).to_string(),
+            });
+        }
+    }
     if input.account.provider == Provider::Opencode {
         return crate::opencode_acp::execute(input, cancel, emit).await;
     }

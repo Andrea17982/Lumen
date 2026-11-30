@@ -148,7 +148,11 @@ export const en = {
     boundary: (reason: string) =>
       reason === 'project-settings'
         ? 'In Ask first, this project’s Claude settings (.claude/settings.json) do not apply: its hooks and permission rules did not run. Its CLAUDE.md was still read.'
-        : 'Lumen kept this reply within its permissions.',
+        : reason === 'opencode-project-code'
+          ? 'This project’s OpenCode plugins and MCP servers run in every permission mode: OpenCode has no switch to leave them out. Lumen’s permissions still decide each tool call.'
+          : reason === 'antigravity-hooks'
+            ? 'This project’s Antigravity hooks (.agents/hooks.json) run in every permission mode: Antigravity has no switch to leave them out.'
+            : 'Lumen kept this reply within its permissions.',
   },
   kinds: {
     tool: 'Tool',
@@ -441,6 +445,7 @@ export const en = {
       subagents: 'Use helpers',
       turnCost: 'Report cost',
       fallback: 'Hand over when out of quota',
+      projectConfiguration: 'Keep a project’s own settings out of restricted modes',
     } as Record<string, string>,
   },
   general: {

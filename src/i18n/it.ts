@@ -148,7 +148,11 @@ export const it: Catalog = {
     boundary: (reason: string) =>
       reason === 'project-settings'
         ? 'In Chiedi prima le impostazioni Claude di questo progetto (.claude/settings.json) non valgono: i suoi hook e le sue regole di permesso non sono stati applicati. Il CLAUDE.md è stato letto comunque.'
-        : 'Lumen ha tenuto questa risposta entro i suoi permessi.',
+        : reason === 'opencode-project-code'
+          ? 'I plugin e i server MCP OpenCode di questo progetto girano in ogni modo di permesso: OpenCode non permette di escluderli. Ogni chiamata a uno strumento resta decisa dai permessi di Lumen.'
+          : reason === 'antigravity-hooks'
+            ? 'Gli hook Antigravity di questo progetto (.agents/hooks.json) girano in ogni modo di permesso: Antigravity non permette di escluderli.'
+            : 'Lumen ha tenuto questa risposta entro i suoi permessi.',
   },
   kinds: {
     tool: 'Strumento',
@@ -441,6 +445,7 @@ export const it: Catalog = {
       subagents: 'Usare aiutanti',
       turnCost: 'Indicare il costo',
       fallback: 'Passare il lavoro a quota esaurita',
+      projectConfiguration: 'Escludere le impostazioni del progetto nei modi ristretti',
     } as Record<string, string>,
   },
   general: {

@@ -49,6 +49,20 @@ CODEX_HOME='/path/to/lumen/accounts/<uuid>' codex login
 - A profile change applies from the next action.
 - Questions, clarified requirements and past approvals never raise the profile.
 - Native provider and organization policies still apply.
+- **Processes Lumen starts cannot drive Lumen.** The service refuses every connection from a process it started, at any depth: an agent CLI, a command it ran, a check. So an agent cannot approve its own requests, send messages or stop the service. On Windows this is the service's job object; on macOS and Linux its process tree and the process groups it creates. A process of the same user started outside Lumen is not covered, and neither is one that leaves the tree through a system service such as Task Scheduler or on purpose (a new session on macOS and Linux).
+- **Stop ends the whole process tree.** Every agent CLI and check runs in a job (Windows) or process group of its own, so Stop and the end of a turn also end the descendants whose parent already exited.
+
+### Project configuration in restricted profiles
+
+A repository can carry its own agent configuration. In Read only, Ask first and File edits Lumen keeps it from widening the profile where the official CLI allows it, and says so where it does not. The reply shows a note when such configuration is present.
+
+| Adapter | What the project's configuration can still do |
+| --- | --- |
+| Claude Code | Nothing beyond instructions. Read only and File edits run with `--restricted`; Ask first runs with `--setting-sources user`, and Lumen passes the `CLAUDE.md`, `.claude/CLAUDE.md` and `CLAUDE.local.md` files from the root down to the folder (`@` imports are not expanded). Autopilot applies the project's settings. |
+| Codex | Nothing: `.codex/config.toml` loads only for a project trusted in the account, and Lumen never marks one trusted. Sandbox and approvals are set for each turn. |
+| OpenCode | `opencode.json`, its MCP servers and `.opencode/plugins` load in every profile, and plugins run code when the session starts. Lumen's session rules still decide each tool call. There is no official switch, and Lumen does not rewrite your global OpenCode configuration. |
+| Antigravity | Workspace hooks in `.agents/hooks.json` run in every profile; the CLI documents no switch. |
+| Cursor CLI, Factory Droid | The native profile applies, including the project's configuration. |
 
 ## Adapter capabilities
 
