@@ -328,7 +328,7 @@ fn correction_errored(messages: &[Message]) -> bool {
 }
 
 /// Adds a short Lumen note to the conversation.
-fn tell(app: &crate::host::EventHub, core: &Core, session: &str, text: &str) {
+pub(crate) fn tell(app: &crate::host::EventHub, core: &Core, session: &str, text: &str) {
     let message = Message {
         id: crate::models::id(),
         role: "assistant".into(),

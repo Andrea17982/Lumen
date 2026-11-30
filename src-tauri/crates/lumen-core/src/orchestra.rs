@@ -1476,6 +1476,44 @@ struct Lane {
     start: String,
 }
 
+/// Saves the edits each interrupted subtask made in its lane, as a patch file in Lumen's data
+/// folder, and returns the files written. A lane without changes writes nothing.
+async fn keep_interrupted(
+    core: &Core,
+    run: &str,
+    st: &State,
+    lanes: &HashMap<String, Lane>,
+) -> (Vec<String>, Vec<String>) {
+    let dir = core.root.join("orchestra-interrupted");
+    let (mut kept, mut failed) = (vec![], vec![]);
+    for t in st.subtasks.iter().filter(|t| t.status == "interrupted") {
+        let Some(lane) = lanes.get(&t.id) else {
+            continue;
+        };
+        let patch = match gitops::lane_patch(&lane.path, &lane.start).await {
+            Ok(patch) => patch,
+            Err(e) => {
+                eprintln!("Lumen: partial Orchestra edits could not be read: {e}");
+                failed.push(t.id.clone());
+                continue;
+            }
+        };
+        if patch.trim().is_empty() {
+            continue;
+        }
+        let file = dir.join(format!("{run}-{}.patch", t.id));
+        let written = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&file, patch));
+        match written {
+            Ok(()) => kept.push(file.to_string_lossy().into_owned()),
+            Err(e) => {
+                eprintln!("Lumen: partial Orchestra edits could not be saved: {e}");
+                failed.push(t.id.clone());
+            }
+        }
+    }
+    (kept, failed)
+}
+
 /// Stage 3: run the approved plan, integrate, audit, verify.
 #[allow(clippy::too_many_arguments)]
 pub async fn execute(
@@ -1814,10 +1852,23 @@ pub async fn execute(
                     task.pid = 0;
                     task.ended_at = now();
                 }
-                for l in lanes.values() {
+                // Stop keeps partial work: an interrupted subtask's edits are saved as a patch
+                // before its lane is removed.
+                let (kept, failed) = keep_interrupted(core, &short, &st, &lanes).await;
+                let mut notes = vec![];
+                if !kept.is_empty() {
+                    notes.push(format!("Partial edits of the interrupted subtasks are saved in {}", kept.join(", ")));
+                }
+                // A lane whose edits could not be saved stays on disk: resume saves it again.
+                let unsaved: Vec<&Lane> = failed.iter().filter_map(|id| lanes.get(id)).collect();
+                if !unsaved.is_empty() {
+                    notes.push(format!("Lumen could not save the edits of {}, so their lanes stay in {}", failed.join(", "), unsaved.iter().map(|l| l.path.to_string_lossy().into_owned()).collect::<Vec<_>>().join(", ")));
+                }
+                st.notice = notes.join(". ");
+                for l in lanes.values().filter(|l| !unsaved.iter().any(|u| u.path == l.path)) {
                     if let Some(top) = &top { gitops::remove_lane(top, &l.path, &l.branch).await; }
                 }
-                st.lanes.clear();
+                st.lanes.retain(|(_, path, _)| unsaved.iter().any(|u| Path::new(path) == u.path));
                 st.queue = None;
                 st.stage = "interrupted".into();
                 publish(app, core, s, out, &st);
@@ -2426,6 +2477,49 @@ async fn cleanup(top: &Option<PathBuf>, lanes: &HashMap<String, Lane>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn stop_saves_the_edits_of_interrupted_subtasks_before_their_lanes_go() {
+        let f = crate::test_support::Fixture::new();
+        let repo = f.root.join("lane");
+        std::fs::create_dir_all(&repo).unwrap();
+        let git = |args: &'static [&'static str]| {
+            let repo = repo.clone();
+            async move { gitops::run(&repo, args, None).await.unwrap() }
+        };
+        git(&["init", "-q"]).await;
+        std::fs::write(repo.join("a.txt"), "before\n").unwrap();
+        let start = gitops::write_tree(&repo).await.unwrap();
+        std::fs::write(repo.join("a.txt"), "partial edit\n").unwrap();
+        let st = State {
+            subtasks: vec![
+                Subtask {
+                    id: "t1".into(),
+                    status: "interrupted".into(),
+                    ..Subtask::default()
+                },
+                Subtask {
+                    id: "t2".into(),
+                    status: "done".into(),
+                    ..Subtask::default()
+                },
+            ],
+            ..State::default()
+        };
+        let lanes = HashMap::from([(
+            "t1".to_string(),
+            Lane {
+                path: repo.clone(),
+                branch: "lumen/orchestra-run-t1".into(),
+                start,
+            },
+        )]);
+        let (kept, failed) = keep_interrupted(&f.core, "run", &st, &lanes).await;
+        assert!(failed.is_empty());
+        assert_eq!(kept.len(), 1);
+        let patch = std::fs::read_to_string(&kept[0]).unwrap();
+        assert!(patch.contains("+partial edit"), "{patch}");
+    }
 
     #[test]
     fn continuity_worker_errors_after_work_are_terminal_and_keep_the_reason() {
@@ -3676,6 +3770,11 @@ pub async fn orchestra_resume(
         .options
         .clone()
         .ok_or("The run options were not saved.")?;
+    // Workers run unattended with the run's saved options: never with access the
+    // conversation no longer has.
+    if options.access() != core.store.session(&id)?.access_mode {
+        return Err("The conversation's permissions changed since this run started. Start the run again to use the current permissions.".into());
+    }
     if let Err(e) = verify_stopped(&st) {
         if !force {
             st.notice = e.clone();
@@ -3683,7 +3782,42 @@ pub async fn orchestra_resume(
             return Err(e);
         }
     }
-    // Lanes of interrupted work may hold partial edits; finished work is kept as patches.
+    // Interrupted subtasks run again from clean lanes; the edits they had made are saved
+    // first as patches, and finished work is already kept as patches.
+    // Every lane is saved before any is removed, so a failure leaves them all to retry.
+    let dir = core.root.join("orchestra-interrupted");
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    for (_, path, branch) in &st.lanes {
+        if !Path::new(path).is_dir() {
+            continue;
+        }
+        // A lane of a repository without a commit yet has no HEAD: its edits are all new.
+        let base = match gitops::run(
+            Path::new(path),
+            &["rev-parse", "--verify", "-q", "HEAD"],
+            None,
+        )
+        .await
+        {
+            Ok(_) => "HEAD",
+            Err(_) => "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+        };
+        let saved = match gitops::lane_patch(Path::new(path), base).await {
+            Ok(patch) if patch.trim().is_empty() => Ok(()),
+            Ok(patch) => {
+                let file = dir.join(format!("{stamp}-{}.patch", branch.replace('/', "-")));
+                std::fs::create_dir_all(&dir)
+                    .and_then(|()| std::fs::write(&file, patch))
+                    .map_err(|e| e.to_string())
+            }
+            Err(e) => Err(e),
+        };
+        if let Err(e) = saved {
+            return Err(format!("The partial edits of the interrupted subtasks could not be saved, so Lumen did not resume: {e}"));
+        }
+    }
     for (top, path, branch) in std::mem::take(&mut st.lanes) {
         gitops::remove_lane(Path::new(&top), Path::new(&path), &branch).await;
     }

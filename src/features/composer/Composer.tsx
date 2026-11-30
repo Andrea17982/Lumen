@@ -246,6 +246,8 @@ ${current}` : sent));
       }}
     >
       {blocked && <p className={s.notice}>{t.banner.unconfirmed}</p>}
+      {/* The service starts queued messages only after a turn that finished. */}
+      {!running && session.status !== 'completed' && queued.some((item) => !item.starting && item.id !== taking) && <p className={s.notice}>{t.composer.queuePaused}</p>}
       {queued.some((item) => item.id !== taking) && <ul className={`${s.attachments} ${s.queue}`} aria-label={t.composer.queued}>
         {queued.filter((item) => item.id !== taking).map((item) => <li key={item.id}>
           <span>{visibleText(item.text)}</span>

@@ -106,6 +106,16 @@ impl PreparingJob {
             armed: true,
         })
     }
+    /// For an action the user asked for: waits out a background check like a new turn does.
+    pub(crate) async fn reserve_soon(core: &Arc<Core>, id: &str) -> Result<Self, String> {
+        let rx = claim(core, id).await?;
+        Ok(Self {
+            core: core.clone(),
+            id: id.into(),
+            rx,
+            armed: true,
+        })
+    }
 }
 impl Drop for PreparingJob {
     fn drop(&mut self) {
@@ -120,6 +130,34 @@ impl Drop for PreparingJob {
                 jobs.remove(&self.id);
             }
         }
+    }
+}
+
+/// Registers a new turn. A short background hold (the pull request check, starting a queued
+/// message) ends within seconds, so a request waits for it instead of failing; a turn that is
+/// really running or scheduled still refuses at once.
+async fn claim(core: &Arc<Core>, id: &str) -> Result<watch::Receiver<bool>, String> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        {
+            let mut jobs = core.jobs.lock().map_err(|_| "Jobs lock failed")?;
+            if core.stopping.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err("Lumen is stopping".into());
+            }
+            if !jobs.contains_key(id) {
+                let (tx, rx) = watch::channel(false);
+                jobs.insert(id.into(), tx);
+                return Ok(rx);
+            }
+        }
+        let busy = core
+            .store
+            .session(id)
+            .is_ok_and(|s| matches!(s.status.as_str(), "running" | "waiting" | "queued"));
+        if busy || std::time::Instant::now() >= deadline {
+            return Err("This conversation already has a running or scheduled turn".into());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     }
 }
 
@@ -156,16 +194,9 @@ pub(crate) async fn submit(
     let reserved = reservation.is_some();
     let rx = match reservation {
         Some(rx) => rx,
-        None => {
-            let (tx, rx) = watch::channel(false);
-            let mut jobs = core.jobs.lock().map_err(|_| "Jobs lock failed")?;
-            if jobs.contains_key(&id) {
-                return Err("This conversation already has a running or scheduled turn".into());
-            }
-            jobs.insert(id.clone(), tx);
-            rx
-        }
+        None => claim(&core, &id).await?,
     };
+    let waited = !reserved && preparation_started.elapsed() > std::time::Duration::from_millis(150);
     let mut job = PreparingJob {
         core: core.clone(),
         id: id.clone(),
@@ -180,6 +211,10 @@ pub(crate) async fn submit(
         }
     };
     stopped()?;
+    // A request that waited for another hold may be a retry of a message accepted meanwhile.
+    if waited && core.store.messages(&id)?.iter().any(|m| m.id == message_id) {
+        return Err("This message was already accepted; reload the conversation".into());
+    }
     let workspace_changed = crate::workspace::apply(&app, &core, &id, &text)?;
     if workspace_changed {
         session = core.store.session(&id)?;
@@ -550,19 +585,17 @@ pub(crate) async fn submit(
     }
     core.store.insert_message(&id, &user)?;
     crate::orchestra::supersede(&app, &core, &id);
-    if session.title == "New conversation" {
-        session.title = text
-            .split_whitespace()
-            .take(8)
-            .collect::<Vec<_>>()
-            .join(" ")
-            .chars()
-            .take(64)
-            .collect();
-    }
-    session.status = "waiting".into();
-    session.updated_at = now();
-    core.store.update(&session)?;
+    let title: String = text
+        .split_whitespace()
+        .take(8)
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(64)
+        .collect();
+    // Not the whole row read before preparation: that would undo a rename or a permission
+    // change made in the meantime.
+    core.store.begin_turn(&id, &title)?;
     // From here the turn task owns the job and releases it when it ends.
     job.armed = false;
     let core = core.clone();
@@ -3170,14 +3203,17 @@ pub async fn rewind(
     session: String,
     message: String,
 ) -> Result<String, String> {
-    if core
-        .jobs
-        .lock()
-        .map_err(|_| "Jobs lock failed")?
-        .contains_key(&session)
-    {
-        return Err("Stop this conversation before rewinding".into());
-    }
+    // Held for the whole rewind: a message sent meanwhile cannot start a turn that the
+    // restore and the truncation would then remove from under it.
+    let _job = PreparingJob::reserve_soon(core.inner(), &session)
+        .await
+        .map_err(|e| {
+            if e.starts_with("This conversation already") {
+                "Stop this conversation before rewinding".to_string()
+            } else {
+                e
+            }
+        })?;
     let initial = core.store.session(&session)?;
     let scope = rewind_scope(&initial).await;
     let other_sessions = checkout_conflicts(&core, &initial, &scope, None);
@@ -3379,6 +3415,28 @@ pub async fn compact_session(
 #[cfg(test)]
 mod preparing_tests {
     use super::*;
+
+    /// A user request waits out a short background hold, and still refuses at once while a
+    /// turn really runs.
+    #[tokio::test]
+    async fn a_request_waits_for_a_background_check_but_not_for_a_turn() {
+        let f = crate::test_support::Fixture::new();
+        let s = f.core.store.create("project".into()).unwrap();
+        let check = PreparingJob::reserve(&f.core, &s.id).unwrap();
+        let release = tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+            drop(check);
+        });
+        let started = std::time::Instant::now();
+        let mine = PreparingJob::reserve_soon(&f.core, &s.id).await.unwrap();
+        assert!(started.elapsed() >= std::time::Duration::from_millis(300));
+        release.await.unwrap();
+        f.core.store.status(&s.id, "running").unwrap();
+        let started = std::time::Instant::now();
+        assert!(PreparingJob::reserve_soon(&f.core, &s.id).await.is_err());
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+        drop(mine);
+    }
 
     /// The guard removes only its own registration: a newer turn under the same conversation
     /// keeps its job, and a guard handed over (disarmed) removes nothing.

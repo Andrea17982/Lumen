@@ -114,6 +114,7 @@ test('a run interrupted by a restart resumes and keeps finished work', async ({ 
   await daemon.restart();
   await expect(card(page)).toContainText('Interrupted', { timeout: 30_000 });
   await card(page).getByRole('button', { name: 'Resume' }).click();
-  await expect(card(page)).toContainText('Finished', { timeout: 120_000 });
-  await expect(page.getByRole('log').getByRole('region', { name: 'Orchestra' }).nth(-2)).toContainText('Resumed below');
+  // The interrupted card reads "Finished parts are kept": wait for the hand-over, then the result.
+  await expect(page.getByRole('log').getByRole('region', { name: 'Orchestra' }).nth(-2)).toContainText('Resumed below', { timeout: 30_000 });
+  await expect(card(page)).toContainText('2 of 2 done', { timeout: 120_000 });
 });

@@ -18,6 +18,15 @@ if($mode.Contains('CURSOR_SLOW_FIXTURE')) {
  Start-Sleep -Seconds 60
  exit 0
 }
+if($mode.Contains('CURSOR_MESSY_FIXTURE')) {
+ # An update notice on stdout, two assistant messages, then a CLI that stays open after its result.
+ Write-Output 'A new version of cursor-agent is available.'
+ Emit @{type='assistant';session_id=$Session;message=@{content=@(@{type='text';text='First part.'})}}
+ Emit @{type='assistant';session_id=$Session;message=@{content=@(@{type='text';text='Second part.'})}}
+ Emit @{type='result';subtype='success';is_error=$false;session_id=$Session;result="First part.`n`nSecond part."}
+ Start-Sleep -Seconds 60
+ exit 0
+}
 if($mode.Contains('CURSOR_STDERR_QUOTA')) { [Console]::Error.WriteLine('Rate limit reached. Try again in 1 second.'); exit 1 }
 if($mode.Contains('CURSOR_TRUNCATED')) {Emit @{type='assistant';session_id=$Session;message=@{content=@(@{type='text';text='Partial retained'})}};exit 0}
 if(!$resumed) {

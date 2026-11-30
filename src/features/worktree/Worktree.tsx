@@ -81,7 +81,7 @@ export function WorktreeBar({ session }: { session: Session }) {
         </p>
       )}
       {configure && <p className={s.error} role="alert">{t.worktree.configure} {configure}</p>}
-      <ConfirmDialog isOpen={discard} onOpenChange={setDiscard} title={t.worktree.discardTitle} body={t.worktree.discardBody(visibleText(status.path))} confirmLabel={t.worktree.discard} cancelLabel={t.cancel} onConfirm={undo} />
+      <ConfirmDialog isOpen={discard} onOpenChange={setDiscard} title={t.worktree.discardTitle} body={status.pr?.watching ? `${t.worktree.discardBody(visibleText(status.path))} ${t.worktree.discardPr(visibleText(status.pr.url))}` : t.worktree.discardBody(visibleText(status.path))} confirmLabel={t.worktree.discard} cancelLabel={t.cancel} onConfirm={undo} />
     </div>
   );
 }

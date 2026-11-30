@@ -94,6 +94,8 @@ export const FIRST_PAGE = 100;
 export const PAGE = 1000;
 /** Messages read again when a turn ends: the reply and the prompt it answers. */
 const TAIL = 2;
+/** Newest messages read when a turn starts; they must overlap what is already shown. */
+export const START_TAIL = 20;
 
 export class Sync {
   private state: SyncState = { connection: { state: 'connecting' }, synced: false, stopping: false, sessions: [], sessionsComplete: true, search: '', workspaces: [], accounts: [], usage: [], transcripts: {}, unconfirmed: [], outgoing: [], approvals: {}, questions: null, contributions: NO_CONTRIBUTIONS, insert: null, routines: 0, update: null };
@@ -141,7 +143,8 @@ export class Sync {
   unwatch(id: string) {
     this.open.delete(id);
     this.buffers.delete(id);
-    this.loads.delete(id);
+    // The load counter stays: a read started before a quick switch back must stay outdated.
+    this.loads.set(id, (this.loads.get(id) ?? 0) + 1);
     const { [id]: _, ...rest } = this.state.transcripts;
     const { [id]: __, ...approvals } = this.state.approvals;
     this.set({ transcripts: rest, approvals });
@@ -357,9 +360,12 @@ ${text}` : text;
     if (!event.messageId || !this.open.has(event.sessionId)) return;
     const buffer = this.buffers.get(event.sessionId);
     if (buffer) return void buffer.push(event);
-    // A new turn starts with a user message the stream does not carry: read the snapshot.
+    // A new turn starts with a user message the stream does not carry: read the newest messages.
     if (event.kind === 'start' && !this.state.transcripts[event.sessionId]?.messages.some((m) => m.id === event.messageId)) {
-      return void this.load(event.sessionId).catch((error) => this.failed(error));
+      const loading = this.loadStart(event.sessionId).catch((error) => this.failed(error));
+      // The read opened a buffer before its first wait: the start itself is applied after it.
+      this.buffers.get(event.sessionId)?.push(event);
+      return void loading;
     }
     const transcript = this.state.transcripts[event.sessionId];
     if (!transcript) return;
@@ -504,6 +510,45 @@ ${text}` : text;
         },
       });
     }
+  }
+
+  /**
+   * A new turn: only the newest messages are read and merged by id, so the finished ones keep
+   * their objects (no re-render, no scroll jump) on a long conversation. Without an overlap with
+   * what is shown, without a transcript, or while earlier pages are still being read, everything
+   * is read again.
+   */
+  private async loadStart(id: string) {
+    const shown = this.state.transcripts[id];
+    if (!shown || !shown.complete) return this.load(id);
+    const token = (this.loads.get(id) ?? 0) + 1;
+    this.loads.set(id, token);
+    if (!this.buffers.has(id)) this.buffers.set(id, []);
+    let tail: Message[];
+    try {
+      tail = (await this.transport.call('get_messages', { id, limit: START_TAIL })) as Message[];
+    } catch {
+      // The start event is in the buffer: a full read keeps it instead of losing the turn.
+      if (this.loads.get(id) !== token || !this.open.has(id)) return;
+      this.buffers.delete(id);
+      return this.load(id);
+    }
+    if (this.loads.get(id) !== token || !this.open.has(id)) return;
+    const latest = this.state.transcripts[id];
+    const known = new Set(latest?.messages.map((m) => m.id));
+    if (!latest || (tail.length === START_TAIL && !known.has(tail[0].id))) {
+      this.buffers.delete(id);
+      return this.load(id);
+    }
+    const buffered = this.buffers.get(id) ?? [];
+    this.buffers.delete(id);
+    const ids = new Set(tail.map((m) => m.id));
+    // A short tail is the whole conversation; otherwise what precedes its first message stays.
+    const before = tail.length < START_TAIL ? [] : latest.messages.slice(0, Math.max(0, latest.messages.findIndex((m) => m.id === tail[0].id))).filter((m) => !ids.has(m.id));
+    let transcript: Transcript = { messages: [...before, ...tail], seq: Math.max(latest.seq, highest(tail)), complete: latest.complete };
+    for (const event of buffered) transcript = apply(transcript, event);
+    this.set({ transcripts: { ...this.state.transcripts, [id]: transcript } });
+    this.prune(id);
   }
 
   /** Reads the newest messages again and puts the saved copies in place of the folded ones. */

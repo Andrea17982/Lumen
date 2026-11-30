@@ -201,8 +201,13 @@ pub fn response(p: &Provider, v: &Value) -> Result<Turn, String> {
             turn.usage = v["prompt_eval_count"]
                 .as_u64()
                 .zip(v["eval_count"].as_u64());
-            if v["done"] != true {
-                turn.error = Some("Ollama response did not complete".into());
+            if v["done"] != true || v["done_reason"] == "length" {
+                turn.error = Some(
+                    "Ollama response stopped before completion; partial output retained".into(),
+                );
+            } else if turn.text.trim().is_empty() && turn.calls.is_empty() {
+                // A local model that answers nothing must not read as a finished turn.
+                turn.error = Some("Ollama returned an empty reply".into());
             }
         }
         _ => return Err("Not an API provider".into()),
@@ -286,5 +291,19 @@ mod tests {
         let t=response(&Provider::Openaiapi,&json!({"status":"incomplete","output":[{"type":"message","content":[{"text":"partial"}]}]})).unwrap();
         assert_eq!(t.text, "partial");
         assert!(t.error.is_some());
+        let cut = response(&Provider::Ollama, &json!({"message":{"role":"assistant","content":"half"},"done":true,"done_reason":"length"})).unwrap();
+        assert_eq!(cut.text, "half");
+        assert!(cut.error.is_some());
+        let empty = response(
+            &Provider::Ollama,
+            &json!({"message":{"role":"assistant","content":""},"done":true,"done_reason":"stop"}),
+        )
+        .unwrap();
+        assert_eq!(
+            empty.error.as_deref(),
+            Some("Ollama returned an empty reply")
+        );
+        let fine = response(&Provider::Ollama, &json!({"message":{"role":"assistant","content":"ok"},"done":true,"done_reason":"stop"})).unwrap();
+        assert!(fine.error.is_none());
     }
 }

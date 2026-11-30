@@ -689,17 +689,115 @@ async fn execute_inner(
     run_command(c, &prompt, p, cancel, emit).await
 }
 
-/// Commands that only inspect the repository: offered in every restricted Claude mode.
-pub(crate) const READ_COMMANDS: [&str; 8] = [
-    "Bash(git status:*)",
-    "Bash(git diff:*)",
-    "Bash(git log:*)",
-    "Bash(git show:*)",
-    "Bash(git blame:*)",
-    "Bash(git grep:*)",
-    "Bash(git branch:*)",
-    "Bash(git ls-files:*)",
-];
+/// A git command that only inspects the repository, allowed in every restricted Claude mode.
+/// Claude's own rules match only a prefix (`git diff:*` would also allow `git diff --output=f`,
+/// `git grep -O<program>` or `git branch -D`), so Lumen decides each request instead. Only
+/// plain tokens pass: no quoting, expansion or escapes the shell could reassemble into another
+/// option, only listed options (git accepts abbreviations and bundled short flags), and only
+/// paths inside the repository. Anything else asks.
+pub(crate) fn read_only_git(command: &str) -> bool {
+    const SUBCOMMANDS: [&str; 8] = [
+        "status", "diff", "log", "show", "blame", "grep", "ls-files", "branch",
+    ];
+    const LISTING: [&str; 8] = [
+        "--list",
+        "-a",
+        "--all",
+        "-r",
+        "--remotes",
+        "--show-current",
+        "-v",
+        "-vv",
+    ];
+    const FLAGS: [&str; 40] = [
+        "--",
+        "-s",
+        "-b",
+        "--short",
+        "--branch",
+        "--porcelain",
+        "--stat",
+        "--numstat",
+        "--shortstat",
+        "--name-only",
+        "--name-status",
+        "--cached",
+        "--staged",
+        "-p",
+        "--patch",
+        "--no-patch",
+        "--oneline",
+        "--graph",
+        "--decorate",
+        "--all",
+        "--reverse",
+        "--merges",
+        "--no-merges",
+        "--first-parent",
+        "--abbrev-commit",
+        "--word-diff",
+        "--no-color",
+        "--check",
+        "--ignore-space-change",
+        "-w",
+        "-i",
+        "-n",
+        "-l",
+        "-e",
+        "-c",
+        "-m",
+        "-o",
+        "-u",
+        "-L",
+        "--others",
+    ];
+    // Options that take a plain value after `=`.
+    const VALUED: [&str; 6] = [
+        "--max-count=",
+        "--since=",
+        "--until=",
+        "--author=",
+        "--unified=",
+        "--diff-filter=",
+    ];
+    let plain = |c: char| c.is_ascii_alphanumeric() || "._/:=@^~,+-".contains(c);
+    if !command.chars().all(|c| c == ' ' || plain(c)) {
+        return false;
+    }
+    let tokens: Vec<&str> = command.split(' ').filter(|t| !t.is_empty()).collect();
+    let [git, sub, rest @ ..] = tokens.as_slice() else {
+        return false;
+    };
+    // Global options (`-c`, `-C`, `--exec-path`) come before the subcommand: none is needed.
+    if *git != "git" || !SUBCOMMANDS.contains(sub) {
+        return false;
+    }
+    if *sub == "branch" {
+        return rest.iter().all(|t| LISTING.contains(t));
+    }
+    let digits = |t: &str| !t.is_empty() && t.chars().all(|c| c.is_ascii_digit());
+    rest.iter().all(|t| {
+        if let Some(option) = t.strip_prefix('-') {
+            FLAGS.contains(t)
+                || digits(option)
+                || ["n", "U"]
+                    .iter()
+                    .any(|f| option.strip_prefix(f).is_some_and(digits))
+                || VALUED
+                    .iter()
+                    .any(|v| t.strip_prefix(v).is_some_and(|x| !x.is_empty()))
+        } else {
+            // A revision or a path inside the repository: never absolute (outside the work
+            // tree git diffs any file), home-relative or climbing out of it.
+            let path = t.rsplit_once(':').map_or(*t, |(_, p)| p);
+            !t.starts_with('/')
+                && !t.starts_with('~')
+                && !t.as_bytes().get(1).is_some_and(|&c| c == b':')
+                && !path.starts_with('/')
+                && !path.split('/').any(|part| part == "..")
+        }
+    })
+}
 
 /// Build, test and lint commands, so File edits can verify a change the way Codex's
 /// workspace-write sandbox already can. They run project code, which File edits already trusts.
@@ -859,22 +957,21 @@ pub fn invocation_args(
                     ["--dangerously-skip-permissions", "--tools", "default"].map(str::to_owned),
                 );
             } else {
-                // Planning and the read-only git/verification commands let the model
-                // check its own work. Bash is offered, but dontAsk only lets the listed command
-                // prefixes run; anything else is refused without a prompt.
+                // Planning and the verification commands let the model check its own work.
+                // Bash is offered, but only the listed prefixes run on their own; any other
+                // command reaches Lumen, which allows only `read_only_git` and refuses the rest.
                 let (tools, allowed) = if access == AccessMode::FileEdits {
                     (
                         "Read,Glob,Grep,Edit,Write,NotebookEdit,TodoWrite,AskUserQuestion,Bash",
                         format!(
-                            "Read,Glob,Grep,Edit,Write,NotebookEdit,TodoWrite,{},{}",
-                            READ_COMMANDS.join(","),
+                            "Read,Glob,Grep,Edit,Write,NotebookEdit,TodoWrite,{}",
                             CHECK_COMMANDS.join(",")
                         ),
                     )
                 } else {
                     (
                         "Read,Glob,Grep,TodoWrite,AskUserQuestion,Bash",
-                        format!("Read,Glob,Grep,TodoWrite,{}", READ_COMMANDS.join(",")),
+                        "Read,Glob,Grep,TodoWrite".to_string(),
                     )
                 };
                 args.extend(
@@ -984,25 +1081,54 @@ pub(crate) async fn run_owned_json(
     let mut completed = !matches!(provider, Provider::Cursor | Provider::Droid);
     let mut stdin = child.stdin.take().ok_or("Missing CLI input")?;
     let send = async move {
-        stdin
-            .write_all(prompt.as_bytes())
-            .await
-            .map_err(|e| e.to_string())?;
+        // A CLI that stops before reading the whole prompt (sign-in, quota) closes the pipe:
+        // its own error, read below, is the one to report, not "the pipe is being closed".
+        if let Err(e) = stdin.write_all(prompt.as_bytes()).await {
+            eprintln!("Lumen: the CLI did not read the whole prompt: {e}");
+        }
         drop(stdin);
         Ok::<(), String>(())
     };
     let receive = async {
+        let mut parsed = false;
+        let mut final_text = None;
         loop {
-            let line = tokio::select! {biased;_=cancel.changed()=>return Err("Cancelled".into()),line=lines.next_line()=>line.map_err(|e|e.to_string())?};
+            // After the terminal event the answer is complete: a CLI that lingers (a helper
+            // still open) is given a few seconds, then stopped by the cleanup below.
+            let next = async {
+                if completed && parsed {
+                    tokio::time::timeout(std::time::Duration::from_secs(5), lines.next_line())
+                        .await
+                        .unwrap_or(Ok(None))
+                } else {
+                    lines.next_line().await
+                }
+            };
+            let line = tokio::select! {biased;_=cancel.changed()=>return Err("Cancelled".into()),line=next=>line.map_err(|e|e.to_string())?};
             let Some(line) = line else { break };
-            let value: Value = serde_json::from_str(&line)
-                .map_err(|_| "CLI emitted an unsupported JSON stream")?;
+            // A byte-order mark, an update notice or a warning on stdout is not the stream.
+            let Ok(value) = serde_json::from_str::<Value>(line.trim_start_matches('\u{feff}'))
+            else {
+                continue;
+            };
+            parsed = true;
             for activity in normalize(provider, &value) {
                 match activity.kind.as_str() {
                     "error" => return Err(activity.text),
                     "completed" => completed = true,
-                    "final" if !text.is_empty() => {}
-                    "text" | "delta" | "final" => {
+                    // The CLI's own final answer, when it gives one, is the answer.
+                    "final" => {
+                        final_text = Some(activity.text.clone());
+                        emit(Activity {
+                            kind: "replace".into(),
+                            text: activity.text,
+                        });
+                    }
+                    "text" | "delta" => {
+                        // Separate assistant messages stay separate paragraphs.
+                        if activity.kind == "text" && !text.is_empty() && !text.ends_with('\n') {
+                            text.push_str("\n\n");
+                        }
                         text.push_str(&activity.text);
                         emit(Activity {
                             kind: "replace".into(),
@@ -1013,7 +1139,30 @@ pub(crate) async fn run_owned_json(
                 }
             }
         }
-        let status = tokio::select! {biased;_=cancel.changed()=>return Err("Cancelled".into()),status=child.wait()=>status?};
+        if !parsed {
+            return Err("CLI emitted an unsupported JSON stream".into());
+        }
+        if let Some(answer) = final_text.filter(|t| !t.trim().is_empty()) {
+            text = answer;
+        }
+        let wait = async {
+            if completed {
+                tokio::time::timeout(std::time::Duration::from_secs(5), child.wait())
+                    .await
+                    .ok()
+            } else {
+                Some(child.wait().await)
+            }
+        };
+        let status = tokio::select! {biased;_=cancel.changed()=>return Err("Cancelled".into()),status=wait=>status};
+        // Still running after its terminal result: the answer stands and cleanup stops it.
+        let Some(status) = status else {
+            if text.trim().is_empty() {
+                return Err("CLI returned no assistant text".into());
+            }
+            return Ok(());
+        };
+        let status = status?;
         if !status.success() {
             return Err(format!("{} exited unsuccessfully; check official CLI login, model access and workspace permissions", provider.binary()));
         }
@@ -1275,6 +1424,64 @@ mod tests {
         );
     }
     #[test]
+    fn only_git_commands_that_inspect_the_repository_are_read_only() {
+        for ok in [
+            "git status --short",
+            "git diff HEAD~1 -- src/a.rs",
+            "git log --oneline -20",
+            "git show HEAD:README.md",
+            "git grep -n main",
+            "git grep -n -i -e main -- src",
+            "git log -n5 --since=2.weeks --author=me -- src/a.rs",
+            "git diff -U3 --stat HEAD~2..HEAD",
+            "git blame src/a.rs",
+            "git ls-files",
+            "git branch",
+            "git branch -a",
+            "git branch --show-current",
+        ] {
+            assert!(read_only_git(ok), "{ok}");
+        }
+        for bad in [
+            "git grep -Ocalc.exe foo",
+            "git grep -nOcalc.exe foo",
+            "git grep --open=calc foo",
+            "git grep {-Ocalc,} foo",
+            "git grep -\"O\"calc foo",
+            "git diff {--output=x,}",
+            "git diff --out\"\"put=x",
+            r"git diff --out\put=x",
+            "git diff --o'u'tput=x",
+            "git diff --out=x",
+            "git diff /dev/null C:/Users/me/.ssh/id_ed25519",
+            "git diff HEAD -- ../../secret",
+            "git show HEAD:../x",
+            "git blame --contents C:/x src/a.rs",
+            "git grep -f C:/x foo",
+            "git log ~/x",
+            "git diff	HEAD",
+            "git grep --open-files-in-pager=calc foo",
+            "git diff --output=C:/Users/me/.bashrc",
+            "git log -p --output \"x.txt\"",
+            "git diff --no-index ../../.ssh/id_ed25519 /dev/null",
+            "git diff --ext-diff",
+            "git branch -D main",
+            "git branch -m old new",
+            "git branch new-branch",
+            "git -c core.pager=calc log",
+            "git -C .. status",
+            "git status; rm -rf .",
+            "git log | sh",
+            "git status && curl x",
+            "git show $(whoami)",
+            "git push",
+            "gitk",
+            "git",
+        ] {
+            assert!(!read_only_git(bad), "{bad}");
+        }
+    }
+    #[test]
     fn restricted_claude_can_verify_but_not_run_anything() {
         let args = invocation_args(&Provider::Claude, AccessMode::FileEdits, None, "");
         let i = args.iter().position(|a| a == "--allowedTools").unwrap();
@@ -1282,7 +1489,8 @@ mod tests {
         assert!(!args[i + 1].split(',').any(|t| t == "Bash"));
         let ro = invocation_args(&Provider::Claude, AccessMode::ReadOnly, None, "");
         let i = ro.iter().position(|a| a == "--allowedTools").unwrap();
-        assert!(ro[i + 1].contains("Bash(git diff:*)"));
+        // git reads are decided by Lumen per request, never by a prefix rule.
+        assert!(!ro[i + 1].contains("Bash(") && !args.iter().any(|a| a.contains("Bash(git")));
         assert!(!ro[i + 1].contains("Edit") && !ro[i + 1].contains("cargo"));
         for profile in [&args, &ro] {
             let i = profile

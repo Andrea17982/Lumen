@@ -371,7 +371,11 @@ pub async fn execute(
                         }
                     });
                 } else {
-                    let decision = if request["subtype"] == "can_use_tool" && input.access == AccessMode::Autopilot { json!({"behavior":"allow","updatedInput":request["input"]}) } else { json!({"behavior":"deny","message":"This action is outside the current permission profile"}) };
+                    // Read only and File edits: a git command that only inspects the repository.
+                    let read_only_git = matches!(input.access, AccessMode::ReadOnly | AccessMode::FileEdits)
+                        && request["tool_name"] == "Bash"
+                        && request["input"]["command"].as_str().is_some_and(providers::read_only_git);
+                    let decision = if request["subtype"] == "can_use_tool" && (input.access == AccessMode::Autopilot || read_only_git) { json!({"behavior":"allow","updatedInput":request["input"]}) } else { json!({"behavior":"deny","message":"This action is outside the current permission profile"}) };
                     tx.send(response(&id,decision)).await.map_err(|_|"Claude closed its input")?;
                 }
                 continue;
