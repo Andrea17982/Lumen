@@ -275,6 +275,18 @@ pub(crate) fn due(core: &Core, at: i64) -> Vec<(Routine, String)> {
     out
 }
 
+/// The saved options a routine may still run with, or why Lumen stops it. A routine runs
+/// unattended, so never with other access than the conversation has now.
+fn runnable(current: &AccessMode, saved: &str) -> Result<RunOptions, &'static str> {
+    let options = serde_json::from_str::<RunOptions>(saved).map_err(|_| {
+        "Lumen stopped this routine: its saved settings can no longer be read. Create it again to keep it."
+    })?;
+    if options.access() != *current {
+        return Err("Lumen stopped this routine because the conversation's permissions changed since it was created. Create it again to run it with the current permissions.");
+    }
+    Ok(options)
+}
+
 pub(crate) fn start(app: crate::host::EventHub, core: &Arc<Core>) {
     let core = core.clone();
     tokio::spawn(async move {
@@ -288,15 +300,45 @@ pub(crate) fn start(app: crate::host::EventHub, core: &Arc<Core>) {
                     .jobs
                     .lock()
                     .map_or(true, |j| j.contains_key(&r.session));
-                let Ok(options) = serde_json::from_str::<RunOptions>(&options) else {
+                let Ok(session) = core.store.session(&r.session) else {
                     continue;
+                };
+                let options = match runnable(&session.access_mode, &options) {
+                    Ok(options) => options,
+                    Err(reason) => {
+                        // Told once: a routine that could not be removed is not announced
+                        // again on every tick.
+                        match core.store.delete_routine(&r.id) {
+                            Ok(_) => crate::pr_watch::tell(&app, &core, &r.session, reason),
+                            Err(e) => eprintln!("Lumen: a routine could not be stopped: {e}"),
+                        }
+                        continue;
+                    }
                 };
                 if busy {
                     continue;
                 }
                 let (app, core) = (app.clone(), core.clone());
                 tokio::spawn(async move {
-                    let _ = turns::submit(app, core, r.session, r.text, options, None, None).await;
+                    let session = r.session.clone();
+                    if let Err(error) = turns::submit(
+                        app.clone(),
+                        core.clone(),
+                        r.session,
+                        r.text,
+                        options,
+                        None,
+                        None,
+                    )
+                    .await
+                    {
+                        crate::pr_watch::tell(
+                            &app,
+                            &core,
+                            &session,
+                            &format!("This routine did not start: {error}"),
+                        );
+                    }
                 });
             }
         }
@@ -306,6 +348,23 @@ pub(crate) fn start(app: crate::host::EventHub, core: &Arc<Core>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_routine_never_runs_with_access_the_conversation_no_longer_has() {
+        let saved =
+            r#"{"mode":"auto","accountId":null,"model":null,"effort":"","accessMode":"autopilot"}"#;
+        assert_eq!(
+            runnable(&AccessMode::Autopilot, saved).unwrap().access(),
+            AccessMode::Autopilot
+        );
+        assert!(runnable(&AccessMode::ReadOnly, saved)
+            .unwrap_err()
+            .contains("permissions changed"));
+        assert!(runnable(&AccessMode::Ask, saved).is_err());
+        assert!(runnable(&AccessMode::Autopilot, "{}")
+            .unwrap_err()
+            .contains("can no longer be read"));
+    }
     #[test]
     fn weekday_and_time_anchors_follow_local_clock() {
         use chrono::{Datelike, Local, TimeZone, Timelike};

@@ -532,6 +532,18 @@ try {
     for (let i = 0; i < 200 && !(await client.call('__status')).idle; i++) await sleep(100);
     assert((await client.call('__status')).idle, 'the turn finished on the weaker model after consent');
 
+    // Cursor (explicit, Autopilot only): a notice on stdout does not break the stream, separate
+    // messages stay separate, and a CLI that stays open after its result does not hold the turn.
+    const cursor = await client.call('add_account', { name: 'Offline Cursor', provider: 'cursor' });
+    const cursorChat = await client.call('create_session', { workspace: folder });
+    await client.call('set_session_access_mode', { id: cursorChat.id, mode: 'autopilot' });
+    const cursorStarted = Date.now();
+    await client.call('send_message', { id: cursorChat.id, text: 'CURSOR_MESSY_FIXTURE', options: { mode: 'cursor', accountId: cursor.id, model: 'composer-2.5', effort: '', accessMode: 'autopilot' } });
+    for (let i = 0; i < 300 && !(await client.call('__status')).idle; i++) await sleep(100);
+    const cursorReply = (await client.call('get_messages', { id: cursorChat.id })).at(-1);
+    assert.equal(cursorReply.text.trim(), 'First part.\n\nSecond part.', JSON.stringify(cursorReply.activity.filter((a) => a.kind === 'error')));
+    assert.ok(Date.now() - cursorStarted < 25_000, 'the lingering CLI was stopped after its result');
+
     // OpenCode Go is the emergency chain after Claude and ChatGPT: with every primary
     // account out of quota, Auto runs the curated tier model; a pinned model wins always.
     const opencode = await client.call('add_account', { name: 'Offline OpenCode', provider: 'opencode' });

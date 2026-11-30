@@ -12,23 +12,31 @@ pub fn is_spend_limit(text: &str) -> bool {
 
 pub fn is_rate_limit(text: &str) -> bool {
     let l = text.to_lowercase();
-    [
-        "rate limit",
-        "rate_limit",
-        "ratelimit",
-        "429",
-        "usage limit",
-        SPEND_LIMIT,
-        "quota",
-        "too many requests",
-        "hit your limit",
-        "limit reached",
-        "out of credits",
-        "resource_exhausted",
-        "overloaded",
-    ]
-    .iter()
-    .any(|k| l.contains(k))
+    // "429" only as a number of its own: "after 1429 ms" or a port 4290 is not a limit.
+    let status_429 = l.match_indices("429").any(|(i, _)| {
+        let before = l[..i].chars().next_back();
+        let after = l[i + 3..].chars().next();
+        !before.is_some_and(|c| c.is_ascii_digit()) && !after.is_some_and(|c| c.is_ascii_digit())
+    });
+    // A full disk is not a provider quota.
+    let quota = l.contains("quota") && !l.contains("disk quota");
+    status_429
+        || quota
+        || [
+            "rate limit",
+            "rate_limit",
+            "ratelimit",
+            "usage limit",
+            SPEND_LIMIT,
+            "too many requests",
+            "hit your limit",
+            "limit reached",
+            "out of credits",
+            "resource_exhausted",
+            "overloaded",
+        ]
+        .iter()
+        .any(|k| l.contains(k))
 }
 
 const WEEK: i64 = 7 * 24 * 3_600_000;
@@ -302,6 +310,11 @@ mod tests {
             "You've hit your usage limit. Try again in 2h 5m."
         ));
         assert!(!is_rate_limit("All tests passed"));
+        assert!(is_rate_limit("HTTP 429"));
+        assert!(is_rate_limit("Quota exceeded for model gemini"));
+        assert!(!is_rate_limit("build failed after 1429 ms"));
+        assert!(!is_rate_limit("listening on 127.0.0.1:4290"));
+        assert!(!is_rate_limit("write failed: disk quota exceeded"));
         assert_eq!(
             unlock_at("try again in 2h 5m", 0),
             2 * 3_600_000 + 5 * 60_000

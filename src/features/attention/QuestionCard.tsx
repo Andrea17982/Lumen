@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Button, Choices, TextField } from '../../design/components';
 import { Icon } from '../../design/icons';
 import { useT } from '../../i18n';
@@ -18,6 +18,8 @@ export function QuestionCard({ request, state, onAnswer, onOpenSignIn }: { reque
   const [working, setWorking] = useState(false);
   const [sent, setSent] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // A second Enter before React re-renders must not send the answers twice.
+  const inFlight = useRef(false);
   const connector = request.kind === 'connector';
   // Lumen's own quota question: worded here from its facts, answered only with its options.
   const quota = request.kind === 'quota-fallback' ? request.quota : undefined;
@@ -27,7 +29,8 @@ export function QuestionCard({ request, state, onAnswer, onOpenSignIn }: { reque
   const title = quota ? t.quota.switchTitle : connector ? (server ? t.attention.connector(visibleText(server)) : t.attention.connectorAny) : request.questions.length > 1 ? t.attention.questions : t.attention.question;
 
   async function submit() {
-    if (!enabled || !complete(request, answers)) return;
+    if (!enabled || inFlight.current || !complete(request, answers)) return;
+    inFlight.current = true;
     setWorking(true);
     setError(null);
     try {
@@ -38,6 +41,7 @@ export function QuestionCard({ request, state, onAnswer, onOpenSignIn }: { reque
     } finally {
       // Typed answers, secret ones included, leave the page once they are sent or refused.
       setTyped({});
+      inFlight.current = false;
       setWorking(false);
     }
   }

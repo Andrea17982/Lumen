@@ -244,6 +244,20 @@ impl Store {
         })?;
         Ok(s)
     }
+    /// A turn was accepted: only its status and time change, and the title while it is still the
+    /// default. A rename, pin or permission change made while the turn was prepared stays.
+    pub(crate) fn begin_turn(&self, id: &str, title: &str) -> Result<(), String> {
+        let changed = self.with(|c| {
+            c.execute(
+                "UPDATE sessions SET status='waiting',updated_at=?2,title=CASE WHEN title='New conversation' THEN ?3 ELSE title END WHERE id=?1",
+                params![id, now(), title],
+            )
+        })?;
+        if changed == 0 {
+            return Err("This conversation no longer exists".into());
+        }
+        Ok(())
+    }
     pub fn update(&self, s: &Session) -> Result<(), String> {
         self.with(|c| c.execute("UPDATE sessions SET title=?2,pinned=?3,status=?4,workspace=?5,updated_at=?6,access_mode=?7 WHERE id=?1",params![s.id,s.title,s.pinned,s.status,s.workspace,s.updated_at,serde_json::to_value(s.access_mode).unwrap().as_str().unwrap_or("read-only")]))?;
         Ok(())
@@ -787,6 +801,26 @@ fn replay_event(message: &mut serde_json::Value, kind: &str, text: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_turn_keeps_a_rename_and_a_permission_change_made_while_it_was_prepared() {
+        let db = Store::open(Path::new(":memory:")).unwrap();
+        let fresh = db.create("C:/w".into()).unwrap();
+        db.begin_turn(&fresh.id, "Fix the parser").unwrap();
+        let fresh = db.session(&fresh.id).unwrap();
+        assert_eq!(
+            (fresh.title.as_str(), fresh.status.as_str()),
+            ("Fix the parser", "waiting")
+        );
+        let mut named = db.create("C:/w".into()).unwrap();
+        named.title = "Mine".into();
+        db.update(&named).unwrap();
+        db.set_access_mode(&named.id, AccessMode::ReadOnly).unwrap();
+        db.begin_turn(&named.id, "Something else").unwrap();
+        let named = db.session(&named.id).unwrap();
+        assert_eq!(named.title, "Mine");
+        assert_eq!(named.access_mode, AccessMode::ReadOnly);
+        assert_eq!(named.status, "waiting");
+    }
     #[test]
     fn persistence_and_cascade() {
         let db = Store::open(Path::new(":memory:")).unwrap();

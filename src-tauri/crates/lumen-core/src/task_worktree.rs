@@ -774,7 +774,19 @@ pub(crate) async fn return_if_integrated(
         {
             return Ok(());
         }
-        let args = ["pr", "view", &task.branch, "--json", "state,headRefOid"];
+        // The same repository Publish used, never whatever another remote resolves to.
+        let Ok(repo) = github_origin(path).await else {
+            return Ok(());
+        };
+        let args = [
+            "pr",
+            "view",
+            &task.branch,
+            "--repo",
+            &repo,
+            "--json",
+            "state,headRefOid",
+        ];
         let Ok(Ok(view)) =
             tokio::time::timeout(std::time::Duration::from_secs(5), gh_run(path, &args)).await
         else {
@@ -1081,7 +1093,7 @@ pub async fn publish_task(
     title: String,
     body: String,
 ) -> Result<Published, String> {
-    let _job = crate::turns::PreparingJob::reserve(core.inner(), &id)?;
+    let _job = crate::turns::PreparingJob::reserve_soon(core.inner(), &id).await?;
     let (s, t) = require(&core, &id)?;
     let base = base.trim();
     let title = title.trim();
@@ -1142,6 +1154,13 @@ pub async fn publish_task(
     let base = base.as_str();
     let url = match open {
         Ok(url) if url.starts_with("http") => url,
+        // Only "there is none" opens a new one: a failed look (network, rate limit) would end
+        // in "already exists" for a pull request that is there.
+        Err(e) if !e.contains("no pull requests found") => {
+            return Err(format!(
+                "The branch is pushed, but Lumen could not check for an open pull request: {e}"
+            ))
+        }
         _ => {
             let out = gh_run(
                 &path,
@@ -1189,7 +1208,7 @@ pub async fn publish_task(
         }
     }
     // The worktree stays: Lumen follows the pull request and corrects failures there.
-    let options = core
+    let options: serde_json::Value = core
         .store
         .messages(&id)
         .ok()
@@ -1202,22 +1221,31 @@ pub async fn publish_task(
             })
         })
         .unwrap_or_default();
+    // Corrections reuse the request's options; an older request without them cannot be
+    // corrected, so Lumen does not follow it instead of failing every minute.
+    let followed = !options.is_null();
     let mut t = t;
     t.pr = Some(Pr {
         url: url.clone(),
         base: base.into(),
-        watching: true,
+        watching: followed,
         options,
-        last: "Waiting for checks".into(),
+        last: if followed {
+            "Waiting for checks".into()
+        } else {
+            "Not followed: this request has no saved options".into()
+        },
         ..Default::default()
     });
-    save(&core, &id, &t)?;
+    save(&core, &id, &t).map_err(|e| {
+        format!("The pull request {url} is open, but Lumen could not record it to follow it: {e}")
+    })?;
     Ok(Published { session: s, url })
 }
 
 #[crate::command]
 pub async fn apply_task(core: crate::CoreRef<'_>, id: String) -> Result<Session, String> {
-    let _job = crate::turns::PreparingJob::reserve(core.inner(), &id)?;
+    let _job = crate::turns::PreparingJob::reserve_soon(core.inner(), &id).await?;
     let (s, mut t) = require(&core, &id)?;
     let path = Path::new(&t.path);
     let top = Path::new(&t.top);
@@ -1264,7 +1292,7 @@ pub async fn apply_task(core: crate::CoreRef<'_>, id: String) -> Result<Session,
 
 #[crate::command]
 pub async fn discard_task(core: crate::CoreRef<'_>, id: String) -> Result<Session, String> {
-    let _job = crate::turns::PreparingJob::reserve(core.inner(), &id)?;
+    let _job = crate::turns::PreparingJob::reserve_soon(core.inner(), &id).await?;
     let (s, t) = require(&core, &id)?;
     // Leave the worktree intact, including uncommitted and ignored files. A future
     // task in the same conversation uses another folder.
@@ -1273,7 +1301,7 @@ pub async fn discard_task(core: crate::CoreRef<'_>, id: String) -> Result<Sessio
 
 #[crate::command]
 pub async fn stop_watching_task(core: crate::CoreRef<'_>, id: String) -> Result<(), String> {
-    let _job = crate::turns::PreparingJob::reserve(core.inner(), &id)?;
+    let _job = crate::turns::PreparingJob::reserve_soon(core.inner(), &id).await?;
     let (_, mut t) = require(&core, &id)?;
     if let Some(pr) = &mut t.pr {
         pr.watching = false;
@@ -1401,6 +1429,9 @@ error: expected 1 got 2".into()),
         git(&project, &["add", "."]).await;
         git(&project, &["commit", "-qm", "init"]).await;
         git(&project, &["config", "core.autocrlf", "true"]).await;
+        // Returning after a merge asks the origin's GitHub repository (faked in tests).
+        let origin = project.to_string_lossy().to_string();
+        git(&project, &["remote", "add", "origin", &origin]).await;
         std::fs::write(project.join("a.txt"), "one\r\ntwo\r\n").unwrap();
         std::fs::write(project.join("b.txt"), "x\r\n").unwrap();
         assert!(git(&project, &["diff", "--stat"]).await.trim().is_empty());
@@ -1824,6 +1855,22 @@ node_modules/
         );
 
         *FAKE_GH.lock().unwrap() = Some(fake_gh);
+        // Corrections reuse the request's options, which every sent message records.
+        f.core
+            .store
+            .save_message(
+                &s.id,
+                &crate::models::Message {
+                    id: crate::models::id(),
+                    role: "user".into(),
+                    text: "Add the login page".into(),
+                    activity: vec![crate::models::Activity {
+                        kind: "run-options".into(),
+                        text: r#"{"mode":"auto"}"#.into(),
+                    }],
+                },
+            )
+            .unwrap();
         f.core.store.save_message(&s.id, &out).unwrap();
         let published = publish_task(
             app.clone(),
@@ -1866,6 +1913,29 @@ node_modules/
         let mut unpublished = load(&f.core, &s.id).unwrap();
         unpublished.pr = None;
         save(&f.core, &s.id, &unpublished).unwrap();
+        // GitHub not answering is not "no pull request": Publish stops instead of opening
+        // a second one.
+        *FAKE_GH.lock().unwrap() = Some(|args| {
+            if matches!(args, ["pr", "view", ..]) {
+                Err("HTTP 502: Bad Gateway".into())
+            } else {
+                fake_gh(args)
+            }
+        });
+        let Err(unreachable) = publish_task(
+            app.clone(),
+            crate::CoreRef(&f.core),
+            s.id.clone(),
+            "main".into(),
+            "Worktree fixture".into(),
+            String::new(),
+        )
+        .await
+        else {
+            panic!("published without knowing whether a pull request was open");
+        };
+        assert!(unreachable.contains("could not check"), "{unreachable}");
+        assert!(load(&f.core, &s.id).unwrap().pr.is_none());
         *FAKE_GH.lock().unwrap() = Some(|args| {
             if matches!(args, ["pr", "view", ..]) {
                 GH_CALLS.lock().unwrap().push(args.join(" "));

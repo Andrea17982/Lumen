@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ApprovalRequest, Connection, Frame, Message, RunEvent } from '../protocol/types';
 import type { Transport } from '../transport/types';
-import { apply, FIRST_PAGE, PAGE, Sync } from './sync';
+import { apply, FIRST_PAGE, PAGE, START_TAIL, Sync } from './sync';
 
 const defaults: Record<string, () => unknown> = { list_workspaces: () => [], list_accounts: () => [], get_usage: () => [], plugin_contributions: () => ({ themes: [], slashCommands: [], panels: [] }), pending_questions: () => [], gatekeeper_snapshot: () => ({ requests: [], sessions: [] }), onboarding_state: () => ({ existing: true, setup: 'pending', tour: 'pending', revision: 0 }) };
 
@@ -228,6 +228,69 @@ describe('Sync', () => {
     first.resolve([user, partial('Old', 5)]);
     await settle();
     expect(sync.getState().transcripts.s1.messages[1].text).toBe('New');
+  });
+
+  it('reads only the newest messages when a turn starts, keeping the finished ones as they are', async () => {
+    const stored: Message[] = Array.from({ length: 300 }, (_, i) => ({ id: `m${i}`, role: i % 2 ? 'assistant' : 'user', text: `#${i}`, activity: [], eventSeq: 0, snapshotSeq: 50 }));
+    const reads: unknown[] = [];
+    const daemon = fakeDaemon({
+      list_sessions: () => [session('idle')],
+      get_messages: ({ before, limit }) => {
+        reads.push({ before, limit });
+        const end = before ? stored.findIndex((m) => m.id === before) : stored.length;
+        return stored.slice(Math.max(0, end - (limit as number)), end);
+      },
+    });
+    const sync = new Sync(daemon.transport);
+    sync.watch('s1');
+    await sync.start();
+    await settle();
+    await settle();
+    const before = sync.getState().transcripts.s1;
+    expect(before.messages).toHaveLength(300);
+    reads.length = 0;
+    stored.push({ id: 'q', role: 'user', text: 'Next', activity: [], eventSeq: 0, snapshotSeq: 60 });
+    daemon.emit({ event: 'lumen:run', payload: { sessionId: 's1', messageId: 'r', kind: 'start', text: '', seq: 61 } });
+    daemon.emit({ event: 'lumen:run', payload: { sessionId: 's1', messageId: 'r', kind: 'delta', text: 'Hi', seq: 62 } });
+    await settle();
+    await settle();
+    const after = sync.getState().transcripts.s1;
+    expect(reads).toEqual([{ before: undefined, limit: START_TAIL }]);
+    expect(after.messages.map((m) => m.id).slice(-3)).toEqual(['m299', 'q', 'r']);
+    expect(after.messages.at(-1)!.text).toBe('Hi');
+    // Finished messages outside the newest ones keep their objects: nothing re-renders.
+    expect(after.messages[0]).toBe(before.messages[0]);
+    expect(after.messages[250]).toBe(before.messages[250]);
+  });
+
+  it('a turn that starts while earlier pages load still ends with the whole conversation', async () => {
+    const stored: Message[] = Array.from({ length: 300 }, (_, i) => ({ id: `m${i}`, role: i % 2 ? 'assistant' : 'user', text: `#${i}`, activity: [], eventSeq: 0, snapshotSeq: 50 }));
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let first = true;
+    const daemon = fakeDaemon({
+      list_sessions: () => [session('idle')],
+      get_messages: async ({ before, limit }) => {
+        if (before && first) {
+          first = false;
+          await held;
+        }
+        const end = before ? stored.findIndex((m) => m.id === before) : stored.length;
+        return stored.slice(Math.max(0, end - (limit as number)), end);
+      },
+    });
+    const sync = new Sync(daemon.transport);
+    sync.watch('s1');
+    await sync.start();
+    await settle();
+    expect(sync.getState().transcripts.s1.complete).toBe(false);
+    stored.push({ id: 'q', role: 'user', text: 'Next', activity: [], eventSeq: 0, snapshotSeq: 60 });
+    daemon.emit({ event: 'lumen:run', payload: { sessionId: 's1', messageId: 'r', kind: 'start', text: '', seq: 61 } });
+    release();
+    for (let i = 0; i < 6; i++) await settle();
+    const after = sync.getState().transcripts.s1;
+    expect(after.complete).toBe(true);
+    expect(after.messages.map((m) => m.id)).toEqual([...stored.map((m) => m.id), 'r']);
   });
 
   it('reads a long session newest first, then earlier pages, without losing live events', async () => {
