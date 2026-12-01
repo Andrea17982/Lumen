@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from 'react';
 import { Button, IconButton, ModelSelect, Select } from '../../design/components';
+import { Icon } from '../../design/icons';
 import { formatNumber } from '../../i18n/format';
 import { useLocale, useT } from '../../i18n';
 import { isCancelled, isSessionActive, type AccessMode, type AutoPolicy, type ModelInfo, type RunOptions, type Session } from '../../protocol/types';
@@ -298,7 +299,7 @@ ${current}` : sent));
               setTaking(undefined);
               sync.messageQueueChanged(session.id);
             });
-          }}>×</button>
+          }}><Icon name="close" size={12} /></button>
         </li>)}
       </ul>}
       <div
@@ -337,7 +338,7 @@ ${current}` : sent));
               <li key={a}>
                 <span>{a.split(/[\\/]/).at(-1)?.replace(/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}-/, '')}</span>
                 <button type="button" aria-label={t.composer.remove(a)} onClick={() => setAttachments((list) => list.filter((x) => x !== a))}>
-                  ×
+                  <Icon name="close" size={12} />
                 </button>
               </li>
             ))}

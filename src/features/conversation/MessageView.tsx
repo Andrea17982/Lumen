@@ -1,5 +1,6 @@
 import { createContext, memo, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useT } from '../../i18n';
+import { Icon } from '../../design/icons';
 import type { Catalog } from '../../i18n/en';
 import type { Activity, Message } from '../../protocol/types';
 import { filesOf, opening, partsOf, stepBody, stepTitle, type MessageParts } from './activity';
@@ -47,7 +48,10 @@ export const MessageView = memo(function MessageView({ message, live }: { messag
       )}
       {parts.reasoning && (
         <details className={s.reasoning}>
-          <summary>{live && !parts.answer ? t.conversationText.thinking : t.conversationText.reasoning}</summary>
+          <summary>
+            <Icon name="chevron" size={10} />
+            {live && !parts.answer ? t.conversationText.thinking : t.conversationText.reasoning}
+          </summary>
           <p>{parts.reasoning}</p>
         </details>
       )}
@@ -135,6 +139,7 @@ function Steps({ message, steps, live }: { message: Message; steps: Activity[]; 
   return (
     <details className={s.steps} onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary>
+        <Icon name="chevron" size={10} />
         <span>{t.activities(steps.length)}</span>
         {live && <span className={s.current}>{label(t, last.kind)}: {stepTitle(last).detail}</span>}
       </summary>
@@ -162,6 +167,7 @@ function Step({ message, step }: { message: Message; step: Activity }) {
     <li>
       <details className={s.step} onToggle={(e) => setOpen(e.currentTarget.open)}>
         <summary>
+          <Icon name="chevron" size={10} />
           <span className={s.kind}>{label(t, step.kind)}</span>
           <span className={s.stepDetail}>{title.detail}</span>
         </summary>

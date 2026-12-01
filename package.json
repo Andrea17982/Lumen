@@ -13,6 +13,7 @@
     "test:app": "node tests/app/desktop.mjs && node tests/app/transcript-uia.mjs"
   },
   "dependencies": {
+    "@phosphor-icons/react": "2.1.10",
     "@tauri-apps/api": "2.12.5",
     "marked": "18.2.0",
     "react": "19.3.1",
