@@ -83,17 +83,15 @@
 .step > summary:focus-visible {
   box-shadow: var(--focus-ring);
 }
-.reasoning > summary::before,
-.steps > summary::before,
-.step > summary::before {
-  content: '›';
-  display: inline-block;
-  width: 10px;
+.reasoning > summary > svg:first-child,
+.steps > summary > svg:first-child,
+.step > summary > svg:first-child {
+  flex: none;
   transition: transform var(--motion);
 }
-.reasoning[open] > summary::before,
-.steps[open] > summary::before,
-.step[open] > summary::before {
+.reasoning[open] > summary > svg:first-child,
+.steps[open] > summary > svg:first-child,
+.step[open] > summary > svg:first-child {
   transform: rotate(90deg);
 }
 .reasoning p {
