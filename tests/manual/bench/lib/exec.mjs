@@ -24,6 +24,7 @@ export async function runCommand(file, args, options = {}) {
     stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
   });
   if (input !== undefined) {
+    child.stdin.on('error', () => {});
     child.stdin.end(String(input));
   }
   const out = [];

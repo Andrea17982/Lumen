@@ -237,6 +237,9 @@ async function main() {
       sources.push({ provider: 'opencode', sessions });
       report.push('## OpenCode', '', shareTable(origins, sessions));
     } catch (error) {
+      await rm(copy, { force: true }).catch(() => {});
+      await rm(`${copy}-wal`, { force: true }).catch(() => {});
+      await rm(`${copy}-shm`, { force: true }).catch(() => {});
       report.push(
         '## OpenCode',
         '',

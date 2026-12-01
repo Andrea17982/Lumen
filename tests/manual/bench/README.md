@@ -52,6 +52,10 @@ Stage A uses 2 repetitions (1 for Claude), one effort, and is descriptive. Stage
 - `L0-G`: Lumen with `repoContext=false` (isolates the graph, no extra arm).
 - `L1…`: one option, later, under `bench-flags.json`.
 
+## Ceiling analysis
+
+`node tests/manual/bench/ceiling.mjs --provider all` copies native transcripts and the OpenCode SQLite store into `test-results/bench-ceiling-tmp/`, aggregates sizes by origin, prints no content, and deletes the copies. It uses Node 24's `node:sqlite` for OpenCode.
+
 ## State
 
 - `notes/bench-results/<campaign>/state.json`: budget and cell status.
