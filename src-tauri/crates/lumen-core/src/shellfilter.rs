@@ -1,7 +1,7 @@
 //! Filters long, successful output of reporting commands. The command itself is never changed:
-//! this only decides what the model reads. Failure output stays intact; the original is saved
-//! in `.lumen/spill` by the caller.
-use std::collections::HashSet;
+//! this only decides what the model reads. Failure output stays intact; the captured output is
+//! saved in `.lumen/spill` by the caller.
+use crate::context::is_signal;
 
 pub struct Filtered {
     pub text: String,
@@ -27,9 +27,20 @@ pub fn filter(command: &str, stdout: &str, stderr: &str, success: bool) -> Optio
     if lines.len() < 400 {
         return None;
     }
+    // A machine-readable success (JSON, a JSON line, or a structured logger) must never be
+    // filtered: a Code Mode script may parse it.
+    if lines.iter().take(20).any(|line| {
+        let trimmed = line.trim_start();
+        trimmed.starts_with('{')
+            || trimmed.starts_with('[')
+            || trimmed.starts_with('"')
+            || line.contains("\"level\":")
+    }) {
+        return None;
+    }
     let mut keep = vec![false; lines.len()];
     for (i, line) in lines.iter().enumerate() {
-        if crate::context::is_signal(line) {
+        if is_signal(line) {
             let end = (i + 40).min(lines.len());
             keep[i.saturating_sub(2)..end].fill(true);
         }
@@ -40,12 +51,27 @@ pub fn filter(command: &str, stdout: &str, stderr: &str, success: bool) -> Optio
     for line in keep.iter_mut().skip(lines.len().saturating_sub(15)) {
         *line = true;
     }
-    let mut out = vec![];
-    let mut seen = HashSet::new();
+    let mut out: Vec<&str> = vec![];
+    let mut last_emitted: Option<usize> = None;
+    let mut previous: Option<(usize, &str)> = None;
     for (i, line) in lines.iter().enumerate() {
-        if keep[i] && (crate::context::is_signal(line) || seen.insert(*line)) {
-            out.push(*line);
+        if !keep[i] {
+            continue;
         }
+        if let Some(last) = last_emitted {
+            if i > last + 1 {
+                out.push("…");
+            }
+        }
+        // Collapse only adjacent duplicate lines. A warning repeated after another block
+        // keeps its own header and following file location.
+        if previous.is_some_and(|(at, text)| at + 1 == i && text == *line) {
+            last_emitted = Some(i);
+            continue;
+        }
+        out.push(*line);
+        previous = Some((i, *line));
+        last_emitted = Some(i);
     }
     if out.len() >= lines.len() {
         return None;
@@ -59,24 +85,19 @@ pub fn filter(command: &str, stdout: &str, stderr: &str, success: bool) -> Optio
 
 fn allowlisted(command: &str) -> bool {
     let command = command.trim();
-    if command.is_empty() || command.chars().any(|c| "|&;<>`$\"'(){}%!^\n\r".contains(c)) {
+    // Only plain tokens: no quoting, expansion, escapes, wildcards or shell operators.
+    if command.is_empty()
+        || !command
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || " _./:=@+,-".contains(c))
+    {
         return false;
     }
     let words: Vec<&str> = command.split_whitespace().collect();
     let Some(program) = words.first().copied() else {
         return false;
     };
-    if [
-        "--porcelain",
-        "--json",
-        "-z",
-        "--format",
-        "--output",
-        "--message-format",
-    ]
-    .iter()
-    .any(|flag| words.contains(flag))
-    {
+    if words.iter().any(|word| machine_flag(word)) {
         return false;
     }
     match program {
@@ -101,6 +122,26 @@ fn allowlisted(command: &str) -> bool {
     }
 }
 
+fn machine_flag(word: &str) -> bool {
+    const FLAGS: [&str; 9] = [
+        "--porcelain",
+        "--json",
+        "-json",
+        "--format",
+        "--message-format",
+        "--output",
+        "--reporter",
+        "--logger",
+        "--json-report",
+    ];
+    FLAGS.iter().any(|flag| {
+        word == *flag
+            || word
+                .strip_prefix(flag)
+                .is_some_and(|rest| rest.starts_with('='))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -120,6 +161,16 @@ mod tests {
         text
     }
 
+    fn in_order(filtered: &str, original: &str) -> bool {
+        let mut lines = original.lines();
+        filtered.lines().all(|line| {
+            if line == "…" {
+                return true;
+            }
+            lines.any(|candidate| candidate == line)
+        })
+    }
+
     #[test]
     fn a_long_successful_build_is_smaller_and_keeps_every_signal() {
         let text = log(&[
@@ -132,22 +183,47 @@ mod tests {
         for signal in ["E0308", "warning: unused", "test result: FAILED"] {
             assert!(filtered.text.contains(signal), "missing {signal}");
         }
+        assert!(in_order(&filtered.text, &text), "filter rewrote the order");
     }
 
     #[test]
-    fn failure_non_allowlisted_machine_formats_and_shell_syntax_are_untouched() {
+    fn warnings_without_a_colon_and_repeated_headers_are_kept() {
+        let mut text = log(&["C:\\a.cs(1,1): warning CS0168: unused variable"]);
+        text.push_str("C:\\b.cs(2,2): warning CS0168: unused variable\n --> b.cs:2:2\n");
+        let filtered = filter("dotnet build", &text, "", true).expect("filtered");
+        assert_eq!(filtered.text.matches("warning CS0168").count(), 2);
+        assert!(filtered.text.contains("--> b.cs:2:2"));
+    }
+
+    #[test]
+    fn failure_machine_formats_json_and_shell_syntax_are_untouched() {
         let text = log(&["error: boom"]);
         assert!(filter("cargo test", &text, "", false).is_none());
         assert!(filter("echo hello", &text, "", true).is_none());
-        assert!(filter("git status --porcelain", &text, "", true).is_none());
+        assert!(filter("go test -json", &text, "", true).is_none());
+        assert!(filter("cargo build --message-format=json", &text, "", true).is_none());
+        assert!(filter("git status --porcelain=v2", &text, "", true).is_none());
+        assert!(filter("vitest --reporter=json", &text, "", true).is_none());
         assert!(filter("cargo test && echo done", &text, "", true).is_none());
         assert!(filter("cargo test | head", &text, "", true).is_none());
         assert!(filter("cargo test --output foo", &text, "", true).is_none());
+        assert!(filter("cargo test\ncargo build", &text, "", true).is_none());
+        assert!(filter("cargo test > out.txt", &text, "", true).is_none());
     }
 
     #[test]
-    fn a_signal_free_short_log_is_not_filtered() {
-        let text = "   Compiling x\n".repeat(20);
-        assert!(filter("cargo build", &text, "", true).is_none());
+    fn json_output_is_not_filtered_even_for_an_allowlisted_command() {
+        let mut text = String::from("{\"level\":\"info\",\"message\":\"start\"}\n");
+        text.push_str(&"{\"level\":\"info\",\"message\":\"x\"}\n".repeat(500));
+        assert!(filter("go test", &text, "", true).is_none());
+    }
+
+    #[test]
+    fn short_and_signal_free_logs_are_not_misreported() {
+        assert!(filter("cargo build", &"   Compiling x\n".repeat(399), "", true).is_none());
+        let long = "   Compiling x\n".repeat(500);
+        let filtered = filter("cargo build", &long, "", true).expect("filtered");
+        assert!(filtered.lines_after < filtered.lines_before);
+        assert!(in_order(&filtered.text, &long));
     }
 }

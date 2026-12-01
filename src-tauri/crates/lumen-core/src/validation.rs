@@ -221,7 +221,7 @@ pub async fn run(
                     detail.extend(compact.chars().take(3600));
                 }
                 let mut output = format!("{}\nExit code: {exit}\n{}", check.command, result.output);
-                if result.ok {
+                if result.ok && !result.truncated {
                     if let Some(filtered) =
                         crate::shellfilter::filter(&check.command, &result.output, "", true)
                     {
