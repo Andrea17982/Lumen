@@ -909,6 +909,11 @@ console.log(spawnSync(process.execPath,['ipc-probe.mjs','nested'],{encoding:'utf
         });
         for (let i = 0; i < 200 && !(await interop.call('__status')).idle; i++) await sleep(50);
         assert.equal((await interop.call('__status')).idle, true, `${account.provider} turn is idle`);
+        const reply = (await interop.call('get_messages', { id: chat.id })).at(-1);
+        assert(
+          reply?.role === 'assistant' && !reply.activity.some((a) => a.kind === 'error'),
+          `${account.provider} turn produced a reply: ${interopErr.slice(-1000)}`,
+        );
       }
       const records = (await readFile(contextLog, 'utf8'))
         .split('\n')

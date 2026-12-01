@@ -40,6 +40,7 @@ export async function prepareAntigravityHome(campaign) {
   await mkdir(user, { recursive: true });
   await copyTree(source, target, {
     filter: (from) => {
+      if (/conversation_summaries\.db(?:-wal|-shm)?$|cli\.log$/.test(from)) return false;
       const name = path.basename(from);
       return from === source || name === '.gemini' || from.includes(`${path.sep}.gemini${path.sep}`);
     },

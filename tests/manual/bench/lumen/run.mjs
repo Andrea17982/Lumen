@@ -27,7 +27,9 @@ async function copyAuthFiles(sourceAccount, targetAccount) {
   }
   const gemini = path.join(sourceAccount, '.gemini');
   if (await pathExists(gemini)) {
-    await copyTree(gemini, path.join(targetAccount, '.gemini'));
+    await copyTree(gemini, path.join(targetAccount, '.gemini'), {
+      filter: (from) => !/conversation_summaries\.db(?:-wal|-shm)?$|cli\.log$/.test(from),
+    });
   }
 }
 
