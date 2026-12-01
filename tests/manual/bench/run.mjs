@@ -269,6 +269,8 @@ async function gitGrep(worktree, pattern) {
     ':(exclude)target',
     ':(exclude)node_modules',
     ':(exclude)dist',
+    ':(exclude)LUMEN.md',
+    ':(exclude).lumen',
   ], { cwd: worktree, timeoutMs: 120_000 });
   if (r.code === 1) return { found: false, output: '' };
   if (r.code !== 0) {

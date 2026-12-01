@@ -311,6 +311,14 @@ impl Client {
                     "available_commands_update"
                     | "config_option_update"
                     | "current_mode_update" => {}
+                    "usage_update" => {
+                        if let Some(used) = u["used"].as_u64() {
+                            emit(Activity {
+                                kind: "usage".into(),
+                                text: used.to_string(),
+                            });
+                        }
+                    }
                     _ => emit(Activity {
                         kind: "provider-event".into(),
                         text: u["sessionUpdate"]
