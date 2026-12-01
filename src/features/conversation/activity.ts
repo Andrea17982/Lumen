@@ -6,7 +6,7 @@ export type Role = 'step' | 'reasoning' | 'error' | 'notice' | 'boundary' | 'ima
 
 // Telemetry and state the client reads elsewhere (or not at all), never listed as steps.
 const HIDDEN = new Set([
-  'native-usage', 'workspace-root', 'checkpoint', 'lane', 'worktree', 'applied', 'discarded', 'usage',
+  'native-usage', 'workspace-root', 'checkpoint', 'lane', 'worktree', 'applied', 'discarded', 'usage', 'cache',
   'references', 'native', 'native-hooks', 'resume', 'run-options', 'execution', 'execution-phase',
   'latency', 'provider-event', 'pid', 'session', 'auto-assignment', 'tool-end', 'class', 'route',
   'code-metrics', 'start', 'done', 'status', 'workspace', 'task-worktree', 'tool-start', 'window',

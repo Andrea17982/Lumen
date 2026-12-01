@@ -207,6 +207,7 @@ pub fn normalize(p: &Provider, v: &Value) -> Vec<Activity> {
                             + cached
                             + usage["cache_creation_input_tokens"].as_u64().unwrap_or(0),
                         "cachedTokens": cached,
+                        "cacheWriteTokens": usage["cache_creation_input_tokens"],
                         "outputTokens": usage["output_tokens"],
                     })
                     .to_string(),
@@ -1540,7 +1541,7 @@ mod tests {
                 .unwrap();
         assert_eq!(
             totals,
-            json!({"requests":3,"inputTokens":240,"cachedTokens":200,"outputTokens":5})
+            json!({"requests":3,"inputTokens":240,"cachedTokens":200,"cacheWriteTokens":30,"outputTokens":5})
         );
     }
     #[test]

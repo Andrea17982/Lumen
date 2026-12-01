@@ -110,6 +110,8 @@ Not supported:
 
 `api.sqlite` reserves the maximum estimated cost in a transaction **before every HTTP request**, including each tool-loop step. Reported usage then replaces the reservation. Stops, crashes and uncertain responses keep the reservation. The displayed cost is an estimate, not an invoice.
 
+API prompt prefixes are cached by the provider where supported. Anthropic requests opt into automatic prompt caching with a 5-minute provider-side lifetime; cache reads and writes are priced at the provider's discounted and write rates, and their counters are kept in the turn snapshot. The cache holds the request prefix (including tool results) in the provider's KV cache only for that lifetime; Lumen does not add content to it.
+
 Requests are capped at 8 MB and 32 model steps per turn. Endpoints are fixed HTTPS, with no proxies or redirects.
 
 The API adapters do not support native session resume, streaming (responses are buffered JSON), native image input or native skill, subagent or hook runtimes. They are not Orchestra workers.

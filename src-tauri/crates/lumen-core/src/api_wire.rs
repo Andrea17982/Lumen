@@ -17,6 +17,9 @@ pub struct Turn {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CacheUsage {
+    /// Tokens served from cache. For Anthropic these are additional to `usage`; for
+    /// OpenAI `cached_tokens` is a subset of `input_tokens`. Consumers that price the
+    /// split must subtract it from the provider's total input.
     pub read: u64,
     pub write: u64,
 }

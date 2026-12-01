@@ -222,7 +222,9 @@ impl Trace {
             if let Some(read) = value["cachedTokens"].as_u64() {
                 self.snapshot.cache_read = Some(read);
             }
-            return false;
+            if let Some(write) = value["cacheWriteTokens"].as_u64() {
+                self.snapshot.cache_write = Some(write);
+            }
         }
         if event.kind == "latency" {
             let Ok(value) = serde_json::from_str::<serde_json::Value>(&event.text) else {
@@ -452,7 +454,10 @@ mod tests {
     #[test]
     fn cache_usage_is_visible_without_prompt_content() {
         let mut trace = Trace::new("anthropic");
-        trace.observe(&event("cache", r#"{"read":100,"write":20}"#));
+        trace.observe(&event(
+            "cache",
+            r#"{"read":100,"write":20,"prompt":"private","tool":"private"}"#,
+        ));
         let value: serde_json::Value = serde_json::from_str(&trace.activity().text).unwrap();
         assert_eq!(value["cacheRead"], 100);
         assert_eq!(value["cacheWrite"], 20);
