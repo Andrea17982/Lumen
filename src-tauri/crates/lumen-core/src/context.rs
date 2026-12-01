@@ -415,7 +415,16 @@ pub(crate) fn is_signal(line: &str) -> bool {
         "undefined",
         "denied",
         "expected",
-        "warning:",
+        "warning",
+        "warn",
+        "not ok",
+        "skipped",
+        "deprecated",
+        "abort",
+        "segmentation",
+        "overflow",
+        "unresolved",
+        "err!",
     ]
     .iter()
     .any(|k| l.contains(k))
@@ -485,28 +494,49 @@ pub fn spill(workspace: &Path, text: &str) -> (String, Option<String>) {
     if text.lines().count() < 400 {
         return (text.into(), None);
     }
-    let name = spill_name(text);
-    let dir = workspace.join(".lumen").join("spill");
-    if std::fs::create_dir_all(&dir).is_err() {
-        return (text.into(), None);
+    match store_spill(workspace, text) {
+        Some(path) => (shown_text(text), Some(path)),
+        None => (text.into(), None),
     }
-    // The folder ignores itself so spill files never appear in git status.
-    let _ = std::fs::write(workspace.join(".lumen").join(".gitignore"), "*\n");
-    if std::fs::write(dir.join(&name), text).is_err() {
-        return (text.into(), None);
-    }
-    (shown_text(text), Some(format!(".lumen/spill/{name}")))
 }
 
-/// Stores the full text in `.lumen/spill` even below the prompt-spill threshold and returns
-/// its workspace-relative path. The folder ignores itself.
+/// Stores the full text in `.lumen/spill` and returns its workspace-relative path. The folder
+/// ignores itself. Only the newest 50 logs are kept.
 pub(crate) fn store_spill(workspace: &Path, text: &str) -> Option<String> {
     let dir = workspace.join(".lumen").join("spill");
     std::fs::create_dir_all(&dir).ok()?;
-    let _ = std::fs::write(workspace.join(".lumen").join(".gitignore"), "*\n");
+    if std::fs::write(dir.join(".gitignore"), "*\n").is_err() {
+        return None;
+    }
+    prune_spill(&dir);
     let name = spill_name(text);
     std::fs::write(dir.join(&name), text).ok()?;
     Some(format!(".lumen/spill/{name}"))
+}
+
+fn prune_spill(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut files: Vec<(std::time::SystemTime, std::path::PathBuf)> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            if path.extension().is_some_and(|ext| ext == "log") {
+                let modified = entry
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .unwrap_or(std::time::UNIX_EPOCH);
+                Some((modified, path))
+            } else {
+                None
+            }
+        })
+        .collect();
+    files.sort_by_key(|(modified, _)| std::cmp::Reverse(*modified));
+    for (_, path) in files.into_iter().skip(50) {
+        let _ = std::fs::remove_file(path);
+    }
 }
 
 /// Verification command: `verify: <cmd>` in LUMEN.md, otherwise detected from the project.
