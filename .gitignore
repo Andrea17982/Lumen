@@ -24,3 +24,4 @@ builds/
 src-tauri/desktop/target/
 src-tauri/desktop/gen/
 playwright-report/
+*.tsbuildinfo

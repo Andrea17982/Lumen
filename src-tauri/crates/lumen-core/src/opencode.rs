@@ -14,6 +14,7 @@ pub const EMERGENCY_TIERS: [&[&str]; 4] = [
     &["opencode-go/qwen4-max", "opencode-go/grok-4.7"],
     &["opencode-go/kimi-k3.1-pro", "opencode-go/grok-4.7"],
 ];
+const CATALOG_ATTEMPTS: u32 = 8;
 const GO: &str = "OpenCode Go · subscription";
 const FREE: &str = "OpenCode · free";
 const CREDIT: &str = "OpenCode · console credit";
@@ -34,13 +35,28 @@ async fn api(
     path: &str,
     cancel: Option<tokio::sync::watch::Receiver<bool>>,
 ) -> Result<Value, String> {
+    request(dir, path, cancel, true).await
+}
+
+/// `standalone` starts a private server for the one request; otherwise the request goes to the
+/// official background service, which keeps its integrations loaded between requests.
+async fn request(
+    dir: Option<&Path>,
+    path: &str,
+    cancel: Option<tokio::sync::watch::Receiver<bool>>,
+    standalone: bool,
+) -> Result<Value, String> {
     let mut command = crate::providers::command(&Provider::Opencode)?;
     crate::providers::isolate(&mut command, &Provider::Opencode, Path::new(""));
     if let Some(dir) = dir {
         command.current_dir(dir);
     }
+    command.arg("api");
+    if standalone {
+        command.arg("--standalone");
+    }
     command
-        .args(["api", "--standalone", "GET", path])
+        .args(["GET", path])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null());
@@ -60,20 +76,36 @@ pub async fn models(
     workspace: Option<&Path>,
     cancel: Option<tokio::sync::watch::Receiver<bool>>,
 ) -> Result<Vec<ModelInfo>, String> {
-    let (catalog, default, providers) = tokio::join!(
-        api(workspace, "/api/model", cancel.clone()),
-        api(workspace, "/api/model/default", cancel.clone()),
-        api(workspace, "/api/provider", cancel),
-    );
-    let catalog = catalog?;
+    // OpenCode 2.4 answers before its integrations finish loading: a freshly started server lists
+    // no models and no providers. The background service warms up and keeps them, so ask it again
+    // for a few seconds until the catalogue appears.
+    let mut attempt = 0;
+    let (catalog, default, providers) = loop {
+        let (catalog, default, providers) = tokio::join!(
+            request(workspace, "/api/model", cancel.clone(), false),
+            request(workspace, "/api/model/default", cancel.clone(), false),
+            request(workspace, "/api/provider", cancel.clone(), false),
+        );
+        let catalog = catalog?;
+        attempt += 1;
+        let empty = catalog.as_array().is_some_and(Vec::is_empty);
+        if !empty || attempt >= CATALOG_ATTEMPTS || cancel.as_ref().is_some_and(|c| *c.borrow()) {
+            break (catalog, default, providers);
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(750)).await;
+    };
     let default = default.unwrap_or(Value::Null);
     let providers = providers.unwrap_or(Value::Null);
-    let enabled = providers.as_array().map(|rows| {
-        rows.iter()
-            .filter(|p| p["activation"] == "enabled")
-            .filter_map(|p| p["id"].as_str().map(str::to_owned))
-            .collect::<std::collections::HashSet<_>>()
-    });
+    // An empty provider list means "not loaded yet", not "nothing enabled".
+    let enabled = providers
+        .as_array()
+        .filter(|rows| !rows.is_empty())
+        .map(|rows| {
+            rows.iter()
+                .filter(|p| p["activation"] == "enabled")
+                .filter_map(|p| p["id"].as_str().map(str::to_owned))
+                .collect::<std::collections::HashSet<_>>()
+        });
     let mut models = catalog
         .as_array()
         .into_iter()
