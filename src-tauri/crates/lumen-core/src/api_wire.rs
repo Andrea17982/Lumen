@@ -53,9 +53,9 @@ pub fn request(
         ),
         _ => return Err("Not an API provider".into()),
     };
-    if *p == Provider::Anthropicapi && !tools.is_empty() {
-        // A turn with tools can make a second request and reuse the prefix. A plain
-        // one-request reply would only pay the cache-write premium.
+    if *p == Provider::Anthropicapi && !tools.is_empty() && history.len() > 1 {
+        // A tool loop can reuse the prefix on its next request. A first request may be the
+        // whole answer, so it would only pay the cache-write premium.
         body["cache_control"] = json!({"type": "ephemeral"});
     }
     if tools.is_empty() {
@@ -325,7 +325,10 @@ mod tests {
     }
     #[test]
     fn anthropic_requests_use_automatic_prompt_caching() {
-        let history = vec![json!({"role":"user","content":"hello"})];
+        let history = vec![
+            json!({"role":"user","content":"hello"}),
+            json!({"role":"user","content":"tool result"}),
+        ];
         let tools = vec![json!({"name":"t","description":"d","inputSchema":{"type":"object"}})];
         let (path, body) = request(
             &Provider::Anthropicapi,
@@ -337,11 +340,12 @@ mod tests {
         .unwrap();
         assert_eq!(path, "messages");
         assert_eq!(body["cache_control"], json!({"type":"ephemeral"}));
+        let first = vec![json!({"role":"user","content":"hello"})];
         let (_, plain) = request(
             &Provider::Anthropicapi,
             "claude-sonnet-5-5",
-            &history,
-            &[],
+            &first,
+            &tools,
             64,
         )
         .unwrap();

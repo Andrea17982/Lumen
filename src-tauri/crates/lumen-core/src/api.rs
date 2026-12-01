@@ -443,15 +443,12 @@ impl<'a> Client<'a> {
         if bytes.len() > 8 * 1024 * 1024 {
             return Err("API request exceeds 8 MB; compact the conversation".into());
         }
-        // A cache write costs 1.25x the base input rate; reserve at that ceiling so the
-        // reported actual can never push the budget past its cap.
-        let bound = (bytes.len() as u64 + 8192)
-            * if self.account.provider == Provider::Anthropicapi {
-                5
-            } else {
-                4
-            }
-            / 4;
+        // A cache write costs 1.25x the base input rate; reserve at that ceiling only when
+        // this request actually carries the cache breakpoint.
+        let caching = self.account.provider == Provider::Anthropicapi
+            && history.len() > 1
+            && !tools.is_empty();
+        let bound = (bytes.len() as u64 + 8192) * if caching { 5 } else { 4 } / 4;
         let (request, c, reserved) = reserve(
             self.data,
             &self.account.id,
