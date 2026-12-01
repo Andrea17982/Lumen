@@ -221,6 +221,11 @@ export async function runLumen({
     const messages = await client.call('get_messages', { id: session.id });
     const parsed = parseLumen(messages);
     Object.assign(result, parsed);
+    if (provider === 'opencode' && result.usage.input > 0) {
+      // ACP `used` is context occupancy, not the last request's input tokens.
+      result.contextUsed = result.usage.input;
+      result.usage = { input: 0, cacheRead: 0, cacheWrite: 0, output: 0, costUsd: null };
+    }
     result.quotaSnapshot = parsed.quota;
     result.quota = { before: quotaBefore, after: await readQuota() };
     if (raced.value?.error) result.errors.push(raced.value.error);

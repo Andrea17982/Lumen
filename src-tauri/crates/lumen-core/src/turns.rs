@@ -1652,7 +1652,6 @@ impl ResumeReplayGuard {
                 | "latency"
                 | "code-metrics"
                 | "quota"
-                | "usage"
                 | "native-usage"
                 | "window"
                 | "connector-status"
@@ -3307,6 +3306,16 @@ mod preparing_tests {
 #[cfg(test)]
 mod resume_tests {
     #[test]
+    fn provider_usage_is_observed_work() {
+        let mut guard = super::ResumeReplayGuard::default();
+        guard.observe(&crate::models::Activity {
+            kind: "usage".into(),
+            text: "1234".into(),
+        });
+        assert!(!guard.before_work("", false));
+    }
+
+    #[test]
     fn quota_error_itself_is_not_observed_work() {
         let mut guard = super::ResumeReplayGuard::default();
         guard.observe(&crate::models::Activity {kind:"error".into(), text:"Your workspace is out of credits. Ask your workspace owner to refill in order to continue.".into()});
@@ -3423,7 +3432,6 @@ mod resume_tests {
             "session",
             "latency",
             "quota",
-            "usage",
             "window",
             "connector-status",
         ] {

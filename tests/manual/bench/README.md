@@ -50,7 +50,7 @@ Stage A uses 2 repetitions (1 for Claude), one effort, and is descriptive. Stage
 - `N`: native CLI, clean home, no Lumen.
 - `L0`: Lumen with `repoContext=true`.
 - `L0-G`: Lumen with `repoContext=false` (isolates the graph, no extra arm).
-- `L1…`: one option, later, under `bench-flags.json`.
+- `L1…`: reserved for a future one-option arm; no experimental switch is live today.
 
 ## Ceiling analysis
 
