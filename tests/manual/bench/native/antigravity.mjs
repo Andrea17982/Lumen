@@ -3,7 +3,7 @@
 // Lumen's tools.
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { copyTree, pathExists, runCommand } from '../lib/exec.mjs';
+import { baseEnv, copyTree, pathExists, runCommand } from '../lib/exec.mjs';
 import { campaignResults } from '../lib/state.mjs';
 
 function command() {
@@ -11,9 +11,7 @@ function command() {
 }
 
 function cleanEnv(extra = {}) {
-  const env = { ...process.env, ...extra };
-  for (const key of ['GOOGLE_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_APPLICATION_CREDENTIALS']) delete env[key];
-  return env;
+  return baseEnv(extra);
 }
 
 async function accountsRoot() {

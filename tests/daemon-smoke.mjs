@@ -925,8 +925,8 @@ console.log(spawnSync(process.execPath,['ipc-probe.mjs','nested'],{encoding:'utf
       const codexPrompt = records.find((r) => r.provider === 'gpt' && r.kind === 'prompt');
       const opencodePrompt = records.find((r) => r.provider === 'opencode' && r.kind === 'prompt');
       const opencodeMcp = records.find((r) => r.provider === 'opencode' && r.kind === 'mcp');
-      const codexArgs = await readFile(`${contextLog}.args`, 'utf8');
-      const claudeMcp = await readFile(`${contextLog}.mcp`, 'utf8');
+      const codexArgs = await readFile(`${contextLog}.args`, 'utf8').catch(() => '');
+      const claudeMcp = await readFile(`${contextLog}.mcp`, 'utf8').catch(() => '');
       const graph = (text) => (String(text ?? '').match(/<lumen-graph>[\s\S]*?<\/lumen-graph>/) ?? [''])[0];
       assert(claudePrompt, 'Claude prompt was captured');
       assert(codexPrompt, 'Codex prompt was captured');
@@ -943,15 +943,22 @@ console.log(spawnSync(process.execPath,['ipc-probe.mjs','nested'],{encoding:'utf
       assert.doesNotMatch(opencodePrompt.prompt, /<lumen-graph>/, 'OpenCode prompt hint is stripped');
       assert.match(claudeMcp, /lumen_graph/, 'Claude declares lumen_graph');
       assert.match(codexArgs, /mcp_servers\.lumen_graph/, 'Codex declares lumen_graph');
-      assert(opencodeMcp?.servers?.includes('lumen_graph'), 'OpenCode declares lumen_graph');
+      assert(
+        opencodeMcp?.servers?.includes('lumen_graph') ||
+          opencodePrompt.servers?.includes('lumen_graph'),
+        'OpenCode declares lumen_graph',
+      );
       assert.match(codexPrompt.prompt, /INTEROP_CLAUDE_ONE/, 'the Codex turn carries the shared history');
       assert.match(opencodePrompt.prompt, /INTEROP_CODEX_TWO/, 'the OpenCode turn carries the shared history');
       assert.equal(await readFile(memory, 'utf8'), memoryText, 'LUMEN.md is never rewritten by an adapter');
     } finally {
       await interop.call('__shutdown').catch(() => {});
-      await new Promise((resolve) =>
-        interopDaemon.exitCode !== null ? resolve() : interopDaemon.once('exit', resolve),
-      );
+      await Promise.race([
+        new Promise((resolve) =>
+          interopDaemon.exitCode !== null ? resolve() : interopDaemon.once('exit', resolve),
+        ),
+        sleep(5000),
+      ]);
       if (interopDaemon.exitCode === null) interopDaemon.kill();
     }
   }
@@ -981,6 +988,7 @@ console.log(spawnSync(process.execPath,['ipc-probe.mjs','nested'],{encoding:'utf
           'connected update refusal',
           'drain and restart preserving data',
           ...(process.platform === 'win32' ? [
+            'Claude -> Codex -> OpenCode interoperability: shared history, graph server at every step, LUMEN.md untouched',
             'Codex Autopilot resumes while work advances, stops repeated checks or after 10 attempts as partial work, and waits for answers',
             'Claude and Codex deny child requests and wait for the parent result',
             'Stop terminates owned children and a follow-up preserves the existing effect',

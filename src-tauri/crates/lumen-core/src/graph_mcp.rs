@@ -336,7 +336,7 @@ mod tests {
     #[test]
     fn tools_list_stays_small() {
         // WP6 Tier 0: the graph schema is paid on every turn. Keep the number visible.
-        let text = serde_json::to_string(&tools()).unwrap();
+        let text = serde_json::to_string(&serde_json::json!({"tools": tools()})).unwrap();
         let tokens = tiktoken_rs::o200k_base_singleton()
             .encode_ordinary(&text)
             .len();

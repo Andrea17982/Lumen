@@ -3,6 +3,7 @@
 // quota and repoContext flags cannot leak between cells.
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { DatabaseSync, backup } from 'node:sqlite';
 import { daemonClient, sleep } from '../../../daemon-harness.mjs';
 import { copyTree, pathExists, runCommand } from '../lib/exec.mjs';
 import { campaignResults } from '../lib/state.mjs';
@@ -21,7 +22,7 @@ async function copyFile(source, target) {
 
 async function copyAuthFiles(sourceAccount, targetAccount) {
   await mkdir(targetAccount, { recursive: true });
-  for (const name of ['.credentials.json', '.claude.json', 'auth.json', 'AGENTS.md']) {
+  for (const name of ['.credentials.json', '.claude.json', 'auth.json']) {
     await copyFile(path.join(sourceAccount, name), path.join(targetAccount, name));
   }
   const gemini = path.join(sourceAccount, '.gemini');
@@ -40,15 +41,34 @@ export async function prepareDataDir({ campaign, provider, arm, repoContext }) {
   }
   await rm(target, { force: true, recursive: true });
   await mkdir(target, { recursive: true });
-  for (const name of ['lumen.db', 'lumen.db-wal', 'lumen.db-shm', 'usage.json']) {
-    await copyFile(path.join(source, name), path.join(target, name));
+  await copyFile(path.join(source, 'usage.json'), path.join(target, 'usage.json'));
+  {
+    const live = new DatabaseSync(path.join(source, 'lumen.db'), { readOnly: true });
+    try {
+      await backup(live, path.join(target, 'lumen.db'));
+    } finally {
+      live.close();
+    }
   }
   const settings = JSON.parse((await readFile(path.join(source, 'settings.json'), 'utf8').catch(() => '{}')));
   settings.repoContext = repoContext;
   await writeFile(path.join(target, 'settings.json'), `${JSON.stringify(settings, null, 2)}\n`, 'utf8');
   const accounts = await readdir(path.join(source, 'accounts'), { withFileTypes: true }).catch(() => []);
+  const providerId = provider === 'codex' ? 'gpt' : provider;
+  let allowed = [];
+  try {
+    const db = new DatabaseSync(path.join(target, 'lumen.db'), { readOnly: true });
+    try {
+      allowed = db.prepare('SELECT id FROM accounts WHERE provider=?').all(providerId).map((r) => r.id);
+    } finally {
+      db.close();
+    }
+  } catch (error) {
+    throw new Error(`Cannot read the copied account table: ${error.message ?? error}`);
+  }
+  if (!allowed.length) throw new Error(`No ${providerId} account in the copied Lumen data dir`);
   for (const entry of accounts) {
-    if (entry.isDirectory()) {
+    if (entry.isDirectory() && allowed.includes(entry.name)) {
       await copyAuthFiles(
         path.join(source, 'accounts', entry.name),
         path.join(target, 'accounts', entry.name),
@@ -112,10 +132,6 @@ export function parseLumen(messages) {
   return out;
 }
 
-function permission(access) {
-  return access;
-}
-
 export async function runLumen({
   campaign,
   task,
@@ -128,7 +144,7 @@ export async function runLumen({
   logDir,
 }) {
   const data = await prepareDataDir({ campaign, provider, arm, repoContext });
-  const client = await daemonClient(data, undefined, { useFixtures: false });
+  const client = await daemonClient(data, undefined, { useFixtures: false, cleanEnv: true });
   const daemon = client.start();
   let stderr = '';
   daemon.stderr.on('data', (chunk) => {
@@ -142,6 +158,8 @@ export async function runLumen({
     toolNames: [],
     errors: [],
     quota: [],
+    quotaSnapshot: [],
+    daemonBuild: null,
     validation: [],
     exitCode: 0,
     timedOut: false,
@@ -152,6 +170,7 @@ export async function runLumen({
   const started = Date.now();
   try {
     await client.ready();
+    result.daemonBuild = client.build;
     const accounts = await client.call('list_accounts');
     const wanted = provider === 'codex' ? 'gpt' : provider;
     const account = accounts.find((a) => a.provider === wanted);
@@ -177,7 +196,7 @@ export async function runLumen({
           accountId: account.id,
           model: model || null,
           effort: effort || '',
-          accessMode: permission(task.permission),
+          accessMode: task.permission,
           autoReview: false,
         },
       })
@@ -200,6 +219,7 @@ export async function runLumen({
     const messages = await client.call('get_messages', { id: session.id });
     const parsed = parseLumen(messages);
     Object.assign(result, parsed);
+    result.quotaSnapshot = parsed.quota;
     result.quota = { before: quotaBefore, after: await readQuota() };
     if (raced.value?.error) result.errors.push(raced.value.error);
     result.stdout = JSON.stringify(messages);

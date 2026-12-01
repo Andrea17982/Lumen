@@ -1,7 +1,7 @@
 // Native OpenCode arm. OpenCode has no per-account home in Lumen, so this uses
 // the user's own configuration. --standalone keeps it away from the background
 // service Lumen and this session may be using.
-import { runCommand } from '../lib/exec.mjs';
+import { baseEnv, runCommand } from '../lib/exec.mjs';
 
 function command() {
   return process.platform === 'win32' ? 'opencode.cmd' : 'opencode';
@@ -71,13 +71,13 @@ export async function runNative({ task, worktree, model, effort, logDir }) {
     args.push('--auto');
   }
   if (model) args.push('--model', model);
-  args.push(task.prompt);
   const r = await runCommand(command(), args, {
     cwd: worktree,
+    input: task.prompt,
     timeoutMs: (task.timeoutSeconds ?? 900) * 1000,
     shell: process.platform === 'win32',
     maxCapture: 32 * 1024 * 1024,
-    env: { ...process.env, LUMEN_BENCH: '1' },
+    env: baseEnv({ LUMEN_BENCH: '1' }),
   });
   const parsed = parseOpenCode(r.stdout);
   return {

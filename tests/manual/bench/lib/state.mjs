@@ -2,17 +2,21 @@
 // "what was already run"; runs.jsonl is append-only evidence. A paused provider
 // is resumed explicitly, never by a plain --resume.
 import { appendFile, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 
 export const repoRoot = path.resolve('.');
 export const notesRoot = path.join(repoRoot, 'notes', 'bench-results');
-export const resultsRoot = path.join(repoRoot, 'test-results', 'bench');
+// Credentials and hidden checks must not sit next to the agent's worktree.
+export const resultsRoot = path.join(os.tmpdir(), 'lumen-bench-work');
+export const worktreesRoot = path.join(os.tmpdir(), 'lumen-bench-worktrees');
+export const reposRoot = path.join(os.tmpdir(), 'lumen-bench-repos');
 
 export function campaignNotes(campaign) {
-  return path.join(notesRoot, campaign);
+  return path.join(notesRoot, sanitize(campaign));
 }
 export function campaignResults(campaign) {
-  return path.join(resultsRoot, campaign);
+  return path.join(resultsRoot, sanitize(campaign));
 }
 export function statePath(campaign) {
   return path.join(campaignNotes(campaign), 'state.json');

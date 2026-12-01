@@ -17,12 +17,15 @@ import {
   markCell,
   pauseProvider,
   recordRun,
+  reposRoot,
   sanitize,
   saveState,
+  worktreesRoot,
   writePause,
   writeResume,
 } from './lib/state.mjs';
 import {
+  baseEnv,
   ensureRepo,
   git,
   prepareWorktree,
@@ -67,7 +70,7 @@ const REPEATS_A = { claude: 1, default: 2 };
 const REPEATS_B = { default: 3 };
 
 function parseArgs(argv) {
-  const out = { campaign: 'wp0', stage: 'a', reps: null, limit: 0 };
+  const out = { campaign: 'wp0', stage: 'a', limit: 0 };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     const next = () => argv[++i];
@@ -80,6 +83,7 @@ function parseArgs(argv) {
     else if (arg === '--limit') out.limit = Number(next());
     else if (arg === '--resume') out.resume = true;
     else if (arg === '--retry-failed') out.retryFailed = true;
+    else if (arg === '--cleanup') out.cleanup = true;
     else if (arg === '--dry-run') out.dryRun = true;
     else if (arg === '--yes') out.yes = true;
     else if (arg === '--unpause') out.unpause = next();
@@ -99,8 +103,9 @@ function help() {
   --arm <id>          N | L0 | L0-G | L1...
   --rep <n>           one repetition
   --limit <n>         stop after n cells
-  --resume            skip done cells, respect pauses
+  --resume            accepted for clarity; done cells are always skipped, pauses respected
   --retry-failed      also retry failed/timeout cells (default: skip them)
+  --cleanup           remove the campaign's copies, worktrees and artifacts when done
   --unpause <id>      clear a provider pause and exit
   --dry-run           print the plan and the budget, run nothing
   --yes               required for a real run (everything else is dry-run)
@@ -198,24 +203,33 @@ async function writeArtifacts(dir, { task, result, checks, diff }) {
 }
 
 async function shell(command, { cwd, timeoutMs = 900_000 } = {}) {
+  const env = baseEnv({ CARGO_TARGET_DIR: process.env.CARGO_TARGET_DIR });
   if (process.platform === 'win32') {
     return runCommand('cmd.exe', ['/d', '/s', '/c', command], {
       cwd,
+      env,
       timeoutMs,
       maxCapture: 16 * 1024 * 1024,
     });
   }
   return runCommand('bash', ['-lc', command], {
     cwd,
+    env,
     timeoutMs,
     maxCapture: 16 * 1024 * 1024,
   });
 }
 
 async function applySetup(task, worktree) {
+  const root = `${path.resolve(worktree)}${path.sep}`;
+  const inside = (value) => {
+    const file = path.resolve(worktree, value);
+    if (!file.startsWith(root)) throw new Error(`setup path escapes the worktree: ${value}`);
+    return file;
+  };
   for (const step of task.setup ?? []) {
     if (step.kind === 'replace') {
-      const file = path.join(worktree, step.file);
+      const file = inside(step.file);
       const before = await readFile(file, 'utf8');
       const occurrences = before.split(step.from).length - 1;
       if (!occurrences) throw new Error(`setup replace did not find its text in ${step.file}`);
@@ -236,7 +250,7 @@ async function applySetup(task, worktree) {
         (_, i) => `[build] step ${i + 1}: compiling module ${i % 97} (cached)`,
       ).join('\n');
       const body = `${noise}\n${r.stdout}\n${r.stderr}\n${noise}\n`;
-      await writeFile(path.join(worktree, step.file ?? 'bench-task.log'), body, 'utf8');
+      await writeFile(inside(step.file ?? 'bench-task.log'), body, 'utf8');
     } else {
       throw new Error(`unknown setup step ${step.kind}`);
     }
@@ -244,20 +258,23 @@ async function applySetup(task, worktree) {
 }
 
 async function gitGrep(worktree, pattern) {
-  const expr = pattern.length > 100 ? pattern : pattern;
-  const r = await git(worktree, [
+  const r = await runCommand('git', [
     'grep',
     '-n',
     '--untracked',
     '-e',
-    expr,
+    pattern,
     '--',
     '.',
     ':(exclude)target',
     ':(exclude)node_modules',
     ':(exclude)dist',
-  ]).catch((error) => ({ code: 1, stdout: '', stderr: String(error) }));
-  return { found: r.code === 0, output: r.stdout ?? '' };
+  ], { cwd: worktree, timeoutMs: 120_000 });
+  if (r.code === 1) return { found: false, output: '' };
+  if (r.code !== 0) {
+    return { found: false, output: '', error: (r.stderr || r.error || `git grep exited ${r.code}`).slice(0, 2000) };
+  }
+  return { found: true, output: r.stdout };
 }
 
 async function verify(task, result, worktree) {
@@ -274,8 +291,8 @@ async function verify(task, result, worktree) {
       ok &&= pass;
     } else if (check.kind === 'absent' || check.kind === 'present') {
       const r = await gitGrep(worktree, check.pattern);
-      const pass = check.kind === 'absent' ? !r.found : r.found;
-      checks.push({ kind: check.kind, pattern: check.pattern, pass, matches: r.output.slice(0, 2000) });
+      const pass = !r.error && (check.kind === 'absent' ? !r.found : r.found);
+      checks.push({ kind: check.kind, pattern: check.pattern, pass, matches: r.output.slice(0, 2000), error: r.error });
       ok &&= pass;
     } else if (check.kind === 'answerAllOf' || check.kind === 'answerNoneOf') {
       const matches = check.patterns.map((p) => new RegExp(p, 'i').test(result.finalText ?? ''));
@@ -404,99 +421,129 @@ async function main() {
       continue;
     }
     const repo = repos.find((r) => r.id === cell.taskDefinition.repo);
-    const repoDir = await ensureRepo(repo, path.join(ROOT, 'test-results', 'bench-repos'));
+    const repoDir = await ensureRepo(repo, reposRoot);
     const baseSha = cell.taskDefinition.baseSha || repo.sha;
     const worktree = path.join(
-      ROOT,
-      'test-results',
-      'bench-worktrees',
+      worktreesRoot,
       sanitize(args.campaign),
       `${sanitize(cell.task)}-${sanitize(cell.arm)}-r${cell.rep}`,
     );
     cell.campaign = args.campaign;
     cell.artifacts = artifactDir(args.campaign, cell);
     await mkdir(cell.artifacts, { recursive: true });
-    await prepareWorktree({ repoDir, sha: baseSha, target: worktree });
-    await applySetup(cell.taskDefinition, worktree);
+    try {
+      await prepareWorktree({ repoDir, sha: baseSha, target: worktree });
+      await applySetup(cell.taskDefinition, worktree);
+    } catch (error) {
+      console.error(`${cell.id} setup failed: ${error.message ?? error}`);
+      await removeWorktree(repoDir, worktree).catch(() => {});
+      continue;
+    }
     reserve(state, cell.provider);
     await saveState(state);
     const started = Date.now();
     let result;
+    let checks;
+    let row;
+    let reason;
+    let finalized = false;
     try {
-      result =
-        cell.arm === 'N'
-          ? await runNative(cell, { worktree })
-          : await runLumenArm(cell, { worktree });
-    } catch (error) {
-      result = {
-        finalText: '',
-        usage: {},
-        errors: [String(error.message ?? error)],
-        exitCode: 1,
-        timedOut: false,
-        wallMs: Date.now() - started,
-        stdout: '',
-        stderr: '',
+      try {
+        result =
+          cell.arm === 'N'
+            ? await runNative(cell, { worktree })
+            : await runLumenArm(cell, { worktree });
+      } catch (error) {
+        result = {
+          finalText: '',
+          usage: {},
+          errors: [String(error.message ?? error)],
+          exitCode: 1,
+          timedOut: false,
+          wallMs: Date.now() - started,
+          stdout: '',
+          stderr: '',
+        };
+      }
+      checks = await verify(cell.taskDefinition, result, worktree);
+      if (result.daemonBuild) state.base.daemonBuild = result.daemonBuild;
+      const diff = (await runCommand('git', ['diff', '--binary'], { cwd: worktree, timeoutMs: 60_000 })).stdout;
+      row = {
+        provider: cell.provider,
+        model: cell.model,
+        effort: cell.effort,
+        arm: cell.arm,
+        task: cell.task,
+        rep: cell.rep,
+        success: checks.ok,
+        tokens: tokenRow(result),
+        tool_calls: result.toolCalls ?? 0,
+        tool_result_bytes: null,
+        round_trips: result.assistantMessages ?? 0,
+        wall_ms: result.wallMs ?? Date.now() - started,
+        quota_before: result.quota?.before ?? null,
+        quota_after: result.quota?.after ?? null,
+        daemon_build: result.daemonBuild ?? null,
+        graph_calls: (result.toolNames ?? []).filter((n) => /lumen_graph|mcp__lumen_graph/.test(n)).length,
+        errors: result.errors ?? [],
+        checks: checks.checks,
+        artifact: cell.artifacts,
+        git_sha: baseSha,
       };
-    }
-    const checks = await verify(cell.taskDefinition, result, worktree);
-    const diff = (await runCommand('git', ['diff', '--binary'], { cwd: worktree, timeoutMs: 60_000 })).stdout;
-    const row = {
-      provider: cell.provider,
-      model: cell.model,
-      effort: cell.effort,
-      arm: cell.arm,
-      task: cell.task,
-      rep: cell.rep,
-      success: checks.ok,
-      tokens: tokenRow(result),
-      tool_calls: result.toolCalls ?? 0,
-      tool_result_bytes: null,
-      round_trips: result.assistantMessages ?? 0,
-      wall_ms: result.wallMs ?? Date.now() - started,
-      quota_before: result.quota?.before ?? null,
-      quota_after: result.quota?.after ?? null,
-      graph_calls: (result.toolNames ?? []).filter((n) => /lumen_graph|mcp__lumen_graph/.test(n)).length,
-      errors: result.errors ?? [],
-      checks: checks.checks,
-      artifact: cell.artifacts,
-      git_sha: baseSha,
-    };
-    await writeArtifacts(cell.artifacts, { task: cell.taskDefinition, result, checks: checks.checks, diff });
-    await recordRun(state, cell, row);
-    markCell(state, cell.id, {
-      status: result.timedOut ? 'timeout' : checks.ok ? 'done' : 'failed',
-      provider: cell.provider,
-      attempts: (state.cells[cell.id]?.attempts ?? 0) + 1,
-      success: checks.ok,
-      artifact: cell.artifacts,
-      wallMs: row.wall_ms,
-      errors: row.errors,
-    });
-    const reason = pauseReason({
-      text: [...(result.errors ?? []), ...(Array.isArray(result.quota) ? result.quota : [])].join('\n'),
-      stderr: result.stderr,
-      exitCode: result.exitCode,
-    });
-    if (reason) {
-      pauseProvider(state, cell.provider, `${reason.kind}: ${reason.text}`, `run.mjs --unpause ${cell.provider}`);
-      await writePause(state, cell.provider, `${reason.kind}: ${reason.text}`, 'verifica login e quota');
-    }
-    await saveState(state);
-    await writeResume(state);
-    await removeWorktree(repoDir, worktree).catch((error) => {
-      console.warn(`worktree cleanup deferred for ${worktree}: ${error.message ?? error}`);
-    });
-    executed += 1;
-    console.log(
-      `${cell.id} -> ${checks.ok ? 'ok' : 'fail'} (${row.tokens ? `${row.tokens.input_uncached}+${row.tokens.cache_read} in, ${row.tokens.output} out` : 'usage unavailable'}, ${row.wall_ms} ms)`,
-    );
-    if (reason) {
-      console.log(`paused ${cell.provider}: ${reason.kind}`);
+      await writeArtifacts(cell.artifacts, { task: cell.taskDefinition, result, checks: checks.checks, diff });
+      await recordRun(state, cell, row);
+      markCell(state, cell.id, {
+        status: result.timedOut ? 'timeout' : checks.ok ? 'done' : 'failed',
+        provider: cell.provider,
+        attempts: (state.cells[cell.id]?.attempts ?? 0) + 1,
+        success: checks.ok,
+        artifact: cell.artifacts,
+        wallMs: row.wall_ms,
+        errors: row.errors,
+      });
+      finalized = true;
+      reason = pauseReason({
+        text: [...(result.errors ?? []), ...(result.quotaSnapshot ?? [])].join('\n'),
+        stderr: result.stderr,
+        exitCode: result.exitCode,
+      });
+      if (reason) {
+        pauseProvider(state, cell.provider, `${reason.kind}: ${reason.text}`, `run.mjs --unpause ${cell.provider}`);
+        await writePause(state, cell.provider, `${reason.kind}: ${reason.text}`, 'verifica login e quota');
+      }
+      await saveState(state);
+      await writeResume(state);
+      executed += 1;
+      console.log(
+        `${cell.id} -> ${checks.ok ? 'ok' : 'fail'} (${row.tokens ? `${row.tokens.input_uncached}+${row.tokens.cache_read} in, ${row.tokens.output} out` : 'usage unavailable'}, ${row.wall_ms} ms)`,
+      );
+      if (reason) console.log(`paused ${cell.provider}: ${reason.kind}`);
+    } catch (error) {
+      const message = String(error.message ?? error);
+      markCell(state, cell.id, {
+        status: 'abandoned',
+        provider: cell.provider,
+        attempts: (state.cells[cell.id]?.attempts ?? 0) + 1,
+        success: false,
+        artifact: cell.artifacts,
+        errors: [message],
+      });
+      await saveState(state).catch(() => {});
+      await writeResume(state, `Cella ${cell.id} abbandonata: ${message}`).catch(() => {});
+      console.error(`${cell.id} abandoned: ${message}`);
+    } finally {
+      await removeWorktree(repoDir, worktree).catch((error) => {
+        console.warn(`worktree cleanup deferred for ${worktree}: ${error.message ?? error}`);
+      });
+      if (!finalized) executed += 1;
     }
   }
   await writeResume(state);
   console.log(`Executed ${executed} cells. State: notes/bench-results/${args.campaign}/state.json`);
+  if (args.cleanup) {
+    await rm(campaignResults(args.campaign), { recursive: true, force: true });
+    console.log(`Removed ${campaignResults(args.campaign)}`);
+  }
 }
 
 await main();

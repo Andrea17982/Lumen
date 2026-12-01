@@ -2,13 +2,19 @@
 // could an option remove? It reads copies of native transcripts, never the live
 // store, aggregates only sizes, and prints no prompt or tool output.
 import { copyFile, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 const ROOT = path.resolve('.');
 const OUT = path.join(ROOT, 'notes', 'bench-results');
-const TMP = path.join(ROOT, 'test-results', 'bench-ceiling-tmp');
+const TMP = path.join(os.tmpdir(), 'lumen-bench-ceiling');
+process.once('exit', () => {
+  try {
+    rmSync(TMP, { recursive: true, force: true });
+  } catch {}
+});
 const date = new Date().toISOString().slice(0, 10);
 
 function arg(name, fallback = null) {

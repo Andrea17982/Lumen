@@ -6,12 +6,24 @@ import path from 'node:path';
 import { tmpdir } from 'node:os';
 
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const BASE_ENV = [
+  'PATH', 'Path', 'SystemRoot', 'SYSTEMROOT', 'SystemDrive', 'ComSpec', 'PATHEXT', 'WINDIR',
+  'TEMP', 'TMP', 'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH', 'HOME', 'APPDATA', 'LOCALAPPDATA',
+  'PROGRAMDATA', 'PROGRAMFILES', 'PROGRAMFILES(X86)', 'NUMBER_OF_PROCESSORS',
+  'PROCESSOR_ARCHITECTURE', 'USERNAME', 'USERDOMAIN', 'LANG', 'LC_ALL', 'TERM',
+  'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'CARGO_HOME', 'RUSTUP_HOME',
+];
+function cleanBaseEnv() {
+  const env = {};
+  for (const key of BASE_ENV) if (process.env[key] !== undefined) env[key] = process.env[key];
+  return env;
+}
 export async function daemonClient(
   data,
   executable = path.resolve(
     `src-tauri/target/debug/lumen-daemon${process.platform === 'win32' ? '.exe' : ''}`,
   ),
-  { fixturePathOnly = false, useFixtures = true, env = {} } = {},
+  { fixturePathOnly = false, useFixtures = true, env = {}, cleanEnv = false } = {},
 ) {
   const canonical = await realpath(data);
   const hash = createHash('sha256').update(canonical).digest('hex').slice(0, 32);
@@ -83,12 +95,15 @@ export async function daemonClient(
       peer.io.destroy();
     }
   }
+  // `env` is merged after the base environment but cannot override PATH or
+  // LUMEN_TEST_DATA_DIR, which the harness owns. `cleanEnv` starts from an
+  // allowlist instead of inheriting every variable.
   const start = () =>
     spawn(executable, ['--data-dir', data, '--resources', path.resolve('src-tauri')], {
       windowsHide: true,
       stdio: 'pipe',
       env: {
-        ...process.env,
+        ...(cleanEnv ? cleanBaseEnv() : process.env),
         ...env,
         LUMEN_TEST_DATA_DIR: data,
         PATH:

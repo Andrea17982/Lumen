@@ -1,5 +1,5 @@
 @echo off
-if defined LUMEN_FIXTURE_CONTEXT_LOG echo %*>>"%LUMEN_FIXTURE_CONTEXT_LOG%.args"
+if defined LUMEN_FIXTURE_CONTEXT_LOG echo %* >>"%LUMEN_FIXTURE_CONTEXT_LOG%.args"
 if "%~1"=="--version" (echo codex offline-fixture& exit /b 0)
 if "%~1"=="login" if exist "%CODEX_HOME%\signed-out-fixture" (echo Not logged in 1>&2& exit /b 1)
 if "%~1"=="login" exit /b 0

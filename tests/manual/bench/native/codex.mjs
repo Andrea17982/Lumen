@@ -2,7 +2,7 @@
 // exists so the cells can resume from state without new code.
 import { mkdir, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { copyTree, pathExists, runCommand } from '../lib/exec.mjs';
+import { baseEnv, copyTree, pathExists, runCommand } from '../lib/exec.mjs';
 import { campaignResults } from '../lib/state.mjs';
 
 function command() {
@@ -10,9 +10,7 @@ function command() {
 }
 
 function cleanEnv(extra = {}) {
-  const env = { ...process.env, ...extra };
-  for (const key of ['OPENAI_API_KEY', 'CODEX_API_KEY', 'CODEX_ACCESS_TOKEN']) delete env[key];
-  return env;
+  return baseEnv(extra);
 }
 
 async function accountsRoot() {

@@ -2,28 +2,15 @@
 // never the user's ~/.claude (which may route to a different billing path).
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { copyTree, pathExists, runCommand } from '../lib/exec.mjs';
+import { baseEnv, copyTree, pathExists, runCommand } from '../lib/exec.mjs';
 import { campaignResults } from '../lib/state.mjs';
-
-const CLEAN_ENV = [
-  'ANTHROPIC_API_KEY',
-  'ANTHROPIC_AUTH_TOKEN',
-  'ANTHROPIC_BASE_URL',
-  'ANTHROPIC_CUSTOM_HEADERS',
-  'CLAUDE_CODE_OAUTH_TOKEN',
-  'CLAUDE_CODE_SUBAGENT_MODEL',
-  'CLAUDE_CODE_USE_BEDROCK',
-  'CLAUDE_CODE_USE_VERTEX',
-];
 
 function claudeCommand() {
   return process.platform === 'win32' ? 'claude.cmd' : 'claude';
 }
 
 function cleanEnv(extra = {}) {
-  const env = { ...process.env, ...extra };
-  for (const key of CLEAN_ENV) delete env[key];
-  return env;
+  return baseEnv(extra);
 }
 
 async function accountsRoot() {
@@ -54,10 +41,15 @@ export async function findProHome() {
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
     const dir = path.join(root, entry.name);
-    if (!(await pathExists(path.join(dir, '.credentials.json')))) continue;
-    const status = await authStatus(dir);
-    if (status?.authMethod === 'claude.ai') {
-      return dir;
+    const credentialPath = path.join(dir, '.credentials.json');
+    if (!(await pathExists(credentialPath))) continue;
+    try {
+      const credential = JSON.parse(await readFile(credentialPath, 'utf8'));
+      // The subscription blob is present only on a Claude.ai login; an apiKeyHelper home
+      // has no claudeAiOauth. Read the key names, never print the token.
+      if (credential.claudeAiOauth) return dir;
+    } catch {
+      // A malformed credential file is not a candidate.
     }
   }
   throw new Error(
@@ -70,12 +62,12 @@ export async function prepareClaudeHome(campaign) {
   const target = path.join(campaignResults(campaign), 'homes', 'claude-native');
   const user = path.join(campaignResults(campaign), 'homes', 'claude-user');
   await mkdir(user, { recursive: true });
-  // Only auth files: no settings.json (which could route elsewhere), no plugins,
-  // no skills, no project/session history.
+  // Only the subscription credential: no settings.json (which could route elsewhere), no
+  // .claude.json (account/profile PII), no plugins, skills, projects or sessions.
   await copyTree(source, target, {
     filter: (from) => {
       const name = path.basename(from);
-      return name === '.credentials.json' || name === '.claude.json' || from === source;
+      return name === '.credentials.json' || from === source;
     },
   });
   const status = await authStatus(target);

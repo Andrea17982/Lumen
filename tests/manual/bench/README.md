@@ -4,10 +4,10 @@ Opt-in, never in CI. It measures Lumen against the native CLI on the same task, 
 
 ## Safety rules
 
-- The **live Lumen data dir is never opened**. The Lumen arm copies `lumen.db`, `usage.json` and the auth files of each account into `test-results/bench/<campaign>/data/` and runs the daemon there.
+- The **live Lumen data dir is never opened**. The Lumen arm copies `lumen.db`, `usage.json` and only the tested provider's auth files into a private directory under the OS temp root (`%TEMP%\lumen-bench-work\<campaign>\data\`) and runs the daemon there.
 - The **live Claude home is never used** for the native arm. `~/.claude/settings.json` on this machine routes `ANTHROPIC_BASE_URL` and `apiKeyHelper` to OpenCode; the benchmark copies Lumen's isolated Claude Pro home (auth only, no settings, no plugins, no history) and runs with `CLAUDE_CONFIG_DIR`.
 - Native Codex and Antigravity arms use copies of Lumen's isolated homes with Lumen's MCP entries stripped.
-- Task definitions and hidden checks live in `notes/bench-tasks/` (private, gitignored). The agent's worktree is checked out at the pinned base SHA and never contains them.
+- Task definitions and hidden checks live in `notes/bench-tasks/` (private, gitignored). The agent's worktree is checked out at the pinned base SHA and does not contain them; worktrees, copied homes and artifacts are under the OS temp root, not inside the product repository. This is not a cryptographic sandbox: the agent runs under the user's OS account and could locate the repository from the linked worktree. Run only agents you trust, as with any Autopilot turn.
 - A quota error pauses only that provider. `PAUSE.md` and `RESUME.md` are written under `notes/bench-results/<campaign>/`.
 
 ## Commands
@@ -30,7 +30,7 @@ node tests/manual/bench/stats.mjs wp0
 node tests/manual/bench/cleanup.mjs wp0
 ```
 
-`--yes` is required for a real run; without it every invocation is a dry run. Failed and timeout cells are kept as evidence and skipped by a later `--resume`; use a new `--rep` (or `--retry-failed`) to try again.
+`--yes` is required for a real run; without it every invocation is a dry run. Failed and timeout cells are kept as evidence and skipped by a later `--resume`; use a new `--rep` (or `--retry-failed`) to try again. `--cleanup` removes the campaign's copies, worktrees and artifacts (under the OS temp root) when the run finishes.
 
 ## Budget (2026-12-01)
 
@@ -54,7 +54,7 @@ Stage A uses 2 repetitions (1 for Claude), one effort, and is descriptive. Stage
 
 ## Ceiling analysis
 
-`node tests/manual/bench/ceiling.mjs --provider all` copies native transcripts and the OpenCode SQLite store into `test-results/bench-ceiling-tmp/`, aggregates sizes by origin, prints no content, and deletes the copies. It uses Node 24's `node:sqlite` for OpenCode.
+`node tests/manual/bench/ceiling.mjs --provider all` copies native transcripts and the OpenCode SQLite store into a temporary directory under the OS temp root, aggregates sizes by origin, prints no content, and deletes the copies. It uses Node 24's `node:sqlite` for OpenCode.
 
 ## State
 
@@ -62,7 +62,7 @@ Stage A uses 2 repetitions (1 for Claude), one effort, and is descriptive. Stage
 - `notes/bench-results/<campaign>/runs.jsonl`: append-only evidence, one line per attempt.
 - `notes/bench-results/<campaign>/RESUME.md`: where we stopped and how to resume.
 - `notes/bench-results/<campaign>/PAUSE.md`: why a provider is paused.
-- `test-results/bench/<campaign>/`: artifacts, copied homes, copied data dirs.
+- `%TEMP%\lumen-bench-work\<campaign>\` (worktrees: `%TEMP%\lumen-bench-worktrees\<campaign>\`): artifacts, copied homes, copied data dirs and worktrees. `cleanup.mjs` removes them.
 
 A `done` cell is never rerun. An interrupted cell is `abandoned`: the worktree is reset from the pinned SHA and a new repetition is used. The benchmark worktrees are disposable; a product turn is never replayed.
 
