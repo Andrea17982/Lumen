@@ -874,6 +874,10 @@ console.log(spawnSync(process.execPath,['ipc-probe.mjs','nested'],{encoding:'utf
       env: { LUMEN_FIXTURE_CONTEXT_LOG: contextLog },
     });
     const interopDaemon = interop.start();
+    let interopErr = '';
+    interopDaemon.stderr.on('data', (chunk) => {
+      interopErr += chunk;
+    });
     try {
       await interop.ready();
       const interopClaude = await interop.call('add_account', {

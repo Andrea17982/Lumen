@@ -15,6 +15,7 @@ const BASE_ENV = [
   'WINDIR',
   'TEMP',
   'TMP',
+  'TMPDIR',
   'USERPROFILE',
   'HOMEDRIVE',
   'HOMEPATH',
