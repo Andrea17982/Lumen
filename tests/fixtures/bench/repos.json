@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 1,
+  "note": "Pinned repositories for the efficiency benchmark. Definitions and criteria only; no repository content is stored here. Clones live in test-results/bench-repos and are removed by cleanup.mjs.",
+  "repos": [
+    {
+      "id": "lumen",
+      "language": "rust-typescript",
+      "license": "MIT",
+      "local": true,
+      "url": null,
+      "sha": "0a9f580dd76231cf6a3b925d7d7706280dd64399",
+      "sizeLines": 220000,
+      "test": "cargo test --manifest-path src-tauri/Cargo.toml -p lumen-core --locked",
+      "setup": [],
+      "notes": "The product repository itself. Tasks must run from the pinned sha, never from the branch that carries the hidden task definitions."
+    },
+    {
+      "id": "click",
+      "language": "python",
+      "license": "BSD-3-Clause",
+      "local": false,
+      "url": "https://github.com/pallets/click.git",
+      "sha": "08b803cf32ceb2ae6a772c62d5da42757a897d44",
+      "sizeLines": 30000,
+      "test": "python -m pytest tests -q",
+      "setup": ["python -m pip install -e . pytest"],
+      "notes": "Small Python CLI library with an offline test suite."
+    },
+    {
+      "id": "gin",
+      "language": "go",
+      "license": "MIT",
+      "local": false,
+      "url": "https://github.com/gin-gonic/gin.git",
+      "sha": "eb4d4b52e5a0cf794e915ac2a62f0b0e3c631fa8",
+      "sizeLines": 25000,
+      "test": "go test ./...",
+      "setup": ["go mod download"],
+      "notes": "Go web framework; requires the Go toolchain installed for the bench only."
+    },
+    {
+      "id": "spectre",
+      "language": "csharp",
+      "license": "MIT",
+      "local": false,
+      "url": "https://github.com/spectreconsole/spectre.console.git",
+      "sha": "04b5dac6398dce0838c48cc3a3b6d1cc8a7f1747",
+      "sizeLines": 60000,
+      "test": "dotnet test src/Spectre.Console.Tests/Spectre.Console.Tests.csproj -c Release --nologo",
+      "setup": ["dotnet restore src/Spectre.Console.Tests/Spectre.Console.Tests.csproj"],
+      "notes": "C# console library; requires .NET SDK installed for the bench only."
+    }
+  ]
+}
