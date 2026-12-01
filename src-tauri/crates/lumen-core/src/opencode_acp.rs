@@ -318,6 +318,12 @@ impl Client {
                                 text: used.to_string(),
                             });
                         }
+                        if let Some(size) = u["size"].as_u64().filter(|size| *size > 0) {
+                            emit(Activity {
+                                kind: "window".into(),
+                                text: size.to_string(),
+                            });
+                        }
                     }
                     _ => emit(Activity {
                         kind: "provider-event".into(),

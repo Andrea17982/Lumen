@@ -919,6 +919,13 @@ console.log(spawnSync(process.execPath,['ipc-probe.mjs','nested'],{encoding:'utf
           `${account.provider} turn produced a reply: ${interopErr.slice(-1000)}`,
         );
       }
+      const finalReply = (await interop.call('get_messages', { id: chat.id })).at(-1);
+      const usageActivity = finalReply?.activity?.find((a) => a.kind === 'usage');
+      assert.equal(
+        usageActivity ? JSON.parse(usageActivity.text).latest : null,
+        1234,
+        'OpenCode usage_update reaches the turn activity',
+      );
       const records = (await readFile(contextLog, 'utf8'))
         .split('\n')
         .filter(Boolean)
@@ -948,7 +955,7 @@ console.log(spawnSync(process.execPath,['ipc-probe.mjs','nested'],{encoding:'utf
         'the shared graph block is identical across Claude and Codex',
       );
       // turns.rs deliberately strips <lumen-graph> for Ollama/OpenCode/Cursor/Droid. OpenCode
-      // still receives the lumen_graph MCP server. WP1 measures whether to remove the strip.
+      // still receives the lumen_graph MCP server. WP1 measured the hint and kept the strip.
       assert.doesNotMatch(opencodePrompt.prompt, /<lumen-graph>/, 'OpenCode prompt hint is stripped');
       assert.match(claudeMcp, /lumen_graph/, 'Claude declares lumen_graph');
       assert.match(codexArgs, /mcp_servers\.lumen_graph/, 'Codex declares lumen_graph');

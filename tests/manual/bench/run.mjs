@@ -100,7 +100,7 @@ function help() {
   --stage a|b         screening (a) or confirmation (b)
   --provider <id>     claude | opencode | antigravity | codex | ollama
   --task <id>         one task id
-  --arm <id>          N | L0 | L0-G | L1...
+  --arm <id>          N | L0 | L0-G
   --rep <n>           one repetition
   --limit <n>         stop after n cells
   --resume            accepted for clarity; done cells are always skipped, pauses respected
@@ -479,6 +479,7 @@ async function main() {
         rep: cell.rep,
         success: checks.ok,
         tokens: tokenRow(result),
+        context_used: result.contextUsed ?? null,
         tool_calls: result.toolCalls ?? 0,
         tool_result_bytes: null,
         round_trips: result.assistantMessages ?? 0,
