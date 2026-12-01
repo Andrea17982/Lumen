@@ -859,6 +859,102 @@ console.log(spawnSync(process.execPath,['ipc-probe.mjs','nested'],{encoding:'utf
     assert.equal((await client.call('__status')).idle, true);
     await checkQuotaReplay();
   }
+  if (process.platform === 'win32') {
+    // Interoperability: one session crosses Claude, Codex and OpenCode. The shared context is
+    // the same modulo declared per-provider fields, the graph server is offered at every step,
+    // and LUMEN.md is never rewritten by the adapter.
+    const interopData = await mkdtemp(path.join(data, 'interop-'));
+    const interopWorkspace = path.join(interopData, 'workspace');
+    await mkdir(interopWorkspace);
+    const memory = path.join(interopWorkspace, 'LUMEN.md');
+    const memoryText = '- shared marker: interop-memory\n';
+    await writeFile(memory, memoryText);
+    const contextLog = path.join(interopData, 'context.jsonl');
+    const interop = await daemonClient(interopData, undefined, {
+      env: { LUMEN_FIXTURE_CONTEXT_LOG: contextLog },
+    });
+    const interopDaemon = interop.start();
+    try {
+      await interop.ready();
+      const interopClaude = await interop.call('add_account', {
+        name: 'Interop Claude',
+        provider: 'claude',
+      });
+      const interopCodex = await interop.call('add_account', {
+        name: 'Interop Codex',
+        provider: 'gpt',
+      });
+      const interopOpenCode = await interop.call('add_account', {
+        name: 'Interop OpenCode',
+        provider: 'opencode',
+      });
+      const chat = await interop.call('create_session', { workspace: interopWorkspace });
+      const turns = [
+        [interopClaude, 'sonnet', 'INTEROP_CLAUDE_ONE'],
+        [interopCodex, 'gpt-luna-fixture', 'INTEROP_CODEX_TWO'],
+        [interopOpenCode, 'opencode-go/deepseek-v4.1-flash', 'INTEROP_OPENCODE_THREE'],
+      ];
+      for (const [account, model, text] of turns) {
+        await interop.call('send_message', {
+          id: chat.id,
+          text,
+          options: {
+            mode: account.provider,
+            accountId: account.id,
+            model,
+            effort: 'low',
+            accessMode: 'autopilot',
+            autoReview: false,
+          },
+        });
+        for (let i = 0; i < 200 && !(await interop.call('__status')).idle; i++) await sleep(50);
+        assert.equal((await interop.call('__status')).idle, true, `${account.provider} turn is idle`);
+      }
+      const records = (await readFile(contextLog, 'utf8'))
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => {
+          try {
+            return JSON.parse(line.replace(/^\uFEFF/, ''));
+          } catch {
+            return null;
+          }
+        })
+        .filter(Boolean);
+      const claudePrompt = records.find((r) => r.provider === 'claude' && r.kind === 'prompt');
+      const codexPrompt = records.find((r) => r.provider === 'gpt' && r.kind === 'prompt');
+      const opencodePrompt = records.find((r) => r.provider === 'opencode' && r.kind === 'prompt');
+      const opencodeMcp = records.find((r) => r.provider === 'opencode' && r.kind === 'mcp');
+      const codexArgs = await readFile(`${contextLog}.args`, 'utf8');
+      const claudeMcp = await readFile(`${contextLog}.mcp`, 'utf8');
+      const graph = (text) => (String(text ?? '').match(/<lumen-graph>[\s\S]*?<\/lumen-graph>/) ?? [''])[0];
+      assert(claudePrompt, 'Claude prompt was captured');
+      assert(codexPrompt, 'Codex prompt was captured');
+      assert(opencodePrompt, 'OpenCode prompt was captured');
+      assert.match(claudePrompt.prompt, /<lumen-graph>/, 'Claude receives the graph instructions');
+      assert.match(codexPrompt.prompt, /<lumen-graph>/, 'Codex receives the graph instructions');
+      assert.equal(
+        graph(claudePrompt.prompt),
+        graph(codexPrompt.prompt),
+        'the shared graph block is identical across Claude and Codex',
+      );
+      // turns.rs deliberately strips <lumen-graph> for Ollama/OpenCode/Cursor/Droid. OpenCode
+      // still receives the lumen_graph MCP server. WP1 measures whether to remove the strip.
+      assert.doesNotMatch(opencodePrompt.prompt, /<lumen-graph>/, 'OpenCode prompt hint is stripped');
+      assert.match(claudeMcp, /lumen_graph/, 'Claude declares lumen_graph');
+      assert.match(codexArgs, /mcp_servers\.lumen_graph/, 'Codex declares lumen_graph');
+      assert(opencodeMcp?.servers?.includes('lumen_graph'), 'OpenCode declares lumen_graph');
+      assert.match(codexPrompt.prompt, /INTEROP_CLAUDE_ONE/, 'the Codex turn carries the shared history');
+      assert.match(opencodePrompt.prompt, /INTEROP_CODEX_TWO/, 'the OpenCode turn carries the shared history');
+      assert.equal(await readFile(memory, 'utf8'), memoryText, 'LUMEN.md is never rewritten by an adapter');
+    } finally {
+      await interop.call('__shutdown').catch(() => {});
+      await new Promise((resolve) =>
+        interopDaemon.exitCode !== null ? resolve() : interopDaemon.once('exit', resolve),
+      );
+      if (interopDaemon.exitCode === null) interopDaemon.kill();
+    }
+  }
   await client.call('__shutdown');
   await new Promise((resolve) =>
     recovered.exitCode !== null ? resolve() : recovered.once('exit', resolve),

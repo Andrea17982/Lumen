@@ -1,0 +1,221 @@
+// Lumen arm: a daemon started on a copy of the owner's data dir. The live data
+// dir is never opened. Each provider/arm pair keeps its own copy so sessions,
+// quota and repoContext flags cannot leak between cells.
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { daemonClient, sleep } from '../../../daemon-harness.mjs';
+import { copyTree, pathExists, runCommand } from '../lib/exec.mjs';
+import { campaignResults } from '../lib/state.mjs';
+
+function sourceRoot() {
+  const appData = process.env.APPDATA;
+  if (!appData) throw new Error('APPDATA is unavailable; cannot locate the live Lumen data dir');
+  return path.join(appData, 'io.github.andrea17982.lumen');
+}
+
+async function copyFile(source, target) {
+  if (!(await pathExists(source))) return;
+  await mkdir(path.dirname(target), { recursive: true });
+  await copyTree(source, target);
+}
+
+async function copyAuthFiles(sourceAccount, targetAccount) {
+  await mkdir(targetAccount, { recursive: true });
+  for (const name of ['.credentials.json', '.claude.json', 'auth.json', 'AGENTS.md']) {
+    await copyFile(path.join(sourceAccount, name), path.join(targetAccount, name));
+  }
+  const gemini = path.join(sourceAccount, '.gemini');
+  if (await pathExists(gemini)) {
+    await copyTree(gemini, path.join(targetAccount, '.gemini'));
+  }
+}
+
+export async function prepareDataDir({ campaign, provider, arm, repoContext }) {
+  const source = sourceRoot();
+  const target = path.join(campaignResults(campaign), 'data', `${provider}-${arm}`);
+  const marker = path.join(target, 'lumen-bench-data.json');
+  if (await pathExists(marker)) {
+    const current = JSON.parse(await readFile(marker, 'utf8'));
+    if (current.repoContext === repoContext && current.provider === provider) return target;
+  }
+  await rm(target, { force: true, recursive: true });
+  await mkdir(target, { recursive: true });
+  for (const name of ['lumen.db', 'lumen.db-wal', 'lumen.db-shm', 'usage.json']) {
+    await copyFile(path.join(source, name), path.join(target, name));
+  }
+  const settings = JSON.parse((await readFile(path.join(source, 'settings.json'), 'utf8').catch(() => '{}')));
+  settings.repoContext = repoContext;
+  await writeFile(path.join(target, 'settings.json'), `${JSON.stringify(settings, null, 2)}\n`, 'utf8');
+  const accounts = await readdir(path.join(source, 'accounts'), { withFileTypes: true }).catch(() => []);
+  for (const entry of accounts) {
+    if (entry.isDirectory()) {
+      await copyAuthFiles(
+        path.join(source, 'accounts', entry.name),
+        path.join(target, 'accounts', entry.name),
+      );
+    }
+  }
+  await writeFile(
+    marker,
+    `${JSON.stringify({ campaign, provider, arm, repoContext, copiedAt: new Date().toISOString() }, null, 2)}\n`,
+    'utf8',
+  );
+  return target;
+}
+
+export function parseLumen(messages) {
+  const message = messages.at(-1) ?? {};
+  const activities = message.activity ?? [];
+  const out = {
+    finalText: message.text ?? '',
+    usage: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0, costUsd: null },
+    toolCalls: 0,
+    assistantMessages: 0,
+    toolNames: [],
+    errors: [],
+    quota: [],
+    validation: [],
+  };
+  for (const activity of activities) {
+    if (activity.kind === 'native-usage') {
+      try {
+        const usage = JSON.parse(activity.text);
+        out.usage.input = Math.max(out.usage.input, Number(usage.inputTokens ?? 0));
+        out.usage.cacheRead = Math.max(out.usage.cacheRead, Number(usage.cachedTokens ?? 0));
+        out.usage.output = Math.max(out.usage.output, Number(usage.outputTokens ?? 0));
+      } catch {}
+    }
+    if (activity.kind === 'usage') {
+      try {
+        const parsed = JSON.parse(activity.text);
+        if (typeof parsed.latest === 'number') out.usage.input = Math.max(out.usage.input, parsed.latest);
+      } catch {
+        const n = Number(activity.text);
+        if (Number.isFinite(n)) out.usage.input = Math.max(out.usage.input, n);
+      }
+    }
+    if (activity.kind === 'tool') {
+      out.toolCalls += 1;
+      out.toolNames.push(activity.text);
+    }
+    if (activity.kind === 'tool-start') out.assistantMessages += 1;
+    if (activity.kind === 'error') out.errors.push(activity.text);
+    if (activity.kind === 'quota') out.quota.push(activity.text);
+    if (activity.kind === 'validation') out.validation.push(activity.text);
+  }
+  if (out.toolCalls === 0) out.assistantMessages = Math.max(1, out.assistantMessages);
+  else if (out.assistantMessages === 0) out.assistantMessages = 1;
+  out.usage.uncached = Math.max(
+    0,
+    out.usage.input - out.usage.cacheRead - out.usage.cacheWrite,
+  );
+  return out;
+}
+
+function permission(access) {
+  return access;
+}
+
+export async function runLumen({
+  campaign,
+  task,
+  worktree,
+  provider,
+  model,
+  effort,
+  arm,
+  repoContext,
+  logDir,
+}) {
+  const data = await prepareDataDir({ campaign, provider, arm, repoContext });
+  const client = await daemonClient(data, undefined, { useFixtures: false });
+  const daemon = client.start();
+  let stderr = '';
+  daemon.stderr.on('data', (chunk) => {
+    stderr += chunk;
+  });
+  const result = {
+    finalText: '',
+    usage: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0, costUsd: null },
+    toolCalls: 0,
+    assistantMessages: 0,
+    toolNames: [],
+    errors: [],
+    quota: [],
+    validation: [],
+    exitCode: 0,
+    timedOut: false,
+    wallMs: 0,
+    stderr: '',
+    stdout: '',
+  };
+  const started = Date.now();
+  try {
+    await client.ready();
+    const accounts = await client.call('list_accounts');
+    const wanted = provider === 'codex' ? 'gpt' : provider;
+    const account = accounts.find((a) => a.provider === wanted);
+    if (!account) throw new Error(`No ${wanted} account in the copied Lumen data dir`);
+    const readQuota = async () => {
+      const rows = await client.call('get_usage').catch(() => []);
+      const row = rows.find((usage) => usage.accountId === account.id || usage.account_id === account.id);
+      const window = row?.windows?.[0];
+      return {
+        usedPercent: window?.usedPercent ?? window?.used_percent ?? null,
+        resetsAt: window?.resetsAt ?? window?.resets_at ?? null,
+        source: row?.source ?? null,
+      };
+    };
+    const quotaBefore = await readQuota();
+    const session = await client.call('create_session', { workspace: worktree });
+    const sent = client
+      .call('send_message', {
+        id: session.id,
+        text: task.prompt,
+        options: {
+          mode: account.provider,
+          accountId: account.id,
+          model: model || null,
+          effort: effort || '',
+          accessMode: permission(task.permission),
+          autoReview: false,
+        },
+      })
+      .catch((error) => ({ error: String(error) }));
+    const timeout = (task.timeoutSeconds ?? 900) * 1000;
+    const raced = await Promise.race([
+      sent.then((value) => ({ value })),
+      sleep(timeout).then(() => ({ timeout: true })),
+    ]);
+    if (raced.timeout) {
+      result.timedOut = true;
+      await client.call('cancel_run', { id: session.id }).catch(() => {});
+    }
+    const idleLimit = Math.ceil(timeout / 200);
+    for (let i = 0; i < idleLimit; i++) {
+      const status = await client.call('__status').catch(() => ({ idle: true }));
+      if (status.idle) break;
+      await sleep(200);
+    }
+    const messages = await client.call('get_messages', { id: session.id });
+    const parsed = parseLumen(messages);
+    Object.assign(result, parsed);
+    result.quota = { before: quotaBefore, after: await readQuota() };
+    if (raced.value?.error) result.errors.push(raced.value.error);
+    result.stdout = JSON.stringify(messages);
+  } catch (error) {
+    result.errors.push(String(error.message ?? error));
+    result.exitCode = 1;
+  } finally {
+    result.wallMs = Date.now() - started;
+    result.stderr = stderr;
+    await client.call('__shutdown').catch(() => {});
+    await Promise.race([new Promise((resolve) => daemon.once('exit', resolve)), sleep(5000)]);
+    if (daemon.exitCode === null) {
+      await runCommand('taskkill.exe', ['/pid', String(daemon.pid), '/T', '/F'], {
+        timeoutMs: 10_000,
+      }).catch(() => {});
+    }
+  }
+  return result;
+}

@@ -11,7 +11,7 @@ export async function daemonClient(
   executable = path.resolve(
     `src-tauri/target/debug/lumen-daemon${process.platform === 'win32' ? '.exe' : ''}`,
   ),
-  { fixturePathOnly = false } = {},
+  { fixturePathOnly = false, useFixtures = true, env = {} } = {},
 ) {
   const canonical = await realpath(data);
   const hash = createHash('sha256').update(canonical).digest('hex').slice(0, 32);
@@ -89,12 +89,15 @@ export async function daemonClient(
       stdio: 'pipe',
       env: {
         ...process.env,
+        ...env,
         LUMEN_TEST_DATA_DIR: data,
         PATH:
           process.platform === 'win32'
-            ? [path.resolve('tests/fixtures/cli'), ...(fixturePathOnly
-                ? [path.join(process.env.SystemRoot, 'System32'), path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0'), path.dirname(process.execPath)]
-                : [process.env.PATH])].join(';')
+            ? useFixtures
+              ? [path.resolve('tests/fixtures/cli'), ...(fixturePathOnly
+                  ? [path.join(process.env.SystemRoot, 'System32'), path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0'), path.dirname(process.execPath)]
+                  : [process.env.PATH])].join(';')
+              : process.env.PATH
             : process.env.PATH,
       },
     });

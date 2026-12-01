@@ -10,6 +10,11 @@ const statePath = (id) => path.join(root, id + '.json');
 const load = (id) => JSON.parse(readFileSync(statePath(id), 'utf8'));
 const save = (s) => writeFileSync(statePath(s.id), JSON.stringify(s));
 const out = (v) => process.stdout.write(JSON.stringify(v) + '\n');
+const logContext = (record) => {
+  const file = process.env.LUMEN_FIXTURE_CONTEXT_LOG;
+  if (!file) return;
+  appendFileSync(file, JSON.stringify({ provider: 'opencode', ...record }) + '\n');
+};
 if (argv[0] === 'api') {
   // A failing CLI must explain itself: the daemon puts this stderr in the error the user sees.
   if (existsSync(path.join(process.env.LUMEN_TEST_DATA_DIR, 'opencode-stderr'))) {
@@ -196,6 +201,7 @@ async function prompt(v) {
 
   const prompt = v.params.prompt.map((p) => p.text || '').join('');
   const resumed = state.turns > 0;
+  logContext({ kind: 'prompt', prompt, servers: servers.map((s) => s.name), resumed });
   if (!resumed) state.mode = prompt;
   state.turns++;
   save(state);
@@ -309,6 +315,7 @@ for await (const line of createInterface({ input: process.stdin })) {
   else if (v.method === 'session/load') {
     state = load(v.params.sessionId);
     servers = v.params.mcpServers;
+    logContext({ kind: 'mcp', servers: servers.map((s) => s.name), cwd: v.params.cwd });
     if (
       servers.some(
         (s) => s.name !== 'lumen_browser' && s.env?.some((e) => e.name === 'LUMEN_BROWSER_CAP'),

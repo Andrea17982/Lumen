@@ -1,5 +1,6 @@
 @echo off
 setlocal
+if defined LUMEN_FIXTURE_CONTEXT_LOG echo %*>>"%LUMEN_FIXTURE_CONTEXT_LOG%.args"
 set fixtureDir=%~dp0
 if "%~1"=="auth" if exist "%CLAUDE_CONFIG_DIR%\slow-status-fixture" ping -n 4 127.0.0.1 >nul
 if "%~1"=="auth" if exist "%CLAUDE_CONFIG_DIR%\signed-out-fixture" (echo {"loggedIn":false,"authMethod":"none"}& exit /b 1)
@@ -12,6 +13,9 @@ if "%~1"=="" goto run
 if "%~1"=="--session-id" set LUMEN_FIXTURE_SESSION=%~2
 if "%~1"=="--resume" set LUMEN_FIXTURE_SESSION=%~2
 if "%~1"=="--resume" set LUMEN_FIXTURE_RESUME=true
+if "%~1"=="--mcp-config" set LUMEN_FIXTURE_MCP_CONFIG=%~2
+if defined LUMEN_FIXTURE_CONTEXT_LOG if "%~1"=="--mcp-config" echo %~2>>"%LUMEN_FIXTURE_CONTEXT_LOG%.mcp"
+if defined LUMEN_FIXTURE_CONTEXT_LOG if "%~1"=="--mcp-config" if exist "%~2" type "%~2">>"%LUMEN_FIXTURE_CONTEXT_LOG%.mcp"
 shift
 goto sessionargs
 :run
