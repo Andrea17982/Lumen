@@ -1,6 +1,6 @@
 [package]
 name = "lumen-core"
-version = "0.18.1"
+version = "0.19.0"
 edition = "2021"
 license = "MIT"
 rust-version = "1.90"
@@ -41,4 +41,3 @@ libc = "0.2"
 [target.'cfg(windows)'.dependencies]
 process-wrap = { version = "=10.0.1", default-features = false, features = ["tokio1", "job-object", "creation-flags", "kill-on-drop"] }
 windows = { version = "0.62.2", features = ["Win32_System_Threading"] }
-

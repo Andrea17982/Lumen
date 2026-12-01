@@ -3018,9 +3018,10 @@ pub async fn rewind(
     session: String,
     message: String,
 ) -> Result<String, String> {
-    // Held for the whole rewind: a message sent meanwhile cannot start a turn that the
-    // restore and the truncation would then remove from under it.
-    let _job = PreparingJob::reserve_soon(core.inner(), &session)
+    // The reservation is made before the work starts; the task owns it, so a service stop
+    // drops the command future but not the restore halfway through.
+    let core = core.inner().clone();
+    let job = PreparingJob::reserve_soon(&core, &session)
         .await
         .map_err(|e| {
             if e.starts_with("This conversation already") {
@@ -3029,6 +3030,19 @@ pub async fn rewind(
                 e
             }
         })?;
+    tokio::spawn(async move {
+        let _job = job;
+        rewind_now(core, session, message).await
+    })
+    .await
+    .map_err(|e| format!("Rewind failed: {e}"))?
+}
+
+async fn rewind_now(
+    core: std::sync::Arc<Core>,
+    session: String,
+    message: String,
+) -> Result<String, String> {
     let initial = core.store.session(&session)?;
     let scope = rewind_scope(&initial).await;
     let other_sessions = checkout_conflicts(&core, &initial, &scope, None);
@@ -3067,6 +3081,14 @@ pub async fn rewind(
     if let (Some(t), Some(top)) = (&tree, gitops::toplevel(Path::new(&s.workspace)).await) {
         restored = gitops::restore(&top, t).await?;
     }
+    for m in &messages[pos..] {
+        if let Some(l) = lane_of(m) {
+            gitops::remove_lane(Path::new(&l.top), Path::new(&l.path), &l.branch).await;
+        }
+    }
+    core.store.truncate_from(&session, &message)?;
+    core.store.status(&session, "idle")?;
+    // Written after the truncation: a rollback that did not happen is not recorded as one.
     crate::autonomy::append_log(
         &core.root,
         &session,
@@ -3085,13 +3107,6 @@ pub async fn rewind(
             },
         ),
     );
-    for m in &messages[pos..] {
-        if let Some(l) = lane_of(m) {
-            gitops::remove_lane(Path::new(&l.top), Path::new(&l.path), &l.branch).await;
-        }
-    }
-    core.store.truncate_from(&session, &message)?;
-    core.store.status(&session, "idle")?;
     if crate::orchestra::reopen(&core, &session) {
         return Ok(String::new());
     }

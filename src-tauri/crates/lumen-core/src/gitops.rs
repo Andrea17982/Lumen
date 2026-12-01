@@ -814,6 +814,45 @@ mod tests {
         let _ = std::fs::remove_dir_all(top);
     }
 
+    #[tokio::test]
+    async fn a_lane_patch_from_its_start_includes_committed_work() {
+        let Some(top) = setup().await else { return };
+        let lane = top.parent().unwrap().join(format!(
+            "{}-committed-lane",
+            top.file_name().unwrap().to_string_lossy()
+        ));
+        let start = write_tree(&top).await.unwrap();
+        add_lane(&top, &start, &lane, "lumen/committed-lane", "HEAD")
+            .await
+            .unwrap();
+        std::fs::write(lane.join("a.txt"), "committed").unwrap();
+        run(&lane, &["add", "."], None).await.unwrap();
+        run(
+            &lane,
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "-qm",
+                "worker commit",
+            ],
+            None,
+        )
+        .await
+        .unwrap();
+        let from_start = lane_patch(&lane, &start).await.unwrap();
+        assert!(from_start.contains("+committed"), "{from_start}");
+        let from_head = lane_patch(&lane, "HEAD").await.unwrap();
+        assert!(
+            from_head.trim().is_empty(),
+            "HEAD hides the worker's own commit: {from_head}"
+        );
+        remove_lane(&top, &lane, "lumen/committed-lane").await;
+        let _ = std::fs::remove_dir_all(top);
+    }
+
     fn bytes(top: &Path, p: &str) -> Vec<u8> {
         std::fs::read(top.join(p)).unwrap()
     }

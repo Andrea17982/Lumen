@@ -291,7 +291,15 @@ async fn leftovers(core: &Core) -> Vec<Leftover> {
 /// Removes a task folder Repair listed, after the user confirmed. Its branch stays in the
 /// repository, so committed work can still be found.
 #[crate::command]
-pub async fn repair_remove_task(core: crate::CoreRef<'_>, path: String) -> Result<(), String> {
+pub async fn repair_remove_task(
+    core: crate::CoreRef<'_>,
+    path: String,
+    confirm: bool,
+) -> Result<(), String> {
+    // The dialog is in the client; the service refuses an unconfirmed deletion on its own.
+    if !confirm {
+        return Err("Removing a task folder needs an explicit confirmation in Repair.".into());
+    }
     let wanted = Path::new(&path);
     let leftover = leftovers(&core)
         .await
@@ -300,6 +308,16 @@ pub async fn repair_remove_task(core: crate::CoreRef<'_>, path: String) -> Resul
         .ok_or("This folder is no longer a leftover task folder")?;
     let folder = PathBuf::from(&leftover.path);
     crate::task_worktree::free(&folder).await?;
+    // A task may have started between the list and the free probe: never remove its folder.
+    if !leftovers(&core)
+        .await
+        .iter()
+        .any(|l| Path::new(&l.path) == wanted)
+    {
+        return Err(
+            "A task started in this folder, so it was left in place. Stop it first.".into(),
+        );
+    }
     match gitops::run(&folder, &["rev-parse", "--git-common-dir"], None).await {
         // The repository the worktree belongs to: git forgets the worktree there too.
         Ok(common) => {
@@ -366,13 +384,21 @@ mod tests {
         // Not a git worktree any more: its unsaved files are unknown, never "none".
         assert_eq!(report.tasks[0].changes, None);
 
-        repair_remove_task(crate::CoreRef(&f.core), report.tasks[0].path.clone())
+        // The service itself refuses an unconfirmed deletion, even if the client asks.
+        assert!(
+            repair_remove_task(crate::CoreRef(&f.core), report.tasks[0].path.clone(), false)
+                .await
+                .is_err()
+        );
+        assert!(session.exists());
+        repair_remove_task(crate::CoreRef(&f.core), report.tasks[0].path.clone(), true)
             .await
             .unwrap();
         assert!(!session.exists());
         assert!(repair_remove_task(
             crate::CoreRef(&f.core),
-            f.directory("project").to_string_lossy().into()
+            f.directory("project").to_string_lossy().into(),
+            true
         )
         .await
         .is_err());

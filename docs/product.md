@@ -104,7 +104,7 @@ The code graph is pattern-based, not a compiler. It feeds pre- and post-edit imp
 | --- | --- | --- |
 | Reversible | Reads, project edits, builds, tests | Runs under the profile; rollback undoes it. |
 | Risky | `rm -rf`, `git reset --hard`, `git push --force`, `DROP TABLE`, `terraform destroy` | Lumen's own tool loops (APIs, Ollama) always ask, even in Autopilot. |
-| External | `git push`, `npm publish`, `gh pr create`, `curl -X POST`, `ssh`, DB clients, browser click/fill, third-party MCP | Runs under the profile. Logged as not undone by rollback. |
+| External | `git push`, `npm publish`, `gh pr create`, `curl -X POST`, `ssh`, DB clients, browser click/fill, third-party MCP | Lumen's own tool calls ask once in every profile, Autopilot included: an external action never inherits the delegation. Moli and shared MCP keep their own gates. Logged as not undone by rollback. |
 
 Classification (`autonomy.rs`) matches command words and tool names. **It is not a sandbox.** Native CLIs in Autopilot run their own tools: Lumen logs those actions but does not block them beforehand.
 
@@ -128,7 +128,7 @@ Classification (`autonomy.rs`) matches command words and tool names. **It is not
 - **Updates.** At startup and every six hours, Lumen checks the project's GitHub releases for a newer signed version.
   - It downloads nothing until you choose **Download and install**.
   - Lumen refuses while work is running. Otherwise it verifies the package's signature against the key built into Lumen, backs up the database, stops the service and installs. Lumen then restarts.
-  - **Go back to** reinstalls the version the last update replaced, also signed. If that version cannot read the current database, the pre-update backup is restored and the newer database is kept in the backups.
+  - **Go back to** reinstalls the version the last update replaced, also signed. If that version cannot read the current database, the pre-update backup is restored and the newer database is kept in `backups/kept`; Lumen says so, with the folder, at the next start.
   - The installed app updates itself. The portable ZIP and the Linux package show the new version with a link to its release page.
 - **Export conversation…** in a conversation's More actions menu saves the whole conversation as a `.txt` file where you choose: each message, every tool call with its full output, errors and the execution diagnostics Lumen recorded. Agents cannot produce this themselves, because only the service keeps that history.
 
@@ -139,6 +139,6 @@ Moli is the browser bundled with Lumen: pinned v1.1.23, verified by SHA-256. All
 - It offers 8 tools: fetch, search (DuckDuckGo, then Brave), navigate, extract, click, fill, evaluate and screenshot.
 - Each conversation or worker gets its own browsing context.
 - Native browsing in Claude, Codex and Antigravity is disabled in favor of Moli.
-- The broker enforces the access profile itself: Read only and File edits deny page mutations, and Ask first requires a decision for each action.
+- The broker enforces the access profile itself: Read only denies web egress (fetch, search, navigate) and page mutations, and can still read or capture a page already open; File edits denies page mutations; Ask first asks for each egress and each mutation.
 - Page content is untrusted data.
 - Search can hit CAPTCHAs or consent pages, and Canvas/WebGL rendering is not at parity with Chromium.

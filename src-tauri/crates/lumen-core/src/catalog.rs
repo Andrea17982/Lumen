@@ -2,7 +2,7 @@
 use crate::{models::*, providers};
 use serde_json::{json, Value};
 use std::path::Path;
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
 
 pub fn parse_models(provider: &Provider, rows: &Value) -> Vec<ModelInfo> {
     rows.as_array()
@@ -237,20 +237,26 @@ pub(crate) async fn native_query(
         .stdin
         .take()
         .ok_or("Model catalog stdin unavailable")?;
-    let mut lines = BufReader::new(
+    let mut stdout = BufReader::new(
         child
             .stdout
             .take()
             .ok_or("Model catalog stdout unavailable")?,
-    )
-    .lines();
+    );
     let stderr = child
         .stderr
         .take()
         .ok_or("Model catalog stderr unavailable")?;
     let diagnostics = tokio::spawn(async move {
-        let mut l = BufReader::new(stderr).lines();
-        while let Ok(Some(_)) = l.next_line().await {}
+        let mut reader = BufReader::new(stderr);
+        loop {
+            match crate::proc::line(&mut reader, 64 * 1024).await {
+                Ok(Some(_)) => {}
+                Ok(None) => break,
+                Err(e) if e.kind() == std::io::ErrorKind::InvalidData => continue,
+                Err(_) => break,
+            }
+        }
     });
     let query = async {
         let init = if *provider == Provider::Gpt {
@@ -266,7 +272,7 @@ pub(crate) async fn native_query(
         let mut models = vec![];
         let mut page_id = 2_i64;
         loop {
-            let line=lines.next_line().await.map_err(|e|e.to_string())?.ok_or("The CLI closed its model catalog. Update the official CLI and check the account login.")?;
+            let line=crate::proc::line(&mut stdout, 16*1024*1024).await.map_err(|e|e.to_string())?.ok_or("The CLI closed its model catalog. Update the official CLI and check the account login.")?;
             let Ok(v) = serde_json::from_str::<Value>(&line) else {
                 continue;
             };

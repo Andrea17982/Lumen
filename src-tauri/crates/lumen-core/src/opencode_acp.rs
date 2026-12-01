@@ -20,26 +20,17 @@ async fn metadata(
     body: Option<Value>,
     cancel: watch::Receiver<bool>,
 ) -> Result<Value, String> {
-    let mut c = providers::command(&Provider::Opencode)?;
-    providers::isolate(&mut c, &Provider::Opencode, input.config);
-    c.current_dir(input.workspace)
-        .args(["api", "--standalone", method, path]);
-    if let Some(body) = body {
-        c.args(["--data", &body.to_string()]);
-    }
-    c.stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null());
-    let text = crate::catalog::cli_output(c, Some(cancel)).await?;
-    if text.trim().is_empty() {
-        return Ok(Value::Null);
-    }
-    let value: Value =
-        serde_json::from_str(&text).map_err(|_| "Invalid OpenCode policy API response")?;
-    if value.get("error").is_some() {
-        return Err("OpenCode session/policy API rejected the request".into());
-    }
-    Ok(value.get("data").cloned().unwrap_or(value))
+    crate::opencode::api_request(
+        input.config,
+        Some(input.workspace),
+        method,
+        path,
+        body,
+        true,
+        Some(cancel),
+        true,
+    )
+    .await
 }
 fn rules(access: AccessMode, servers: &[Value]) -> Value {
     if access == AccessMode::Autopilot {
@@ -287,11 +278,9 @@ impl Client {
                 match u["sessionUpdate"].as_str().unwrap_or("") {
                     "agent_message_chunk" => {
                         if let Some(t) = u["content"]["text"].as_str() {
-                            text.push_str(t);
-                            emit(Activity {
-                                kind: "replace".into(),
-                                text: text.clone(),
-                            })
+                            // Deltas, not a full-text replace per chunk: the daemon already
+                            // appends them, and cloning the whole answer each time is quadratic.
+                            append_chunk(text, t, emit);
                         }
                     }
                     "agent_thought_chunk" => {
@@ -334,6 +323,14 @@ impl Client {
         }
     }
 }
+fn append_chunk(text: &mut String, chunk: &str, emit: &mut impl FnMut(Activity)) {
+    text.push_str(chunk);
+    emit(Activity {
+        kind: "delta".into(),
+        text: chunk.into(),
+    });
+}
+
 pub async fn execute(
     input: Invocation<'_>,
     mut cancel: watch::Receiver<bool>,
@@ -486,6 +483,19 @@ pub async fn execute(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn chunks_are_deltas_and_the_answer_is_linear() {
+        let mut text = String::new();
+        let mut seen = vec![];
+        for i in 0..200 {
+            append_chunk(&mut text, &format!("chunk {i}; "), &mut |a| seen.push(a));
+        }
+        assert_eq!(seen.len(), 200);
+        assert!(seen.iter().all(|a| a.kind == "delta"));
+        assert_eq!(seen.iter().map(|a| a.text.len()).sum::<usize>(), text.len());
+        assert!(text.ends_with("chunk 199; "));
+    }
+
     #[test]
     fn restricted_rules_deny_unknown_actions_and_subagents() {
         for m in [AccessMode::ReadOnly, AccessMode::FileEdits] {

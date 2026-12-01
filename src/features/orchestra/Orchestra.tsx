@@ -47,6 +47,11 @@ export function OrchestraCard({ sessionId, message, state }: { sessionId: string
         {state.subtasks.length > 0 && !['questions', 'plan'].includes(state.stage) && <span className={s.quiet}>{t.orchestra.progress(done, state.subtasks.length)}</span>}
         <Badge tone={tones[state.stage] ?? 'neutral'}>{t.orchestra.stage[state.stage] ?? state.stage}</Badge>
       </header>
+      {state.notice && state.stage !== 'interrupted' && (
+        <p className={s.notice} role="note">
+          {visibleText(state.notice)}
+        </p>
+      )}
       {state.stage === 'questions' && <Questions state={state} busy={busy} onAnswer={(args) => send('orchestra_answer', { ...args, options })} onCancel={() => send('orchestra_cancel', {})} />}
       {state.stage === 'plan' && <Plan state={state} busy={busy} onApprove={(edits) => send('orchestra_approve', { edits, options })} onCancel={() => send('orchestra_cancel', {})} />}
       {!['questions', 'plan', 'answered', 'cancelled'].includes(state.stage) && state.subtasks.length > 0 && <Lanes state={state} live={message.live ?? {}} />}

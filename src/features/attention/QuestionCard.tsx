@@ -15,6 +15,14 @@ export function QuestionCard({ request, state, onAnswer, onOpenSignIn }: { reque
   const t = useT();
   const [chosen, setChosen] = useState<Record<string, string[]>>({});
   const [typed, setTyped] = useState<Record<string, string>>({});
+  // A multiple-choice question keeps the free-text field folded away until it is needed.
+  const [other, setOther] = useState<Record<string, boolean>>({});
+  // The field appears in place of the trigger: focus it, so a keyboard user is not dropped.
+  const fields = useRef<Record<string, HTMLDivElement | null>>({});
+  const reveal = (id: string) => {
+    setOther((x) => ({ ...x, [id]: true }));
+    requestAnimationFrame(() => fields.current[id]?.querySelector<HTMLInputElement>('input[type="text"], input[type="password"]')?.focus());
+  };
   const [working, setWorking] = useState(false);
   const [sent, setSent] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -86,7 +94,7 @@ export function QuestionCard({ request, state, onAnswer, onOpenSignIn }: { reque
         const optionHelp = (option: string, description: string) =>
           quota && Object.hasOwn(t.quota.optionHelp, option) ? t.quota.optionHelp[option] : description ? visibleText(description) : undefined;
         return (
-          <div key={q.id} className={s.question}>
+          <div key={q.id} className={s.question} ref={(el) => { fields.current[q.id] = el; }}>
             {q.options.length > 0 ? (
               <Choices
                 label={label}
@@ -103,9 +111,9 @@ export function QuestionCard({ request, state, onAnswer, onOpenSignIn }: { reque
             ) : (
               <p className={s.questionText}>{label}</p>
             )}
-            {!action && !quota && (
+            {!action && !quota && (q.options.length === 0 || q.secret || other[q.id] ? (
               <TextField
-                label={q.secret ? t.attention.secretAnswer : q.options.length ? t.attention.otherAnswer : t.attention.yourAnswer}
+                label={q.secret ? t.attention.secretAnswer : t.attention.yourAnswer}
                 type={q.secret ? 'password' : 'text'}
                 autoComplete="off"
                 value={typed[q.id] ?? ''}
@@ -115,7 +123,11 @@ export function QuestionCard({ request, state, onAnswer, onOpenSignIn }: { reque
                   if (!q.multiSelect && v) setChosen((c) => ({ ...c, [q.id]: [] }));
                 }}
               />
-            )}
+            ) : (
+              <Button variant="plain" isDisabled={!enabled} onPress={() => reveal(q.id)}>
+                {t.attention.otherAnswer}
+              </Button>
+            ))}
           </div>
         );
       })}

@@ -7,7 +7,7 @@ use crate::{
 use lumen_gatekeeper::{Availability, Provider as Engine};
 use serde_json::{json, Value};
 use tokio::{
-    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+    io::{AsyncWriteExt, BufReader},
     sync::{mpsc, oneshot, watch},
 };
 
@@ -144,24 +144,41 @@ impl Drop for MemoryFile {
         let _ = std::fs::remove_file(&self.0);
     }
 }
-/// The empty successful result a resumed session sends when it closes queued work, such as
-/// the notice for a background task the previous process left running (Claude Code 2.1.327).
+/// The successful result a resumed session sends when it closes queued work before this
+/// request starts, such as the notice for a background task the previous process left running
+/// (Claude Code 2.1.327). It reports zero turns, and its text is not this turn's answer.
 fn stale_result(value: &Value) -> bool {
     value["type"] == "result"
         && value["is_error"] != true
-        && value["result"].as_str().unwrap_or("").trim().is_empty()
+        && (value["num_turns"].as_u64() == Some(0)
+            || (value["num_turns"].is_null()
+                && value["result"].as_str().unwrap_or("").trim().is_empty()))
+}
+
+/// Whether a successful result that arrives before this request's echo belongs to earlier work.
+/// A non-empty zero-turn result is queued work only on a resumed session; on a fresh one it can
+/// be the real answer of a CLI that never echoes the prompt.
+fn stale_before_echo(value: &Value, resumed: bool) -> bool {
+    stale_result(value) && (resumed || value["result"].as_str().unwrap_or("").trim().is_empty())
 }
 #[cfg(test)]
 mod stale_tests {
-    use super::stale_result;
+    use super::{stale_before_echo, stale_result};
     use serde_json::json;
     #[test]
-    fn only_an_empty_success_is_queued_work() {
+    fn only_queued_work_is_stale() {
         assert!(stale_result(
             &json!({"type":"result","subtype":"success","is_error":false,"num_turns":0,"result":""})
         ));
+        // Queued work can carry text: zero turns, never this request's answer.
+        assert!(stale_result(
+            &json!({"type":"result","subtype":"success","is_error":false,"num_turns":0,"result":"Queued earlier answer"})
+        ));
         assert!(!stale_result(
             &json!({"type":"result","is_error":true,"result":"You've hit your usage limit"})
+        ));
+        assert!(!stale_result(
+            &json!({"type":"result","is_error":false,"num_turns":1,"result":"The answer"})
         ));
         assert!(!stale_result(
             &json!({"type":"result","is_error":false,"result":"The answer"})
@@ -169,6 +186,18 @@ mod stale_tests {
         assert!(!stale_result(
             &json!({"type":"assistant","message":{"content":[]}})
         ));
+    }
+
+    #[test]
+    fn a_text_result_is_queued_only_on_a_resumed_session() {
+        let text = json!({"type":"result","is_error":false,"num_turns":0,"result":"Text"});
+        assert!(stale_before_echo(&text, true));
+        assert!(!stale_before_echo(&text, false), "a fresh session's answer");
+        let empty = json!({"type":"result","is_error":false,"num_turns":0,"result":""});
+        assert!(
+            stale_before_echo(&empty, false),
+            "a fresh session's queued notice"
+        );
     }
 }
 fn connector_status(value: &Value) -> Vec<Activity> {
@@ -419,14 +448,22 @@ pub async fn execute(
     let missing = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let seen = missing.clone();
     let diagnostics = tokio::spawn(async move {
-        let mut lines = BufReader::new(stderr).lines();
-        while let Ok(Some(line)) = lines.next_line().await {
-            if line.contains("No conversation found") {
-                seen.store(true, std::sync::atomic::Ordering::SeqCst);
+        let mut reader = BufReader::new(stderr);
+        loop {
+            match crate::proc::line(&mut reader, 64 * 1024).await {
+                Ok(Some(line)) => {
+                    if line.contains("No conversation found") {
+                        seen.store(true, std::sync::atomic::Ordering::SeqCst);
+                    }
+                }
+                Ok(None) => break,
+                // An over-long diagnostic is skipped, not allowed to stop the drain.
+                Err(e) if e.kind() == std::io::ErrorKind::InvalidData => continue,
+                Err(_) => break,
             }
         }
     });
-    let mut lines = BufReader::new(child.stdout.take().ok_or("No Claude output")?).lines();
+    let mut stdout = BufReader::new(child.stdout.take().ok_or("No Claude output")?);
     let questions = crate::interactions::Connection::default();
     let init_id = uuid::Uuid::new_v4().to_string();
     tx.send(json!({"type":"control_request","request_id":init_id,"request":{"subtype":"initialize","forwardSubagentText":true}})).await.map_err(|_| "Claude closed its input")?;
@@ -436,7 +473,7 @@ pub async fn execute(
         // Verify the installed CLI acknowledges the control protocol before starting inference.
         tokio::time::timeout(std::time::Duration::from_secs(60), async {
             loop {
-                let line = tokio::select! { biased; _=cancel.changed()=>return Err("Cancelled".to_string()), r=lines.next_line()=>r.map_err(|e|e.to_string())? };
+                let line = tokio::select! { biased; _=cancel.changed()=>return Err("Cancelled".to_string()), r=crate::proc::line(&mut stdout, 16*1024*1024)=>r.map_err(|e|e.to_string())? };
                 let Some(line) = line else {
                     // stderr may still be draining when stdout closes.
                     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
@@ -466,9 +503,8 @@ pub async fn execute(
         // is not this turn's answer.
         let mut started = false;
         loop {
-            let line = tokio::select! { biased; _=cancel.changed()=>return Err("Cancelled".into()), _=failed.changed()=>return Err("Claude input delivery failed; the turn was stopped".into()), r=lines.next_line()=>r.map_err(|e|e.to_string())? };
+            let line = tokio::select! { biased; _=cancel.changed()=>return Err("Cancelled".into()), _=failed.changed()=>return Err("Claude input delivery failed; the turn was stopped".into()), r=crate::proc::line(&mut stdout, 16*1024*1024)=>r.map_err(|e|e.to_string())? };
             let Some(line) = line else { return Err("Claude exited before completing the turn".into()); };
-            if line.len() > 16*1024*1024 { return Err("Claude sent an oversized protocol message".into()); }
             let Ok(value) = serde_json::from_str::<Value>(&line) else { continue };
             questions.drain(&mut emit);
             let request = &value["request"];
@@ -513,10 +549,11 @@ pub async fn execute(
                 }
                 continue;
             }
-            // Before Claude starts this request, only an empty success closes queued work.
-            // An error still ends the turn, and a CLI that never echoes the prompt still
-            // finishes with its answer.
-            if !started && stale_result(&value) {
+            // Before Claude starts this request, only queued work closes an earlier task.
+            // A non-empty zero-turn result is queued work only on a resumed session; on a fresh
+            // one it can be the real answer of a CLI that does not echo the prompt.
+            let stale = stale_before_echo(&value, input.resume.is_some());
+            if !started && stale {
                 continue;
             }
             for status in connector_status(&value) {emit(status);}

@@ -1,6 +1,7 @@
 //! Child processes started by Lumen. On Windows every one runs without a console window, so
 //! background work never flashes a terminal.
 use std::path::Path;
+use tokio::io::AsyncBufReadExt;
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -180,6 +181,80 @@ pub fn run_group_guard() -> Result<i32, String> {
     owned::guard()
 }
 
+/// A line from a child protocol stream, with a hard cap before allocation. NDJSON adapters must
+/// not grow a buffer until a newline that may never arrive. The newline is not returned.
+///
+/// The function is not cancellation safe: partial bytes live in a local buffer, so a caller that
+/// drops the future mid-line must not reuse the reader (every current caller ends its turn).
+/// On an over-long line the rest of it is consumed, so a caller that chooses to continue stays
+/// line-aligned.
+pub async fn line<R: tokio::io::AsyncBufRead + Unpin>(
+    reader: &mut R,
+    limit: usize,
+) -> std::io::Result<Option<String>> {
+    let mut bytes = Vec::new();
+    loop {
+        let available = reader.fill_buf().await?;
+        if available.is_empty() {
+            return if bytes.is_empty() {
+                Ok(None)
+            } else {
+                Ok(Some(finish_line(bytes)))
+            };
+        }
+        if let Some(end) = available.iter().position(|b| *b == b'\n') {
+            if bytes.len() + end > limit {
+                skip_line(reader).await?;
+                return Err(too_long(limit));
+            }
+            bytes.extend_from_slice(&available[..=end]);
+            reader.consume(end + 1);
+            return Ok(Some(finish_line(bytes)));
+        }
+        if bytes.len() + available.len() > limit {
+            skip_line(reader).await?;
+            return Err(too_long(limit));
+        }
+        bytes.extend_from_slice(available);
+        let taken = available.len();
+        reader.consume(taken);
+    }
+}
+
+/// Consumes the rest of an over-long line, keeping the next read aligned. The caller reports the
+/// length error; this only drains through the newline.
+async fn skip_line<R: tokio::io::AsyncBufRead + Unpin>(reader: &mut R) -> std::io::Result<()> {
+    loop {
+        let available = reader.fill_buf().await?;
+        if available.is_empty() {
+            return Ok(());
+        }
+        if let Some(end) = available.iter().position(|b| *b == b'\n') {
+            reader.consume(end + 1);
+            return Ok(());
+        }
+        let taken = available.len();
+        reader.consume(taken);
+    }
+}
+
+fn finish_line(mut bytes: Vec<u8>) -> String {
+    if bytes.last() == Some(&b'\n') {
+        bytes.pop();
+        if bytes.last() == Some(&b'\r') {
+            bytes.pop();
+        }
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+fn too_long(limit: usize) -> std::io::Error {
+    std::io::Error::new(
+        std::io::ErrorKind::InvalidData,
+        format!("A protocol line exceeded {limit} bytes"),
+    )
+}
+
 /// An integration owns its whole subprocess tree, including descendants of an exited root.
 pub struct ServiceChild {
     pub stdin: Option<tokio::process::ChildStdin>,
@@ -347,4 +422,43 @@ pub async fn taskkill(pid: u32) {
         .args(["/PID", &pid.to_string(), "/T", "/F"])
         .output()
         .await;
+}
+
+#[cfg(test)]
+mod line_tests {
+    use super::line;
+    use tokio::io::BufReader;
+
+    #[tokio::test]
+    async fn a_line_is_bounded_before_it_grows() {
+        let mut reader = BufReader::new(&b"one\r\ntwo\n"[..]);
+        assert_eq!(line(&mut reader, 16).await.unwrap().as_deref(), Some("one"));
+        assert_eq!(line(&mut reader, 16).await.unwrap().as_deref(), Some("two"));
+        assert_eq!(line(&mut reader, 16).await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn an_endless_line_stops_at_the_limit() {
+        let mut source = vec![b'x'; 4096];
+        source.extend_from_slice(b"\nnext\n");
+        let mut reader = BufReader::with_capacity(64, &source[..]);
+        let error = line(&mut reader, 128).await.unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+        assert!(error.to_string().contains("128"));
+        // The rest of the long line is consumed: the next line is not its tail.
+        assert_eq!(
+            line(&mut reader, 16).await.unwrap().as_deref(),
+            Some("next")
+        );
+    }
+
+    #[tokio::test]
+    async fn the_last_line_needs_no_newline() {
+        let mut reader = BufReader::new(&b"last"[..]);
+        assert_eq!(
+            line(&mut reader, 16).await.unwrap().as_deref(),
+            Some("last")
+        );
+        assert_eq!(line(&mut reader, 16).await.unwrap(), None);
+    }
 }

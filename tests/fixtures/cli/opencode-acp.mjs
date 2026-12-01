@@ -11,11 +11,30 @@ const load = (id) => JSON.parse(readFileSync(statePath(id), 'utf8'));
 const save = (s) => writeFileSync(statePath(s.id), JSON.stringify(s));
 const out = (v) => process.stdout.write(JSON.stringify(v) + '\n');
 if (argv[0] === 'api') {
+  // A failing CLI must explain itself: the daemon puts this stderr in the error the user sees.
+  if (existsSync(path.join(process.env.LUMEN_TEST_DATA_DIR, 'opencode-stderr'))) {
+    process.stderr.write('opencode: cannot read credentials\n');
+    process.exit(3);
+  }
   const method = argv.find((x) => ['GET', 'POST', 'PATCH'].includes(x));
   const route = argv[argv.indexOf(method) + 1];
   const data = argv.includes('--data') ? JSON.parse(argv[argv.indexOf('--data') + 1]) : {};
+  const standalone = argv.includes('--standalone');
+  if (standalone) appendFileSync(path.join(root, 'standalone-calls.txt'), `${method} ${route}\n`);
+  // A cold background service lists no models and no providers for its first requests. The
+  // catalogue must ask it again instead of trusting an empty answer (regression of PR #40).
+  const cold = existsSync(path.join(process.env.LUMEN_TEST_DATA_DIR, 'opencode-cold'));
+  const attempt = (name) => {
+    const file = path.join(root, `cold-${name}.txt`);
+    appendFileSync(file, 'x');
+    return readFileSync(file, 'utf8').length;
+  };
   // Catalogue and Go quota for the Auto emergency chain.
   if (method === 'GET' && route === '/api/provider') {
+    if (cold && attempt('provider') <= 2) {
+      out({ data: [] });
+      process.exit(0);
+    }
     out({
       data: [
         { id: 'opencode-go', name: 'OpenCode Go', activation: 'enabled' },
@@ -30,6 +49,10 @@ if (argv[0] === 'api') {
     process.exit(0);
   }
   if (method === 'GET' && route === '/api/model') {
+    if (cold && attempt('model') <= 2) {
+      out({ data: [] });
+      process.exit(0);
+    }
     const model = (providerID, id, name, cost, variants = []) => ({
       id,
       providerID,
@@ -272,7 +295,8 @@ async function prompt(v) {
     });
     return;
   }
-  text(resumed ? 'OPENCODE_RESUME_OK' : 'OPENCODE_FIRST_OK');
+  text(resumed ? 'OPENCODE_' : 'OPENCODE_');
+  text(resumed ? 'RESUME_OK' : 'FIRST_OK');
   reply(current, { stopReason: 'end_turn' });
 }
 for await (const line of createInterface({ input: process.stdin })) {

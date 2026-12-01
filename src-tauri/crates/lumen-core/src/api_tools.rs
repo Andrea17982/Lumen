@@ -86,11 +86,21 @@ pub(crate) async fn permission(
     use crate::interactions::{Connection, OptionItem, Question};
     let connection = Connection::default();
     let wire = crate::models::id();
+    let total = detail.chars().count();
+    let shown: String = detail.chars().take(8000).collect();
+    let question = if total > 8000 {
+        format!(
+            "{shown}\n… [{} characters not shown; the action runs with the full argument]",
+            total - 8000
+        )
+    } else {
+        shown
+    };
     let (activity, receive) = connection.ask_permission(
         vec![Question {
             id: "action".into(),
             header: title.into(),
-            question: detail.chars().take(8000).collect(),
+            question,
             options: vec![
                 OptionItem {
                     label: "Allow once".into(),
@@ -217,10 +227,11 @@ pub async fn call(
         }
         use crate::autonomy::{decision, Class};
         let class = crate::autonomy::tool(name, args);
-        // Autopilot runs reversible work freely; an action a checkpoint cannot undo
-        // always waits for one explicit answer, whatever the profile.
-        let confirm =
-            (input.access == AccessMode::Ask && name != "lumen_ask_user") || class == Class::Risky;
+        // Autopilot runs reversible work freely; an action a checkpoint cannot undo, or one
+        // that reaches an external service, always waits for one explicit answer.
+        let confirm = (input.access == AccessMode::Ask && name != "lumen_ask_user")
+            || class == Class::Risky
+            || class == Class::External;
         if confirm {
             let title = match class {
                 Class::Risky => "Irreversible action",
@@ -238,8 +249,6 @@ pub async fn call(
             if !allowed {
                 return Err("Action denied".into());
             }
-        } else if class == Class::External {
-            emit(decision(class, "ran", &args.to_string()));
         }
         let path = || {
             scoped(
@@ -370,7 +379,7 @@ pub(crate) fn permission_matrix() -> Vec<(AccessMode, &'static str, Value, usize
         ),
         (
             AccessMode::Autopilot,
-            [(0, true), (0, true), (0, true), (1, true), (0, false)],
+            [(0, true), (0, true), (0, true), (1, true), (1, false)],
         ),
     ];
     expected

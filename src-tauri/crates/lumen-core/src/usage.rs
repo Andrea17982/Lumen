@@ -2,7 +2,7 @@
 use crate::{models::*, providers};
 use serde_json::{json, Value};
 use std::path::Path;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncWriteExt, BufReader};
 pub async fn read(a: &Account, dir: &Path) -> Result<AccountUsage, String> {
     if a.provider == Provider::Antigravity {
         return read_antigravity(a, dir).await;
@@ -24,10 +24,13 @@ pub async fn read(a: &Account, dir: &Path) -> Result<AccountUsage, String> {
         .kill_on_drop(true);
     let mut child = c.spawn().map_err(|e| e.to_string())?;
     let mut stdin = child.stdin.take().ok_or("Missing stdin")?;
-    let mut lines = BufReader::new(child.stdout.take().ok_or("Missing stdout")?).lines();
+    let mut stdout = BufReader::new(child.stdout.take().ok_or("Missing stdout")?);
     let query = async {
         stdin.write_all(format!("{}\n",json!({"id":1,"method":"initialize","params":{"clientInfo":{"name":"lumen","version":env!("CARGO_PKG_VERSION")}}})).as_bytes()).await.map_err(|e|e.to_string())?;
-        while let Some(line) = lines.next_line().await.map_err(|e| e.to_string())? {
+        while let Some(line) = crate::proc::line(&mut stdout, 8 * 1024 * 1024)
+            .await
+            .map_err(|e| e.to_string())?
+        {
             let Ok(v) = serde_json::from_str::<Value>(&line) else {
                 continue;
             };

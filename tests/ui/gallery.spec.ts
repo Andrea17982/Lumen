@@ -144,6 +144,8 @@ test('a question card works from the keyboard', async ({ page }) => {
   await form.getByLabel('Your answer (not saved)').fill('token');
   await expect(send).toBeEnabled();
   // A typed answer replaces the chosen option of a single-answer question.
-  await form.getByLabel('A different answer').first().fill('Something else');
+  await form.getByRole('button', { name: 'A different answer' }).first().click();
+  await expect(form.getByLabel('Your answer', { exact: true })).toBeFocused();
+  await form.getByLabel('Your answer', { exact: true }).fill('Something else');
   await expect(form.getByRole('radio', { name: /Custom/ })).not.toBeChecked();
 });

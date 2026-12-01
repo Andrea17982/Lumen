@@ -104,6 +104,9 @@ pub struct State {
     pub steps: Vec<Step>,
     /// Worktrees kept after a failed integration: (top, path, branch).
     pub lanes: Vec<(String, String, String)>,
+    /// Start tree of each kept lane, by branch: a resume diffs from here, so the worker's own
+    /// commits stay in the saved patch instead of being hidden behind `HEAD`.
+    pub lane_starts: HashMap<String, String>,
     /// Why queued subtasks wait, while the run is in progress.
     pub queue: Option<Queue>,
     /// Tree the subtask lanes start from; a resume reuses it.
@@ -1598,7 +1601,9 @@ pub async fn execute(
     st.base = base.clone();
     st.options = Some(options.clone());
     st.resumable = false;
-    st.notice.clear();
+    if !resume {
+        st.notice.clear();
+    }
     st.steps.clear();
     // A resume keeps finished work; everything else starts over.
     for t in st.subtasks.iter_mut() {
@@ -1728,6 +1733,7 @@ pub async fn execute(
                 if let Some(old) = lanes.remove(&t.id) {
                     gitops::remove_lane(top, &old.path, &old.branch).await;
                     st.lanes.retain(|(_, _, b)| *b != old.branch);
+                    st.lane_starts.remove(&old.branch);
                 }
                 let path = core.root.join("worktrees").join(&short).join(&t.id);
                 let branch = format!("lumen/orchestra-{short}-{}", t.id);
@@ -1741,6 +1747,7 @@ pub async fn execute(
                 }
                 let start = gitops::write_tree(&path).await?;
                 job_dir = path.join(&rel);
+                st.lane_starts.insert(branch.clone(), start.clone());
                 st.lanes.push((
                     top.to_string_lossy().into_owned(),
                     path.to_string_lossy().into_owned(),
@@ -1869,6 +1876,8 @@ pub async fn execute(
                     if let Some(top) = &top { gitops::remove_lane(top, &l.path, &l.branch).await; }
                 }
                 st.lanes.retain(|(_, path, _)| unsaved.iter().any(|u| Path::new(path) == u.path));
+                let kept_branches: Vec<&str> = st.lanes.iter().map(|(_, _, b)| b.as_str()).collect();
+                st.lane_starts.retain(|b, _| kept_branches.contains(&b.as_str()));
                 st.queue = None;
                 st.stage = "interrupted".into();
                 publish(app, core, s, out, &st);
@@ -1957,6 +1966,7 @@ pub async fn execute(
     if !st.subtasks.iter().any(|t| t.status == "done") {
         cleanup(&top, &lanes).await;
         st.lanes.clear();
+        st.lane_starts.clear();
         st.stage = "failed".into();
         publish(app, core, s, out, &st);
         return Err("Every subtask failed. See the Orchestra card for details.".into());
@@ -2058,6 +2068,10 @@ pub async fn execute(
                         )
                     })
                     .collect();
+                st.lane_starts = lanes
+                    .values()
+                    .map(|l| (l.branch.clone(), l.start.clone()))
+                    .collect();
                 out.text = format!(
                     "**Orchestra** could not integrate every subtask. The work is kept in these branches:\n\n{}",
                     st.lanes
@@ -2091,6 +2105,7 @@ pub async fn execute(
     }
     cleanup(&top, &lanes).await;
     st.lanes.clear();
+    st.lane_starts.clear();
     for t in st.subtasks.iter_mut() {
         t.patch.clear();
     }
@@ -2519,6 +2534,73 @@ mod tests {
         assert_eq!(kept.len(), 1);
         let patch = std::fs::read_to_string(&kept[0]).unwrap();
         assert!(patch.contains("+partial edit"), "{patch}");
+    }
+
+    #[tokio::test]
+    async fn resume_saves_a_lane_from_its_start_and_keeps_a_missing_branch() {
+        let f = crate::test_support::Fixture::new();
+        let repo = f.root.join("resume-repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        let git = |args: &'static [&'static str]| {
+            let repo = repo.clone();
+            async move { gitops::run(&repo, args, None).await.unwrap() }
+        };
+        git(&["init", "-q"]).await;
+        std::fs::write(repo.join("a.txt"), "before\n").unwrap();
+        git(&["add", "."]).await;
+        git(&[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-qm",
+            "base",
+        ])
+        .await;
+        let start = gitops::write_tree(&repo).await.unwrap();
+        let lane = f.root.join("lane");
+        gitops::add_lane(&repo, &start, &lane, "lumen/resume-lane", "HEAD")
+            .await
+            .unwrap();
+        std::fs::write(lane.join("a.txt"), "committed\n").unwrap();
+        gitops::run(&lane, &["add", "."], None).await.unwrap();
+        gitops::run(
+            &lane,
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "-qm",
+                "worker",
+            ],
+            None,
+        )
+        .await
+        .unwrap();
+        let dir = f.root.join("patches");
+        let lanes = vec![
+            (
+                repo.to_string_lossy().into_owned(),
+                lane.to_string_lossy().into_owned(),
+                "lumen/resume-lane".to_string(),
+            ),
+            (
+                repo.to_string_lossy().into_owned(),
+                f.root.join("gone").to_string_lossy().into_owned(),
+                "lumen/gone".to_string(),
+            ),
+        ];
+        let starts = HashMap::from([("lumen/resume-lane".to_string(), start.clone())]);
+        let saved = save_lane_patches(&dir, 7, &lanes, &starts, &start)
+            .await
+            .unwrap();
+        assert!(saved.saved);
+        assert_eq!(saved.missing, vec!["lumen/gone"]);
+        let patch = std::fs::read_to_string(dir.join("7-lumen-resume-lane.patch")).unwrap();
+        assert!(patch.contains("+committed"), "{patch}");
     }
 
     #[test]
@@ -3422,6 +3504,7 @@ pub fn recover(core: &Core) {
         }
         if !st.resumable {
             let lanes = std::mem::take(&mut st.lanes);
+            st.lane_starts.clear();
             tokio::spawn(async move {
                 for (top, path, branch) in lanes {
                     gitops::remove_lane(Path::new(&top), Path::new(&path), &branch).await;
@@ -3754,6 +3837,49 @@ pub fn orchestra_cancel(
 
 /// Resume a run interrupted by a restart: completed subtasks keep their results,
 /// interrupted ones are verified stopped and rerun from a clean lane.
+struct SavedLanes {
+    saved: bool,
+    /// Branches whose worktree folder is gone: the branch itself is kept, not deleted.
+    missing: Vec<String>,
+}
+
+/// Saves every interrupted lane's edits before a resume removes the worktrees. Each patch diffs
+/// from the lane's recorded start tree, so a worker's own commits are included. A lane whose
+/// folder is already gone is reported, and its branch is left in the repository.
+async fn save_lane_patches(
+    dir: &Path,
+    stamp: u128,
+    lanes: &[(String, String, String)],
+    starts: &HashMap<String, String>,
+    base: &str,
+) -> Result<SavedLanes, String> {
+    let mut saved = false;
+    let mut missing = vec![];
+    for (_, path, branch) in lanes {
+        if !Path::new(path).is_dir() {
+            missing.push(branch.clone());
+            continue;
+        }
+        let base = starts.get(branch).map(String::as_str).unwrap_or(base);
+        match gitops::lane_patch(Path::new(path), base).await {
+            Ok(patch) if patch.trim().is_empty() => {}
+            Ok(patch) => {
+                let file = dir.join(format!("{stamp}-{}.patch", branch.replace('/', "-")));
+                std::fs::create_dir_all(dir)
+                    .and_then(|()| std::fs::write(&file, patch))
+                    .map_err(|e| e.to_string())?;
+                saved = true;
+            }
+            Err(e) => {
+                return Err(format!(
+                    "The partial edits of the interrupted subtasks could not be saved, so Lumen did not resume: {e}"
+                ))
+            }
+        }
+    }
+    Ok(SavedLanes { saved, missing })
+}
+
 #[crate::command]
 pub async fn orchestra_resume(
     app: crate::host::EventHub,
@@ -3789,46 +3915,45 @@ pub async fn orchestra_resume(
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis());
-    for (_, path, branch) in &st.lanes {
-        if !Path::new(path).is_dir() {
+    let fallback = if st.base.is_empty() {
+        "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+    } else {
+        st.base.as_str()
+    };
+    let saved = save_lane_patches(&dir, stamp, &st.lanes, &st.lane_starts, fallback).await?;
+    let mut notes = vec![];
+    if saved.saved {
+        notes.push(format!(
+            "Partial edits of the interrupted subtasks were saved in {}.",
+            dir.display()
+        ));
+    }
+    if !saved.missing.is_empty() {
+        notes.push(format!(
+            "The worktrees of {} are gone; their branches were kept.",
+            saved.missing.join(", ")
+        ));
+    }
+    let missing = saved.missing;
+    for (top, path, branch) in std::mem::take(&mut st.lanes) {
+        if missing.contains(&branch) {
             continue;
         }
-        // A lane of a repository without a commit yet has no HEAD: its edits are all new.
-        let base = match gitops::run(
-            Path::new(path),
-            &["rev-parse", "--verify", "-q", "HEAD"],
-            None,
-        )
-        .await
-        {
-            Ok(_) => "HEAD",
-            Err(_) => "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
-        };
-        let saved = match gitops::lane_patch(Path::new(path), base).await {
-            Ok(patch) if patch.trim().is_empty() => Ok(()),
-            Ok(patch) => {
-                let file = dir.join(format!("{stamp}-{}.patch", branch.replace('/', "-")));
-                std::fs::create_dir_all(&dir)
-                    .and_then(|()| std::fs::write(&file, patch))
-                    .map_err(|e| e.to_string())
-            }
-            Err(e) => Err(e),
-        };
-        if let Err(e) = saved {
-            return Err(format!("The partial edits of the interrupted subtasks could not be saved, so Lumen did not resume: {e}"));
-        }
-    }
-    for (top, path, branch) in std::mem::take(&mut st.lanes) {
         gitops::remove_lane(Path::new(&top), Path::new(&path), &branch).await;
     }
+    st.lane_starts.clear();
     for t in st.subtasks.iter_mut().filter(|t| t.status == "interrupted") {
         t.status = "pending".into();
     }
     st.resumable = false;
-    st.notice.clear();
+    st.notice = notes.join(" ");
+    // Persist the arbitration before starting: if the spawn fails, the card must not keep
+    // lines for worktrees that are already gone.
+    st.stage = "resumed".into();
+    save_state(&app, &core, &id, &mut m, &st)?;
     let run = st.clone();
     let user = user_message("Resume the interrupted Orchestra run.".into());
-    turns::spawn_turn(
+    if let Err(e) = turns::spawn_turn(
         app.clone(),
         core.inner().clone(),
         id.clone(),
@@ -3838,10 +3963,15 @@ pub async fn orchestra_resume(
             (out, r)
         },
     )
-    .await?;
-    // The old card hands over to the resumed run in the new message.
-    st.stage = "resumed".into();
-    save_state(&app, &core, &id, &mut m, &st)
+    .await
+    {
+        st.stage = "interrupted".into();
+        st.resumable = true;
+        st.notice = format!("{} Resume did not start: {e}", st.notice);
+        let _ = save_state(&app, &core, &id, &mut m, &st);
+        return Err(e);
+    }
+    Ok(())
 }
 
 /// After a failed integration: keep the branches for manual merging, or discard them.
@@ -3883,6 +4013,8 @@ pub async fn orchestra_lanes(
         for (top, path, branch) in &st.lanes {
             gitops::remove_lane(Path::new(top), Path::new(path), branch).await;
         }
+        st.lanes.clear();
+        st.lane_starts.clear();
     } else {
         // The branches stay; only the temporary worktree folders go.
         for (top, path, _) in &st.lanes {

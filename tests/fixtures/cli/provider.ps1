@@ -28,6 +28,13 @@ if (!$PromptText) {
                 Start-Sleep -Seconds 30
                 exit 0
             }
+            if ($promptText.Contains('CLAUDE_STALE_RESULT_FIXTURE')) {
+                # A resumed session closing queued work can send a result with text, still
+                # before the echo of this request: zero turns means it is not this answer.
+                Emit @{type='system';subtype='task_notification';session_id=$env:LUMEN_FIXTURE_SESSION;status='stopped'}
+                Emit @{type='system';subtype='init';session_id=$env:LUMEN_FIXTURE_SESSION}
+                Emit @{type='result';subtype='success';session_id=$env:LUMEN_FIXTURE_SESSION;is_error=$false;num_turns=0;result='STALE_QUEUED_ANSWER'}
+            }
             Emit @{type='system';subtype='init';session_id=$env:LUMEN_FIXTURE_SESSION}
             Emit @{type='rate_limit_event';rate_limit_info=@{unifiedWindows=@{five_hour=@{utilization=0.20;resetsAt=[DateTimeOffset]::UtcNow.AddHours(1).ToUnixTimeSeconds()};seven_day=@{utilization=0.90;resetsAt=[DateTimeOffset]::UtcNow.AddMinutes(15).ToUnixTimeSeconds()}}}}
             # --replay-user-messages: the CLI echoes the prompt, with its uuid, when it starts it.
@@ -53,6 +60,12 @@ if ($Provider -eq 'claude' -and $promptText.Contains('CLAUDE_SPEND_FIXTURE')) {
     Emit @{type='result';is_error=$true;result='You have hit your monthly spend limit. Switch to another model.'}
     exit 0
 }
+if ($Provider -eq 'gpt' -and $AppServer -and $promptText.Contains('WILL_RETRY_FIXTURE')) {
+    Emit @{method='error';params=@{error=@{message='Reconnecting to the model';willRetry=$true}}}
+    Emit @{method='item/completed';params=@{threadId='fixture-thread';turnId='fixture-turn';item=@{id='retry-answer';type='agentMessage';text='RETRY_RECOVERED <!-- lumen-autopilot: done -->'}}}
+    Emit @{method='turn/completed';params=@{threadId='fixture-thread';turnId='fixture-turn';turn=@{id='fixture-turn';status='completed'}}}
+    exit 0
+}
 if ($Provider -eq 'gpt' -and $AppServer -and $promptText.Contains('CODEX_SUBAGENT_FIXTURE')) {
     Emit @{id='child-permission';method='item/fileChange/requestApproval';params=@{threadId='child-thread';turnId='child-turn';itemId='child-file'}}
     $answer = [Console]::In.ReadLine() | ConvertFrom-Json
@@ -67,6 +80,11 @@ if ($Provider -eq 'claude' -and $promptText.Contains('CLAUDE_NO_REPLAY_FIXTURE')
     # A CLI that does not echo the prompt: its answer still ends the turn.
     Emit @{type='result';subtype='success';session_id=$env:LUMEN_FIXTURE_SESSION;is_error=$false;num_turns=1;result='NO_REPLAY_ANSWERED <!-- lumen-autopilot: done -->'}
     Start-Sleep -Seconds 30
+    exit 0
+}
+if ($Provider -eq 'claude' -and $promptText.Contains('CLAUDE_STALE_RESULT_FIXTURE')) {
+    Emit @{type='assistant';session_id=$env:LUMEN_FIXTURE_SESSION;message=@{role='assistant';content=@(@{type='text';text='STALE_RESULT_ANSWERED'})}}
+    Emit @{type='result';subtype='success';session_id=$env:LUMEN_FIXTURE_SESSION;is_error=$false;num_turns=1;result='STALE_RESULT_ANSWERED <!-- lumen-autopilot: done -->'}
     exit 0
 }
 if ($Provider -eq 'claude' -and $promptText.Contains('CLAUDE_STALE_TASK_FIXTURE')) {
@@ -372,6 +390,35 @@ if ($promptText.Contains('OBS_TOOL_FIXTURE') -and $Provider -eq 'claude') {
     Start-Sleep -Seconds 2
     Emit @{type='user';message=@{content=@(@{type='tool_result';tool_use_id='observed-tool';content='Offline result.'})}}
     Emit @{type='result';is_error=$false;result='The offline tool returned.'}
+    exit 0
+}
+if ($promptText.Contains('QUESTION_SEQUENCE_FIXTURE')) {
+    # Six multiple-choice questions in a row: the UI bug only appears after the second or third.
+    for ($i = 1; $i -le 6; $i++) {
+        $question = "Question $i of 6?"
+        if ($Provider -eq 'claude') {
+            $id = "sequence-question-$i"
+            Emit @{type='control_request';request_id=$id;request=@{subtype='can_use_tool';tool_name='AskUserQuestion';input=@{questions=@(@{question=$question;header="Step $i";multiSelect=$false;options=@(@{label='Option A';description='First option'},@{label='Option B';description='Second option'})})}}}
+            $answer = [Console]::In.ReadLine() | ConvertFrom-Json
+            $given = $answer.response.response.updatedInput.answers.PSObject.Properties[$question].Value
+            if ($given -ne 'Option A') { throw "Expected answer $i through Claude stdin" }
+        } else {
+            $id = "sequence-question-$i"
+            $key = "step$i"
+            Emit @{id=$id;method='item/tool/requestUserInput';params=@{threadId='fixture-thread';turnId='fixture-turn';itemId="sequence-item-$i";isBlocking=$true;questions=@(@{id=$key;header="Step $i";question=$question;options=@(@{label='Option A';description='First option'},@{label='Option B';description='Second option'})})}}
+            $answer = [Console]::In.ReadLine() | ConvertFrom-Json
+            $given = $answer.result.answers.PSObject.Properties[$key].Value.answers[0]
+            if ($given -ne 'Option A') { throw "Expected answer $i through Codex stdin" }
+        }
+    }
+    Set-Content -LiteralPath (Join-Path (Get-Location).Path 'answer-sequence.txt') -Value 'six'
+    if ($Provider -eq 'claude') {
+        Emit @{type='assistant';message=@{content=@(@{type='text';text='SEQUENCE_ANSWERED'})}}
+        Emit @{type='result';is_error=$false;result='SEQUENCE_ANSWERED'}
+    } else {
+        Emit @{method='item/completed';params=@{threadId='fixture-thread';turnId='fixture-turn';item=@{id='sequence-answer';type='agentMessage';text='SEQUENCE_ANSWERED'}}}
+        Emit @{method='turn/completed';params=@{threadId='fixture-thread';turnId='fixture-turn';turn=@{id='fixture-turn';status='completed'}}}
+    }
     exit 0
 }
 if ($promptText.Contains('QUESTION_FIXTURE')) {

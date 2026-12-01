@@ -36,6 +36,7 @@ async fn daemon_call(
                 "previous": update::previous(&bridge),
                 "installable": update::installable(),
                 "problem": app.state::<update::Updates>().problem(),
+                "kept": app.state::<update::Updates>().kept(),
             }))
         }
         "update_check" => return update::check(&app).await.map(|found| json!(found)),
@@ -485,8 +486,10 @@ fn main() {
             // A Go back finishes here, before the service opens the database.
             // A failure leaves the current database in place; the app says so instead of a log
             // line nobody sees.
-            if let Err(e) = update::settle(&root) {
-                app.state::<update::Updates>().report(e);
+            match update::settle(&root) {
+                Ok(Some(kept)) => app.state::<update::Updates>().remember_kept(kept),
+                Ok(None) => {}
+                Err(e) => app.state::<update::Updates>().report(e),
             }
             let bridge = Arc::new(Bridge::new(root, resources, daemon)?);
             app.manage(bridge.clone());

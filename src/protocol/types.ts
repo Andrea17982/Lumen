@@ -159,6 +159,8 @@ export interface UpdateStatus {
   installable: boolean;
   /** A Go back that could not finish at startup; the current data was kept. */
   problem: string | null;
+  /** Files a completed Go back moved aside: the newer data, kept for recovery. */
+  kept?: string[] | null;
 }
 
 /** `repair`: what Repair Lumen checked and fixed. */

@@ -76,6 +76,7 @@ export const it: Catalog = {
     updateNow: 'Aggiorna',
     later: 'Più tardi',
     goBackFailed: (reason) => `Lumen non ha potuto completare il ritorno alla versione precedente e ha mantenuto i dati attuali: ${reason}`,
+    kept: (folder: string) => `I dati più recenti di prima del ritorno sono conservati in ${folder}. Non vengono uniti alle conversazioni attuali.`,
   },
   maintenance: {
     updates: 'Aggiornamenti',
@@ -90,7 +91,7 @@ export const it: Catalog = {
     updateHelp: 'Lumen cerca nuove versioni all’avvio e ne scarica una solo quando lo scegli tu. Ogni aggiornamento è firmato e verificato prima dell’installazione.',
     goBack: (version) => `Torna alla ${version}`,
     goBackTitle: (version) => `Tornare a Lumen ${version}?`,
-    goBackBody: 'Lumen reinstalla la versione firmata precedente. Se quella non può leggere i dati attuali, Lumen ripristina la copia fatta prima dell’aggiornamento e conserva quella più recente tra i backup.',
+    goBackBody: 'Lumen reinstalla la versione firmata precedente. Se quella non può leggere i dati attuali, Lumen ripristina la copia fatta prima dell’aggiornamento e conserva il database più recente nella cartella backups/kept. Le conversazioni più recenti non vengono unite.',
     repair: 'Ripara Lumen',
     repairHelp: 'Controlla il servizio, il database, le conversazioni interrotte, ogni agente e le cartelle dei task rimaste. Lumen sistema ciò che è sicuro e chiede prima di rimuovere qualcosa.',
     repairing: 'Riparazione in corso…',
@@ -242,6 +243,7 @@ export const it: Catalog = {
     rewindConfirm: 'Torna indietro',
     compact: 'Continua in una nuova conversazione',
     compactHelp: 'Lumen apre una nuova conversazione con l’obiettivo, le decisioni e le modifiche fatte finora.',
+    compacted: (title: string) => `La conversazione continua in "${title}".`,
   },
   quota: {
     stopped: (provider) => `${provider} ha esaurito la quota.`,
@@ -633,6 +635,7 @@ export const it: Catalog = {
     discardPr: (url: string) => `La pull request ${url} resta aperta su GitHub e Lumen smette di seguirla.`,
     pr: 'Pull request',
     watching: 'Lumen la controlla ogni minuto e corregge verifiche fallite e modifiche richieste. La unisce solo quando scegli Unisci.',
+    wait: 'Attendi la fine del turno in corso.',
     stopWatching: 'Smetti di controllare',
     ready: 'Pronta per il merge',
     merge: 'Unisci',

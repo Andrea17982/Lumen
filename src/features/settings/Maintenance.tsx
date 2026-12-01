@@ -214,7 +214,7 @@ function Repair() {
         onConfirm={() => {
           const task = removing;
           if (!task) return;
-          sync.call('repair_remove_task', { path: task.path }).then(
+          sync.call('repair_remove_task', { path: task.path, confirm: true }).then(
             () => setReport((r) => (r ? { ...r, tasks: r.tasks.filter((x) => x.path !== task.path) } : r)),
             (e) => setError(t.maintenance.failed(String(e))),
           );
