@@ -205,6 +205,12 @@ async function prompt(v) {
   if (!resumed) state.mode = prompt;
   state.turns++;
   save(state);
+  update({
+    sessionUpdate: 'usage_update',
+    used: 1234,
+    size: 1000000,
+    cost: { amount: 0, currency: 'USD' },
+  });
   const mode = state.mode;
   if (mode.includes('OPENCODE_SLOW_FIXTURE')) {
     const child = spawn(process.execPath, ['-e', 'setTimeout(()=>{},60000)'], {
