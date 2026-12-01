@@ -43,7 +43,7 @@ pub fn filter(command: &str, stdout: &str, stderr: &str, success: bool) -> Optio
     let mut out = vec![];
     let mut seen = HashSet::new();
     for (i, line) in lines.iter().enumerate() {
-        if keep[i] && seen.insert(*line) {
+        if keep[i] && (crate::context::is_signal(line) || seen.insert(*line)) {
             out.push(*line);
         }
     }
