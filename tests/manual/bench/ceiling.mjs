@@ -4,6 +4,7 @@
 import { copyFile, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 
 const ROOT = path.resolve('.');
 const OUT = path.join(ROOT, 'notes', 'bench-results');
@@ -98,6 +99,45 @@ function codexOrigin(name) {
   return 'other_tool';
 }
 
+function opencodeOrigin(name) {
+  if (!name) return 'other_tool';
+  if (name.includes('lumen_graph')) return 'graph';
+  if (['read', 'Read'].includes(name)) return 'read';
+  if (['bash', 'shell', 'exec', 'Bash'].includes(name)) return 'bash';
+  if (['grep', 'glob', 'find', 'list'].includes(name)) return 'search';
+  if (['edit', 'write', 'patch', 'multiedit'].includes(name)) return 'edit';
+  return 'other_tool';
+}
+
+async function parseOpenCodeDb(dbPath, origins) {
+  const db = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    for (const row of db.prepare('SELECT data FROM part').all()) {
+      let part;
+      try {
+        part = JSON.parse(row.data);
+      } catch {
+        continue;
+      }
+      if (part.type === 'tool') {
+        add(origins, 'tool_args', sizeOf(part.state?.input));
+        add(origins, opencodeOrigin(part.tool), sizeOf(part.state?.output));
+      } else if (part.type === 'text') add(origins, 'assistant_text', sizeOf(part.text));
+      else if (part.type === 'reasoning') add(origins, 'thinking', sizeOf(part.text));
+      else if (part.type === 'file') add(origins, 'attachments', sizeOf(part));
+      else if (part.type === 'patch') add(origins, 'edit', sizeOf(part));
+    }
+    for (const row of db.prepare("SELECT data FROM message WHERE json_extract(data,'$.role')='user'").all()) {
+      try {
+        const message = JSON.parse(row.data);
+        add(origins, 'user', sizeOf(message.content ?? message.text));
+      } catch {}
+    }
+  } finally {
+    db.close();
+  }
+}
+
 async function parseCodex(file, origins) {
   const text = await readFile(file, 'utf8');
   const calls = new Map();
@@ -179,7 +219,31 @@ async function main() {
   }
 
   if (provider === 'all' || provider === 'opencode') {
-    report.push('## OpenCode', '', 'OpenCode stores sessions in `opencode.db` (SQLite). The ceiling parser for it is not implemented yet; its tool-result share is measured from the Lumen probe or the bench corpus, and the gap is declared in the WP0 report.', '');
+    const source = path.join(os.homedir(), '.local', 'share', 'opencode', 'opencode.db');
+    const copy = path.join(TMP, 'opencode.db');
+    let sessions = 0;
+    try {
+      await copyFile(source, copy);
+      await copyFile(`${source}-wal`, `${copy}-wal`).catch(() => {});
+      await copyFile(`${source}-shm`, `${copy}-shm`).catch(() => {});
+      const probe = new DatabaseSync(copy, { readOnly: true });
+      try {
+        sessions = probe.prepare('SELECT count(*) c FROM session').get().c;
+      } finally {
+        probe.close();
+      }
+      const origins = new Map();
+      await parseOpenCodeDb(copy, origins);
+      sources.push({ provider: 'opencode', sessions });
+      report.push('## OpenCode', '', shareTable(origins, sessions));
+    } catch (error) {
+      report.push(
+        '## OpenCode',
+        '',
+        `The OpenCode store could not be read: ${error.message ?? error}. The gap is declared.`,
+        '',
+      );
+    }
   }
 
   report.push('## Sources', '', JSON.stringify(sources, null, 2), '', '## Reading the result', '', 'A reduction on an origin cannot exceed its share. The ceiling of an option is its origin share multiplied by the maximum plausible reduction of that origin; cache weights are applied in the decision report, not here.', '');
