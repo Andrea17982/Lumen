@@ -265,7 +265,7 @@ fn auth(r: reqwest::RequestBuilder, p: &Provider, key: &str) -> reqwest::Request
         Provider::Openaiapi => r.bearer_auth(key),
         Provider::Anthropicapi => r
             .header("x-api-key", key)
-            .header("anthropic-version", "2023-06-01"),
+            .header("anthropic-version", "2026-10-21"),
         Provider::Googleapi => r.header("x-goog-api-key", key),
         _ => unreachable!(),
     }
@@ -456,6 +456,12 @@ impl<'a> Client<'a> {
                 )
                 .map_err(|_| "Cannot record API usage")?;
             emit(activity(actual, "reported"));
+        }
+        if let Some(cache) = turn.cache {
+            emit(Activity {
+                kind: "cache".into(),
+                text: json!({"read": cache.read, "write": cache.write}).to_string(),
+            });
         }
         Ok((response, turn))
     }
