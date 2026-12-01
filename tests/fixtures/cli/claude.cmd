@@ -12,6 +12,8 @@ if "%~1"=="" goto run
 if "%~1"=="--session-id" set LUMEN_FIXTURE_SESSION=%~2
 if "%~1"=="--resume" set LUMEN_FIXTURE_SESSION=%~2
 if "%~1"=="--resume" set LUMEN_FIXTURE_RESUME=true
+if "%~1"=="--mcp-config" set LUMEN_FIXTURE_MCP_CONFIG=%~2
+if defined LUMEN_FIXTURE_CONTEXT_LOG if "%~1"=="--mcp-config" if exist "%~2" type "%~2">>"%LUMEN_FIXTURE_CONTEXT_LOG%.mcp"
 shift
 goto sessionargs
 :run

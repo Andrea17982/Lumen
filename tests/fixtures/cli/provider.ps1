@@ -47,6 +47,14 @@ if (!$PromptText) {
 if ($Provider -eq 'claude' -and $promptText.Contains('PROMPT_BUDGET_FIXTURE')) {
     Add-Content -LiteralPath (Join-Path $env:CLAUDE_CONFIG_DIR 'context-payloads.jsonl') -Value (ConvertTo-Json -Compress -Depth 4 @{prompt=$promptText;workspace=(Get-Location).Path;resume=$env:LUMEN_FIXTURE_RESUME}) -Encoding utf8
 }
+if ($env:LUMEN_FIXTURE_CONTEXT_LOG) {
+    try {
+        $mcp = $env:LUMEN_FIXTURE_MCP_CONFIG
+        $mcpJson = if ($mcp -and (Test-Path -LiteralPath $mcp)) { Get-Content -LiteralPath $mcp -Raw } else { '' }
+        $record = @{ provider=$Provider; kind='prompt'; prompt=$promptText; workspace=(Get-Location).Path; resume=$env:LUMEN_FIXTURE_RESUME; mcpConfig=$mcpJson }
+        Add-Content -LiteralPath $env:LUMEN_FIXTURE_CONTEXT_LOG -Value (ConvertTo-Json -Compress -Depth 6 $record) -Encoding utf8
+    } catch {}
+}
 if ($Provider -eq 'claude' -and $promptText.Contains('CLAUDE_SUBAGENT_FIXTURE')) {
     Emit @{type='control_request';request_id='child-permission';request=@{subtype='can_use_tool';agent_id='worker';tool_name='Write';input=@{file_path='child.txt'}}}
     $answer = [Console]::In.ReadLine() | ConvertFrom-Json

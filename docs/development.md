@@ -49,6 +49,7 @@ The scripts in `tests/manual/` are opt-in and never run in CI. Their output goes
 | --- | --- |
 | `protocol-probe.mjs` | Metadata from installed CLIs only: no prompt, login or inference |
 | `live-routine-recognition.mjs` | Real Claude inference. Run only with an authorized budget |
+| `bench/run.mjs` | Opt-in efficiency benchmark: hidden tasks, native vs Lumen, resumable campaign state; reads copies only |
 | `transcript-5k.mjs` | Opens the app on 5,000 messages for screen reader checks |
 
 Use synthetic data. Any test that contacts a real provider must be deliberate and budgeted.
