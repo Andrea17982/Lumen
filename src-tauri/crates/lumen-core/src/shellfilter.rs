@@ -30,7 +30,7 @@ pub fn filter(command: &str, stdout: &str, stderr: &str, success: bool) -> Optio
     let mut keep = vec![false; lines.len()];
     for (i, line) in lines.iter().enumerate() {
         if crate::context::is_signal(line) {
-            let end = (i + 10).min(lines.len());
+            let end = (i + 40).min(lines.len());
             keep[i.saturating_sub(2)..end].fill(true);
         }
     }
@@ -59,7 +59,7 @@ pub fn filter(command: &str, stdout: &str, stderr: &str, success: bool) -> Optio
 
 fn allowlisted(command: &str) -> bool {
     let command = command.trim();
-    if command.is_empty() || command.chars().any(|c| "|&;<>`$\"'(){}".contains(c)) {
+    if command.is_empty() || command.chars().any(|c| "|&;<>`$\"'(){}%!^\n\r".contains(c)) {
         return false;
     }
     let words: Vec<&str> = command.split_whitespace().collect();
