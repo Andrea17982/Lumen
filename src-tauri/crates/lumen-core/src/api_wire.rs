@@ -10,7 +10,19 @@ pub struct Turn {
     pub text: String,
     pub calls: Vec<Call>,
     pub usage: Option<(u64, u64)>,
+    /// Prompt-cache accounting when the provider reports it; never invented.
+    pub cache: Option<CacheUsage>,
     pub error: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CacheUsage {
+    /// Tokens served from cache. For Anthropic these are additional to the provider's raw
+    /// `input_tokens`; `turn.usage` is the total and already includes them. For OpenAI
+    /// `cached_tokens` is a subset of `input_tokens`. Consumers that price the split must
+    /// subtract it from the provider's total input.
+    pub read: u64,
+    pub write: u64,
 }
 pub fn initial(p: &Provider, prompt: &str) -> Vec<Value> {
     vec![if *p == Provider::Googleapi {
@@ -41,6 +53,11 @@ pub fn request(
         ),
         _ => return Err("Not an API provider".into()),
     };
+    if *p == Provider::Anthropicapi && !tools.is_empty() && history.len() > 1 {
+        // A tool loop can reuse the prefix on its next request. A first request may be the
+        // whole answer, so it would only pay the cache-write premium.
+        body["cache_control"] = json!({"type": "ephemeral"});
+    }
     if tools.is_empty() {
         body.as_object_mut().unwrap().remove("tools");
     }
@@ -61,6 +78,7 @@ pub fn response(p: &Provider, v: &Value) -> Result<Turn, String> {
         text: String::new(),
         calls: vec![],
         usage: None,
+        cache: None,
         error: None,
     };
     match p {
@@ -96,6 +114,14 @@ pub fn response(p: &Provider, v: &Value) -> Result<Turn, String> {
             ) {
                 turn.usage = Some((i, o))
             }
+            let cached = v["usage"]["input_tokens_details"]["cached_tokens"].as_u64();
+            let written = v["usage"]["input_tokens_details"]["cache_write_tokens"].as_u64();
+            if cached.is_some() || written.is_some() {
+                turn.cache = Some(CacheUsage {
+                    read: cached.unwrap_or(0),
+                    write: written.unwrap_or(0),
+                });
+            }
             if v["status"] != "completed" {
                 turn.error =
                     Some("OpenAI response did not complete; partial output retained".into())
@@ -128,6 +154,14 @@ pub fn response(p: &Provider, v: &Value) -> Result<Turn, String> {
                         ),
                     o,
                 ))
+            }
+            let read = v["usage"]["cache_read_input_tokens"].as_u64();
+            let written = v["usage"]["cache_creation_input_tokens"].as_u64();
+            if read.is_some() || written.is_some() {
+                turn.cache = Some(CacheUsage {
+                    read: read.unwrap_or(0),
+                    write: written.unwrap_or(0),
+                });
             }
             if v["stop_reason"] != "end_turn" && v["stop_reason"] != "tool_use" {
                 turn.error = Some(
@@ -166,6 +200,9 @@ pub fn response(p: &Provider, v: &Value) -> Result<Turn, String> {
                             .unwrap_or(0),
                     ),
                 ))
+            }
+            if let Some(read) = v["usageMetadata"]["cachedContentTokenCount"].as_u64() {
+                turn.cache = Some(CacheUsage { read, write: 0 });
             }
             if candidate["finishReason"] != "STOP" {
                 turn.error = Some(
@@ -286,6 +323,83 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn anthropic_requests_use_automatic_prompt_caching() {
+        let history = vec![
+            json!({"role":"user","content":"hello"}),
+            json!({"role":"user","content":"tool result"}),
+        ];
+        let tools = vec![json!({"name":"t","description":"d","inputSchema":{"type":"object"}})];
+        let (path, body) = request(
+            &Provider::Anthropicapi,
+            "claude-sonnet-5-5",
+            &history,
+            &tools,
+            64,
+        )
+        .unwrap();
+        assert_eq!(path, "messages");
+        assert_eq!(body["cache_control"], json!({"type":"ephemeral"}));
+        let first = vec![json!({"role":"user","content":"hello"})];
+        let (_, plain) = request(
+            &Provider::Anthropicapi,
+            "claude-sonnet-5-5",
+            &first,
+            &tools,
+            64,
+        )
+        .unwrap();
+        assert!(plain.get("cache_control").is_none());
+    }
+
+    #[test]
+    fn cache_usage_is_reported_when_the_provider_reports_it() {
+        let anthropic = response(
+            &Provider::Anthropicapi,
+            &json!({
+                "content": [],
+                "stop_reason": "end_turn",
+                "usage": {
+                    "input_tokens": 10,
+                    "output_tokens": 2,
+                    "cache_read_input_tokens": 100,
+                    "cache_creation_input_tokens": 20
+                }
+            }),
+        )
+        .unwrap();
+        assert_eq!(
+            anthropic.cache,
+            Some(CacheUsage {
+                read: 100,
+                write: 20
+            })
+        );
+        let openai = response(
+            &Provider::Openaiapi,
+            &json!({
+                "status": "completed",
+                "output": [],
+                "usage": {
+                    "input_tokens": 12,
+                    "output_tokens": 2,
+                    "input_tokens_details": {"cached_tokens": 8, "cache_write_tokens": 3}
+                }
+            }),
+        )
+        .unwrap();
+        assert_eq!(openai.cache, Some(CacheUsage { read: 8, write: 3 }));
+        let google = response(
+            &Provider::Googleapi,
+            &json!({
+                "candidates": [{"content": {"parts": []}, "finishReason": "STOP"}],
+                "usageMetadata": {"promptTokenCount": 12, "candidatesTokenCount": 2, "cachedContentTokenCount": 9}
+            }),
+        )
+        .unwrap();
+        assert_eq!(google.cache, Some(CacheUsage { read: 9, write: 0 }));
+    }
+
     #[test]
     fn truncated_results_keep_text_and_fail_closed() {
         let t=response(&Provider::Openaiapi,&json!({"status":"incomplete","output":[{"type":"message","content":[{"text":"partial"}]}]})).unwrap();

@@ -1657,6 +1657,7 @@ impl ResumeReplayGuard {
                 | "window"
                 | "connector-status"
                 | "api-cost"
+                | "cache"
                 | "provider-cost"
         ) {
             self.work_observed = true;
@@ -3309,6 +3310,10 @@ mod resume_tests {
     fn quota_error_itself_is_not_observed_work() {
         let mut guard = super::ResumeReplayGuard::default();
         guard.observe(&crate::models::Activity {kind:"error".into(), text:"Your workspace is out of credits. Ask your workspace owner to refill in order to continue.".into()});
+        guard.observe(&crate::models::Activity {
+            kind: "cache".into(),
+            text: "{\"read\":10,\"write\":2}".into(),
+        });
         assert!(guard.before_work("", false));
         guard.observe(&crate::models::Activity {
             kind: "tool".into(),

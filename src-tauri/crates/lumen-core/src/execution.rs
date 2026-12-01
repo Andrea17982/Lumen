@@ -117,6 +117,10 @@ pub struct Snapshot {
     timings: Vec<(String, u64)>,
     #[serde(skip_serializing_if = "Option::is_none")]
     code_mode: Option<CodeMetrics>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cache_read: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cache_write: Option<u64>,
 }
 pub struct Trace {
     snapshot: Snapshot,
@@ -148,6 +152,8 @@ impl Trace {
                 timeline: vec![("catalog".into(), at)],
                 timings: vec![("catalog".into(), 0)],
                 code_mode: None,
+                cache_read: None,
+                cache_write: None,
             },
             tools: HashSet::new(),
             questions: HashSet::new(),
@@ -196,6 +202,31 @@ impl Trace {
                 .code_mode
                 .get_or_insert_with(CodeMetrics::default)
                 .escalated = true;
+        }
+        if event.kind == "cache" {
+            let Ok(value) = serde_json::from_str::<serde_json::Value>(&event.text) else {
+                return false;
+            };
+            if let Some(read) = value["read"].as_u64() {
+                self.snapshot.cache_read =
+                    Some(self.snapshot.cache_read.unwrap_or(0).saturating_add(read));
+            }
+            if let Some(write) = value["write"].as_u64() {
+                self.snapshot.cache_write =
+                    Some(self.snapshot.cache_write.unwrap_or(0).saturating_add(write));
+            }
+            return false;
+        }
+        if event.kind == "native-usage" {
+            let Ok(value) = serde_json::from_str::<serde_json::Value>(&event.text) else {
+                return false;
+            };
+            if let Some(read) = value["cachedTokens"].as_u64() {
+                self.snapshot.cache_read = Some(read);
+            }
+            if let Some(write) = value["cacheWriteTokens"].as_u64() {
+                self.snapshot.cache_write = Some(write);
+            }
         }
         if event.kind == "latency" {
             let Ok(value) = serde_json::from_str::<serde_json::Value>(&event.text) else {
@@ -422,6 +453,20 @@ mod tests {
         assert_eq!(code["bytesWithheld"], 23);
         assert_eq!(code["fallback"], true);
     }
+    #[test]
+    fn cache_usage_is_visible_without_prompt_content() {
+        let mut trace = Trace::new("anthropic");
+        trace.observe(&event(
+            "cache",
+            r#"{"read":100,"write":20,"prompt":"private","tool":"private"}"#,
+        ));
+        trace.observe(&event("cache", r#"{"read":50,"write":5}"#));
+        let value: serde_json::Value = serde_json::from_str(&trace.activity().text).unwrap();
+        assert_eq!(value["cacheRead"], 150);
+        assert_eq!(value["cacheWrite"], 25);
+        assert!(!trace.activity().text.contains("private"));
+    }
+
     #[test]
     fn latency_is_monotonic_bounded_and_never_provider_output() {
         let mut t = Trace::new("test");

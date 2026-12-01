@@ -125,6 +125,33 @@ fn cost(c: &Config, input: u64, output: u64) -> Result<i64, String> {
         .ok_or("API cost overflow")?;
     i64::try_from((a + b).div_ceil(1_000_000)).map_err(|_| "API cost overflow".into())
 }
+
+/// Cache reads are 0.1x and writes 1.25x the base input rate (Anthropic's public
+/// multipliers; a conservative 0.1x also covers models billed at 0.05x).
+fn cached_cost(
+    c: &Config,
+    uncached: u64,
+    cache_read: u64,
+    cache_write: u64,
+    output: u64,
+) -> Result<i64, String> {
+    let base = money(c.input_per_million)? as u128;
+    let read_rate = base / 10;
+    let write_rate = base.saturating_mul(5) / 4;
+    let a = (uncached as u128)
+        .checked_mul(base)
+        .ok_or("API cost overflow")?;
+    let b = (cache_read as u128)
+        .checked_mul(read_rate)
+        .ok_or("API cost overflow")?;
+    let d = (cache_write as u128)
+        .checked_mul(write_rate)
+        .ok_or("API cost overflow")?;
+    let e = (output as u128)
+        .checked_mul(money(c.output_per_million)? as u128)
+        .ok_or("API cost overflow")?;
+    i64::try_from((a + b + d + e).div_ceil(1_000_000)).map_err(|_| "API cost overflow".into())
+}
 fn reserve(
     root: &Path,
     id: &str,
@@ -265,7 +292,7 @@ fn auth(r: reqwest::RequestBuilder, p: &Provider, key: &str) -> reqwest::Request
         Provider::Openaiapi => r.bearer_auth(key),
         Provider::Anthropicapi => r
             .header("x-api-key", key)
-            .header("anthropic-version", "2023-06-01"),
+            .header("anthropic-version", "2026-10-21"),
         Provider::Googleapi => r.header("x-goog-api-key", key),
         _ => unreachable!(),
     }
@@ -416,7 +443,12 @@ impl<'a> Client<'a> {
         if bytes.len() > 8 * 1024 * 1024 {
             return Err("API request exceeds 8 MB; compact the conversation".into());
         }
-        let bound = bytes.len() as u64 + 8192;
+        // A cache write costs 1.25x the base input rate; reserve at that ceiling only when
+        // this request actually carries the cache breakpoint.
+        let caching = self.account.provider == Provider::Anthropicapi
+            && history.len() > 1
+            && !tools.is_empty();
+        let bound = (bytes.len() as u64 + 8192) * if caching { 5 } else { 4 } / 4;
         let (request, c, reserved) = reserve(
             self.data,
             &self.account.id,
@@ -448,7 +480,22 @@ impl<'a> Client<'a> {
         let response = json_response(raw).await?;
         let turn = crate::api_wire::response(&self.account.provider, &response)?;
         if let Some((i, o)) = turn.usage {
-            let actual = cost(&c, i, o)?;
+            // Anthropic's cache multipliers are known; other providers are charged at the base
+            // input rate until their own cache rates are configured, so the ledger never
+            // under-estimates the budget.
+            let actual = if self.account.provider == Provider::Anthropicapi {
+                let read = turn.cache.map(|c| c.read).unwrap_or(0);
+                let write = turn.cache.map(|c| c.write).unwrap_or(0);
+                cached_cost(
+                    &c,
+                    i.saturating_sub(read).saturating_sub(write),
+                    read,
+                    write,
+                    o,
+                )?
+            } else {
+                cost(&c, i, o)?
+            };
             db(self.data)?
                 .execute(
                     "UPDATE charges SET micros=?,status='reported' WHERE id=?",
@@ -456,6 +503,12 @@ impl<'a> Client<'a> {
                 )
                 .map_err(|_| "Cannot record API usage")?;
             emit(activity(actual, "reported"));
+        }
+        if let Some(cache) = turn.cache {
+            emit(Activity {
+                kind: "cache".into(),
+                text: json!({"read": cache.read, "write": cache.write}).to_string(),
+            });
         }
         Ok((response, turn))
     }
@@ -677,6 +730,21 @@ pub async fn execute(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cache_reads_are_cheaper_and_writes_cost_more_than_uncached_input() {
+        let c = Config {
+            input_per_million: 2.0,
+            output_per_million: 10.0,
+            ..Config::default()
+        };
+        let base = cost(&c, 1_000_000, 0).unwrap();
+        let read = cached_cost(&c, 0, 1_000_000, 0, 0).unwrap();
+        let write = cached_cost(&c, 0, 0, 1_000_000, 0).unwrap();
+        assert_eq!(base, 2_000_000);
+        assert_eq!(read, 200_000);
+        assert_eq!(write, 2_500_000);
+    }
     #[test]
     fn rlm_budget_reserves_only_the_bounded_output_and_requires_auto_consent() {
         let f = crate::test_support::Fixture::new();

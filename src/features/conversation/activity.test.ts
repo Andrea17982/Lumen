@@ -22,6 +22,7 @@ describe('activity', () => {
     expect(stepTitle({ kind: 'command', text: 'npm test\nmore output' }).detail).toBe('npm test');
     expect(roleOf('kind-from-the-future')).toBe('step');
     expect(roleOf('tool-start')).toBe('hidden');
+  expect(roleOf('cache')).toBe('hidden');
     expect(roleOf('interaction')).toBe('question');
     expect(roleOf('interaction-result')).toBe('hidden');
     expect(roleOf('orchestra')).toBe('later');
