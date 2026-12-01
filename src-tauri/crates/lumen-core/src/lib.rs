@@ -98,6 +98,7 @@ mod screens;
 mod settings;
 mod shared_http;
 mod shared_tools;
+mod shellfilter;
 mod signin;
 mod store;
 mod task_worktree;

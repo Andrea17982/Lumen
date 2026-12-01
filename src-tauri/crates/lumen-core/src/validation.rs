@@ -221,6 +221,22 @@ pub async fn run(
                     detail.extend(compact.chars().take(3600));
                 }
                 let mut output = format!("{}\nExit code: {exit}\n{}", check.command, result.output);
+                if result.ok {
+                    if let Some(filtered) =
+                        crate::shellfilter::filter(&check.command, &result.output, "", true)
+                    {
+                        if let Some(path) = crate::context::store_spill(root, &result.output) {
+                            output = format!(
+                                "{}\nExit code: {exit}\n{}\n[Lumen: {}→{} lines; original in {}]",
+                                check.command,
+                                filtered.text,
+                                filtered.lines_before,
+                                filtered.lines_after,
+                                path
+                            );
+                        }
+                    }
+                }
                 if result.truncated {
                     detail.push_str("\n[Some output exceeded the capture limit.]");
                 }
