@@ -208,10 +208,12 @@ impl Trace {
                 return false;
             };
             if let Some(read) = value["read"].as_u64() {
-                self.snapshot.cache_read = Some(read);
+                self.snapshot.cache_read =
+                    Some(self.snapshot.cache_read.unwrap_or(0).saturating_add(read));
             }
             if let Some(write) = value["write"].as_u64() {
-                self.snapshot.cache_write = Some(write);
+                self.snapshot.cache_write =
+                    Some(self.snapshot.cache_write.unwrap_or(0).saturating_add(write));
             }
             return false;
         }
@@ -458,9 +460,10 @@ mod tests {
             "cache",
             r#"{"read":100,"write":20,"prompt":"private","tool":"private"}"#,
         ));
+        trace.observe(&event("cache", r#"{"read":50,"write":5}"#));
         let value: serde_json::Value = serde_json::from_str(&trace.activity().text).unwrap();
-        assert_eq!(value["cacheRead"], 100);
-        assert_eq!(value["cacheWrite"], 20);
+        assert_eq!(value["cacheRead"], 150);
+        assert_eq!(value["cacheWrite"], 25);
         assert!(!trace.activity().text.contains("private"));
     }
 

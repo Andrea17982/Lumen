@@ -207,7 +207,9 @@ pub fn normalize(p: &Provider, v: &Value) -> Vec<Activity> {
                             + cached
                             + usage["cache_creation_input_tokens"].as_u64().unwrap_or(0),
                         "cachedTokens": cached,
-                        "cacheWriteTokens": usage["cache_creation_input_tokens"],
+                        "cacheWriteTokens": usage["cache_creation_input_tokens"]
+                            .as_u64()
+                            .unwrap_or(0),
                         "outputTokens": usage["output_tokens"],
                     })
                     .to_string(),

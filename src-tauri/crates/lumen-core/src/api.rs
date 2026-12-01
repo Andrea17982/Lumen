@@ -483,15 +483,22 @@ impl<'a> Client<'a> {
         let response = json_response(raw).await?;
         let turn = crate::api_wire::response(&self.account.provider, &response)?;
         if let Some((i, o)) = turn.usage {
-            let read = turn.cache.map(|c| c.read).unwrap_or(0);
-            let write = turn.cache.map(|c| c.write).unwrap_or(0);
-            let actual = cached_cost(
-                &c,
-                i.saturating_sub(read).saturating_sub(write),
-                read,
-                write,
-                o,
-            )?;
+            // Anthropic's cache multipliers are known; other providers are charged at the base
+            // input rate until their own cache rates are configured, so the ledger never
+            // under-estimates the budget.
+            let actual = if self.account.provider == Provider::Anthropicapi {
+                let read = turn.cache.map(|c| c.read).unwrap_or(0);
+                let write = turn.cache.map(|c| c.write).unwrap_or(0);
+                cached_cost(
+                    &c,
+                    i.saturating_sub(read).saturating_sub(write),
+                    read,
+                    write,
+                    o,
+                )?
+            } else {
+                cost(&c, i, o)?
+            };
             db(self.data)?
                 .execute(
                     "UPDATE charges SET micros=?,status='reported' WHERE id=?",

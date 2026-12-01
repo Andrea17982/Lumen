@@ -17,9 +17,10 @@ pub struct Turn {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CacheUsage {
-    /// Tokens served from cache. For Anthropic these are additional to `usage`; for
-    /// OpenAI `cached_tokens` is a subset of `input_tokens`. Consumers that price the
-    /// split must subtract it from the provider's total input.
+    /// Tokens served from cache. For Anthropic these are additional to the provider's raw
+    /// `input_tokens`; `turn.usage` is the total and already includes them. For OpenAI
+    /// `cached_tokens` is a subset of `input_tokens`. Consumers that price the split must
+    /// subtract it from the provider's total input.
     pub read: u64,
     pub write: u64,
 }
@@ -44,7 +45,7 @@ pub fn request(
         ),
         Provider::Anthropicapi => (
             "messages".into(),
-            json!({"model":model,"messages":history,"tools":tools.iter().map(|t|json!({"name":t["name"],"description":t["description"],"input_schema":t["inputSchema"]})).collect::<Vec<_>>(),"max_tokens":max,"cache_control":{"type":"ephemeral"}}),
+            json!({"model":model,"messages":history,"tools":tools.iter().map(|t|json!({"name":t["name"],"description":t["description"],"input_schema":t["inputSchema"]})).collect::<Vec<_>>(),"max_tokens":max}),
         ),
         Provider::Googleapi => (
             format!("models/{model}:generateContent"),
@@ -52,6 +53,11 @@ pub fn request(
         ),
         _ => return Err("Not an API provider".into()),
     };
+    if *p == Provider::Anthropicapi && !tools.is_empty() {
+        // A turn with tools can make a second request and reuse the prefix. A plain
+        // one-request reply would only pay the cache-write premium.
+        body["cache_control"] = json!({"type": "ephemeral"});
+    }
     if tools.is_empty() {
         body.as_object_mut().unwrap().remove("tools");
     }
@@ -320,7 +326,18 @@ mod tests {
     #[test]
     fn anthropic_requests_use_automatic_prompt_caching() {
         let history = vec![json!({"role":"user","content":"hello"})];
+        let tools = vec![json!({"name":"t","description":"d","inputSchema":{"type":"object"}})];
         let (path, body) = request(
+            &Provider::Anthropicapi,
+            "claude-sonnet-5-5",
+            &history,
+            &tools,
+            64,
+        )
+        .unwrap();
+        assert_eq!(path, "messages");
+        assert_eq!(body["cache_control"], json!({"type":"ephemeral"}));
+        let (_, plain) = request(
             &Provider::Anthropicapi,
             "claude-sonnet-5-5",
             &history,
@@ -328,8 +345,7 @@ mod tests {
             64,
         )
         .unwrap();
-        assert_eq!(path, "messages");
-        assert_eq!(body["cache_control"], json!({"type":"ephemeral"}));
+        assert!(plain.get("cache_control").is_none());
     }
 
     #[test]
