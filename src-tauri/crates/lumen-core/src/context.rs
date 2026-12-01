@@ -402,7 +402,7 @@ fn is_progress(line: &str) -> bool {
         || t.starts_with("npm http")
         || t.chars().filter(|c| "█▓▒░=#>-.|/\\".contains(*c)).count() * 2 > t.chars().count().max(1)
 }
-fn is_signal(line: &str) -> bool {
+pub(crate) fn is_signal(line: &str) -> bool {
     let l = line.to_lowercase();
     [
         "error",
@@ -496,6 +496,17 @@ pub fn spill(workspace: &Path, text: &str) -> (String, Option<String>) {
         return (text.into(), None);
     }
     (shown_text(text), Some(format!(".lumen/spill/{name}")))
+}
+
+/// Stores the full text in `.lumen/spill` even below the prompt-spill threshold and returns
+/// its workspace-relative path. The folder ignores itself.
+pub(crate) fn store_spill(workspace: &Path, text: &str) -> Option<String> {
+    let dir = workspace.join(".lumen").join("spill");
+    std::fs::create_dir_all(&dir).ok()?;
+    let _ = std::fs::write(workspace.join(".lumen").join(".gitignore"), "*\n");
+    let name = spill_name(text);
+    std::fs::write(dir.join(&name), text).ok()?;
+    Some(format!(".lumen/spill/{name}"))
 }
 
 /// Verification command: `verify: <cmd>` in LUMEN.md, otherwise detected from the project.

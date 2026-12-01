@@ -191,16 +191,21 @@ async fn command(input: &Invocation<'_>, text: &str) -> Result<String, String> {
     let stderr = child.stderr.take().ok_or("Missing command diagnostics")?;
     let run = async {
         let (out, err, status) = tokio::try_join!(output(stdout), output(stderr), child.wait())?;
-        let text = format!(
-            "Exit: {}\n{}\n{}",
-            status,
-            String::from_utf8_lossy(&out),
-            String::from_utf8_lossy(&err)
-        );
+        let out = String::from_utf8_lossy(&out).into_owned();
+        let err = String::from_utf8_lossy(&err).into_owned();
+        let full = format!("Exit: {}\n{}\n{}", status, out, err);
         if status.success() {
-            Ok(text)
+            if let Some(filtered) = crate::shellfilter::filter(text, &out, &err, true) {
+                if let Some(path) = crate::context::store_spill(input.workspace, &full) {
+                    return Ok(format!(
+                        "Exit: {}\n{}\n[Lumen: {}→{} lines; original in {}]",
+                        status, filtered.text, filtered.lines_before, filtered.lines_after, path
+                    ));
+                }
+            }
+            Ok(full)
         } else {
-            Err(text)
+            Err(full)
         }
     };
     let result = tokio::time::timeout(std::time::Duration::from_secs(120), run)
