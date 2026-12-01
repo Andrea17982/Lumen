@@ -52,6 +52,11 @@ test('a project is added from its folder and a new task starts in it', async ({ 
 });
 
 test('conversations are renamed, pinned, reordered, moved and deleted from the sidebar', async ({ page }) => {
+  // The site project is added by the previous test through the UI; this test also runs alone.
+  const workspaces = (await daemon.client.call('list_workspaces')) as { name: string }[];
+  if (!workspaces.some((w) => w.name === 'site')) {
+    await daemon.client.call('add_workspace', { name: 'site', folder: other });
+  }
   for (const _ of [1, 2, 3]) await daemon.client.call('create_session', { workspace: daemon.workspace });
   const [c, b, a] = (await sessions()).filter((x) => x.workspace.toLowerCase() === workspaceReal);
   await daemon.client.call('update_session', { id: a.id, title: 'Alpha', pinned: false });
@@ -82,12 +87,21 @@ test('conversations are renamed, pinned, reordered, moved and deleted from the s
   await page.reload();
   await expect(rows(page)).toHaveText([/Beta/, /Alpha renamed/, /Gamma/]);
 
-  // Move Gamma to the other project.
+  // Move Gamma to the other project: the conversation stays open and the project follows it.
+  await rows(page).filter({ hasText: 'Gamma' }).getByRole('button').first().click();
+  await expect(page.locator('main header h1')).toHaveText('Gamma');
   await rows(page).filter({ hasText: 'Gamma' }).getByRole('button', { name: 'More actions' }).click();
   await page.getByRole('menuitem', { name: 'Move to another project' }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Move' }).click();
-  await expect(rows(page).filter({ hasText: 'Gamma' })).toHaveCount(0);
+  // The open project follows the moved conversation, so it stays visible here.
+  await expect(page.getByRole('button', { name: /^Project: site/ })).toBeVisible();
+  await expect(rows(page).filter({ hasText: 'Gamma' })).toHaveCount(1);
   expect((await sessions()).find((x) => x.id === c.id)?.workspace.toLowerCase()).toBe(otherReal);
+  await expect(page.locator('main header h1')).toHaveText('Gamma');
+  // Back in the original project, Gamma is no longer part of its list.
+  await page.getByRole('button', { name: /^Project: site/ }).click();
+  await page.getByRole('menuitem', { name: 'Fixture' }).click();
+  await expect(rows(page).filter({ hasText: 'Gamma' })).toHaveCount(0);
 
   // Delete asks first.
   await rows(page).filter({ hasText: 'Alpha renamed' }).getByRole('button', { name: 'More actions' }).click();

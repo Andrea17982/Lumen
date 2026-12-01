@@ -27,6 +27,11 @@ export function WorktreeBar({ session }: { session: Session }) {
   const [configure, setConfigure] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const busy = isSessionActive(session.status);
+  // An action whose outcome was not confirmed blocks another one that changes the task.
+  const unconfirmed = useSyncState((st) => st.unconfirmed.some((u) => u.sessionId === session.id));
+  const publishingRef = useRef(false);
+  const discardingRef = useRef(false);
+  const [discarding, setDiscarding] = useState(false);
   // Reads overlap (a conversation change, the poll, the read after Merge): only the newest
   // one is shown, so an older reply cannot bring back a Merge that was withdrawn.
   const reads = useRef(0);
@@ -56,13 +61,30 @@ export function WorktreeBar({ session }: { session: Session }) {
   }, [sync, session.id, watching]);
   if (!status) return error && <p className={s.error} role="alert">{error}</p>;
   const undo = () => {
+    if (discardingRef.current) return;
+    if (busy || unconfirmed) {
+      setDiscard(false);
+      setError(t.worktree.wait);
+      return;
+    }
+    discardingRef.current = true;
+    setDiscarding(true);
     setError(null);
     sync.mutate('discard_task', { id: session.id }).then(
-      () => setStatus(null),
+      () => {
+        // A poll that started before the discard must not bring the bar back.
+        reads.current++;
+        setStatus(null);
+      },
       (e) => setError(visibleText(String(e))),
-    );
+    ).finally(() => {
+      discardingRef.current = false;
+      setDiscarding(false);
+    });
   };
   async function publish() {
+    if (publishingRef.current) return;
+    publishingRef.current = true;
     setPublishing(true);
     setConfigure(null);
     setError(null);
@@ -78,6 +100,7 @@ export function WorktreeBar({ session }: { session: Session }) {
     } catch (e) {
       setError(visibleText(String(e)));
     } finally {
+      publishingRef.current = false;
       setPublishing(false);
     }
   }
@@ -92,11 +115,11 @@ export function WorktreeBar({ session }: { session: Session }) {
       {status.pr ? (
         <PullRequest session={session} status={status} onChange={() => void load()} onStart={() => setError(null)} onError={(e) => setError(visibleText(String(e)))} />
       ) : (
-        <Button variant="secondary" isDisabled={busy || publishing} onPress={() => void publish()}>
+        <Button variant="secondary" isDisabled={busy || publishing || discarding || unconfirmed} onPress={() => void publish()}>
           {t.worktree.publish}
         </Button>
       )}
-      <Button variant="plain" isDisabled={busy || publishing} onPress={() => setDiscard(true)}>
+      <Button variant="plain" isDisabled={busy || publishing || discarding || unconfirmed} onPress={() => setDiscard(true)}>
         {t.worktree.discard}
       </Button>
       {error && (
@@ -124,6 +147,11 @@ function PullRequest({ session, status, onChange, onStart, onError }: { session:
   // Either way the bar reads the daemon again, so a withdrawn readiness hides Merge.
   const merge = () => {
     if (pressed.current) return;
+    if (busy || unconfirmed) {
+      setConfirm(false);
+      onError(t.worktree.wait);
+      return;
+    }
     pressed.current = true;
     setMerging(true);
     onStart();

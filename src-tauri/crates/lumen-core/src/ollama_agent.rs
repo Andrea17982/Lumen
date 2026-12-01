@@ -594,7 +594,8 @@ mod tests {
             if shared {
                 AccessMode::Autopilot
             } else {
-                AccessMode::ReadOnly
+                // Read only no longer reaches the web: this fixture reads a local page.
+                AccessMode::FileEdits
             },
         )
         .await;
@@ -683,7 +684,7 @@ mod tests {
                 }
             }));
         let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-        let events = fixture_turn(&fixture, &address, "finished", AccessMode::ReadOnly).await;
+        let events = fixture_turn(&fixture, &address, "finished", AccessMode::FileEdits).await;
         assert_eq!(
             events.iter().filter(|a| a.kind == "code-fallback").count(),
             1
@@ -742,7 +743,7 @@ mod tests {
                 }
             }));
         let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-        let events = fixture_turn(&fixture, &address, "finished", AccessMode::ReadOnly).await;
+        let events = fixture_turn(&fixture, &address, "finished", AccessMode::FileEdits).await;
         server.abort();
         events
     }

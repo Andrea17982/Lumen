@@ -102,6 +102,18 @@ pub fn tools() -> Value {
 fn mutable(name: &str) -> bool {
     matches!(name, "browser_click" | "browser_fill" | "browser_evaluate")
 }
+/// A tool that reaches the network: a read of a page, a search, or a navigation.
+fn egress(name: &str) -> bool {
+    matches!(
+        name,
+        "web_fetch"
+            | "web_search"
+            | "browser_navigate"
+            | "browser_click"
+            | "browser_fill"
+            | "browser_evaluate"
+    )
+}
 fn permitted(access: AccessMode, name: &str) -> Result<(), String> {
     if !tools()
         .as_array()
@@ -110,6 +122,12 @@ fn permitted(access: AccessMode, name: &str) -> Result<(), String> {
         .any(|t| t["name"] == name)
     {
         return Err(format!("Unknown Moli tool: {name}"));
+    }
+    if access == AccessMode::ReadOnly && egress(name) {
+        return Err(
+            "Read only does not access the web. Use Ask first to allow one request, or Autopilot."
+                .into(),
+        );
     }
     if mutable(name) && matches!(access, AccessMode::ReadOnly | AccessMode::FileEdits) {
         return Err("This permission mode does not authorize changes to web pages. Use Autopilot or Ask first for browser interaction.".into());
@@ -564,7 +582,7 @@ async fn result(scope: Arc<Scope>, name: &str, args: &Value) -> Value {
     }
     let run = async {
         permitted(scope.access, name)?;
-        if scope.access == AccessMode::Ask && mutable(name) {
+        if scope.access == AccessMode::Ask && (mutable(name) || egress(name)) {
             let connection = crate::interactions::Connection::default();
             let question = crate::interactions::Question {
                 id: "permission".into(),
@@ -1575,6 +1593,20 @@ pub(crate) mod tests {
             assert!(permitted(AccessMode::FileEdits, name).is_err());
             assert!(permitted(AccessMode::Autopilot, name).is_ok());
         }
+        // Read only does not reach the network, but can read the page already open.
+        for name in ["web_fetch", "web_search", "browser_navigate"] {
+            assert!(permitted(AccessMode::ReadOnly, name).is_err(), "{name}");
+            assert!(permitted(AccessMode::FileEdits, name).is_ok(), "{name}");
+            assert!(permitted(AccessMode::Ask, name).is_ok(), "{name}");
+            // The audit classifier and the broker agree on what reaches the network.
+            assert_eq!(
+                crate::autonomy::tool(name, &json!({})),
+                crate::autonomy::Class::External,
+                "{name}"
+            );
+        }
+        assert!(permitted(AccessMode::ReadOnly, "browser_extract").is_ok());
+        assert!(permitted(AccessMode::ReadOnly, "browser_screenshot").is_ok());
         assert!(permitted(AccessMode::Autopilot, "invented").is_err());
         for bad in [
             "file:///C:/secret",

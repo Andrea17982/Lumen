@@ -56,6 +56,8 @@ pub struct Updates {
     busy: tokio::sync::Mutex<()>,
     /// A Go back that could not finish at startup: shown until Lumen starts again.
     problem: Mutex<Option<String>>,
+    /// Files a completed Go back moved out of the way: the newer data the user can recover.
+    kept: Mutex<Option<Vec<String>>>,
 }
 impl Updates {
     pub fn report(&self, problem: String) {
@@ -65,6 +67,14 @@ impl Updates {
     }
     pub fn problem(&self) -> Option<String> {
         self.problem.lock().ok()?.clone()
+    }
+    pub fn remember_kept(&self, files: Vec<String>) {
+        if let Ok(mut slot) = self.kept.lock() {
+            *slot = Some(files);
+        }
+    }
+    pub fn kept(&self) -> Option<Vec<String>> {
+        self.kept.lock().ok()?.clone()
     }
 }
 
@@ -281,31 +291,45 @@ async fn run(
 /// At startup, before the service: finishes a Go back. In the version it went back to, the
 /// pre-update backup replaces a database that version cannot open; in any other version (the
 /// installer did not run), the pending step is dropped and nothing changes.
-pub fn settle(root: &Path) -> Result<(), String> {
+pub fn settle(root: &Path) -> Result<Option<Vec<String>>, String> {
     let record = read(root);
     // Pre-update backups are pruned here, never before an install: a failed update keeps the
     // backup its record still points to.
     prune(root, record.as_ref().and_then(|r| r.backup.as_deref()));
     let Some(record) = record else {
-        return Ok(());
+        return Ok(None);
     };
     let Some(pending) = &record.pending else {
-        return Ok(());
+        return Ok(None);
     };
     if pending.version != env!("CARGO_PKG_VERSION") {
-        return write(
+        write(
+            root,
+            &Record {
+                pending: None,
+                ..record.clone()
+            },
+        )?;
+        return Ok(None);
+    }
+    let kept = if pending.restore {
+        restore(root, &record)?
+    } else {
+        Vec::new()
+    };
+    // Back on the earlier version: there is nothing further to go back to. A stale pending
+    // record would restore again at the next start, so drop the step even if the file remains.
+    if let Err(e) = std::fs::remove_file(root.join(RECORD)) {
+        let _ = write(
             root,
             &Record {
                 pending: None,
                 ..record.clone()
             },
         );
+        eprintln!("Lumen: could not remove {RECORD} after going back: {e}");
     }
-    if pending.restore {
-        restore(root, &record)?;
-    }
-    // Back on the earlier version: there is nothing further to go back to.
-    std::fs::remove_file(root.join(RECORD)).map_err(|e| e.to_string())
+    Ok((!kept.is_empty()).then_some(kept))
 }
 
 /// Keeps, in `backups/update`, only the backup the record names, or the newest one when there
@@ -340,7 +364,7 @@ fn prune(root: &Path, keep: Option<&str>) {
 
 /// Puts the pre-update backup in place of the database, keeping the newer one (with its
 /// write-ahead log) in `backups/kept`. Any failure leaves the current database in place.
-fn restore(root: &Path, record: &Record) -> Result<(), String> {
+fn restore(root: &Path, record: &Record) -> Result<Vec<String>, String> {
     let backups = root.join("backups");
     let backup = PathBuf::from(
         record
@@ -388,7 +412,10 @@ fn restore(root: &Path, record: &Record) -> Result<(), String> {
         }
         return Err(e.to_string());
     }
-    Ok(())
+    Ok(done
+        .into_iter()
+        .map(|(_, to)| to.to_string_lossy().into_owned())
+        .collect())
 }
 
 /// Both sides of a containment check are canonicalised the same way (Windows adds `\\?\`).
@@ -440,7 +467,7 @@ mod tests {
         };
         // The installer did not run: this version keeps its data and forgets the step.
         write(&dir, &record("0.0.1")).unwrap();
-        settle(&dir).unwrap();
+        assert!(settle(&dir).unwrap().is_none());
         assert_eq!(
             std::fs::read_to_string(dir.join("lumen.db")).unwrap(),
             "new"
@@ -448,7 +475,8 @@ mod tests {
         assert!(read(&dir).unwrap().pending.is_none());
         // In the version it went back to: the backup is in place, the newer data kept.
         write(&dir, &record(env!("CARGO_PKG_VERSION"))).unwrap();
-        settle(&dir).unwrap();
+        let kept_files = settle(&dir).unwrap().unwrap();
+        assert_eq!(kept_files.len(), 2, "{kept_files:?}");
         assert_eq!(
             std::fs::read_to_string(dir.join("lumen.db")).unwrap(),
             "old"

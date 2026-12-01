@@ -2,7 +2,7 @@ use crate::models::*;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use tokio::{
-    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+    io::{AsyncWriteExt, BufReader},
     process::Command,
     sync::watch,
 };
@@ -148,8 +148,13 @@ pub fn normalize(p: &Provider, v: &Value) -> Vec<Activity> {
             }
         }
         if v["type"] == "error" || v["type"] == "turn.failed" {
+            // A retryable error is the CLI's own retry, not the turn's failure. A failed turn
+            // stays terminal even if it reports the flag.
+            let retry = v["type"] == "error"
+                && (v["willRetry"].as_bool() == Some(true)
+                    || v["error"]["willRetry"].as_bool() == Some(true));
             push(
-                "error",
+                if retry { "retry" } else { "error" },
                 v["message"]
                     .as_str()
                     .or_else(|| v["error"]["message"].as_str())
@@ -1161,17 +1166,25 @@ pub(crate) async fn run_owned_json(
     }
     let stderr = child.stderr.take().ok_or("Missing CLI diagnostics")?;
     let diagnostics = tokio::spawn(async move {
-        let mut lines = BufReader::new(stderr).lines();
+        let mut reader = BufReader::new(stderr);
         let mut tail = std::collections::VecDeque::new();
-        while let Ok(Some(line)) = lines.next_line().await {
-            tail.push_back(line.chars().take(400).collect::<String>());
-            if tail.len() > 20 {
-                tail.pop_front();
+        loop {
+            match crate::proc::line(&mut reader, 64 * 1024).await {
+                Ok(Some(line)) => {
+                    tail.push_back(line.chars().take(400).collect::<String>());
+                    if tail.len() > 20 {
+                        tail.pop_front();
+                    }
+                }
+                Ok(None) => break,
+                // Skip an over-long line but keep draining: a later quota line still counts.
+                Err(e) if e.kind() == std::io::ErrorKind::InvalidData => continue,
+                Err(_) => break,
             }
         }
         tail.into_iter().collect::<Vec<_>>().join("\n")
     });
-    let mut lines = BufReader::new(child.stdout.take().ok_or("Missing CLI stream")?).lines();
+    let mut stdout = BufReader::new(child.stdout.take().ok_or("Missing CLI stream")?);
     let mut text = String::new();
     let mut completed = !matches!(provider, Provider::Cursor | Provider::Droid);
     let mut stdin = child.stdin.take().ok_or("Missing CLI input")?;
@@ -1192,11 +1205,14 @@ pub(crate) async fn run_owned_json(
             // still open) is given a few seconds, then stopped by the cleanup below.
             let next = async {
                 if completed && parsed {
-                    tokio::time::timeout(std::time::Duration::from_secs(5), lines.next_line())
-                        .await
-                        .unwrap_or(Ok(None))
+                    tokio::time::timeout(
+                        std::time::Duration::from_secs(5),
+                        crate::proc::line(&mut stdout, 16 * 1024 * 1024),
+                    )
+                    .await
+                    .unwrap_or(Ok(None))
                 } else {
-                    lines.next_line().await
+                    crate::proc::line(&mut stdout, 16 * 1024 * 1024).await
                 }
             };
             let line = tokio::select! {biased;_=cancel.changed()=>return Err("Cancelled".into()),line=next=>line.map_err(|e|e.to_string())?};
@@ -1326,18 +1342,25 @@ pub(crate) async fn run_command(
     // Drain diagnostics to prevent pipe deadlocks, but don't send raw auth logs to the UI.
     // Only a short tail is kept, in memory, to classify rate-limit failures.
     let diagnostics = tokio::spawn(async move {
-        let mut lines = BufReader::new(stderr).lines();
+        let mut reader = BufReader::new(stderr);
         let mut tail: std::collections::VecDeque<String> = Default::default();
-        while let Ok(Some(line)) = lines.next_line().await {
-            tail.push_back(line.chars().take(400).collect());
-            if tail.len() > 40 {
-                tail.pop_front();
+        loop {
+            match crate::proc::line(&mut reader, 64 * 1024).await {
+                Ok(Some(line)) => {
+                    tail.push_back(line.chars().take(400).collect());
+                    if tail.len() > 40 {
+                        tail.pop_front();
+                    }
+                }
+                Ok(None) => break,
+                Err(e) if e.kind() == std::io::ErrorKind::InvalidData => continue,
+                Err(_) => break,
             }
         }
         tail.into_iter().collect::<Vec<_>>().join("\n")
     });
     let stdout = child.stdout.take().ok_or("CLI stdout unavailable")?;
-    let mut lines = BufReader::new(stdout).lines();
+    let mut stdout = BufReader::new(stdout);
     let mut text = String::new();
     let mut error = None;
     let read_result:Result<(),String>=async{
@@ -1345,7 +1368,7 @@ pub(crate) async fn run_command(
             tokio::select!{
                 biased;
                 _=cancel.changed()=>{return Err("Cancelled".into());},
-                line=lines.next_line()=>{
+                line=crate::proc::line(&mut stdout, 16*1024*1024)=>{
                     let line=line.map_err(|e|e.to_string())?;
                     let Some(line)=line else{break};
                     if *p==Provider::Ollama{let chunk=format!("{line}\n");text.push_str(&chunk);emit(Activity{kind:"delta".into(),text:chunk});continue;}
@@ -1674,6 +1697,21 @@ mod tests {
         );
         assert_eq!(args, ["run", "qwen:7b", "--hidethinking", "--nowordwrap"]);
     }
+    #[test]
+    fn a_retryable_codex_error_is_not_a_failure() {
+        let rows = normalize(
+            &Provider::Gpt,
+            &json!({"type":"error","error":{"message":"Reconnecting","willRetry":true}}),
+        );
+        assert_eq!(rows[0].kind, "retry");
+        // A failed turn is terminal even when it carries the flag.
+        let rows = normalize(
+            &Provider::Gpt,
+            &json!({"type":"turn.failed","error":{"message":"Stopped","willRetry":true}}),
+        );
+        assert_eq!(rows[0].kind, "error");
+    }
+
     #[test]
     fn protocol_fixtures() {
         let a = normalize(

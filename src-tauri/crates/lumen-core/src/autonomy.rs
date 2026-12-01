@@ -147,7 +147,19 @@ pub fn command(text: &str) -> (Class, Option<&'static str>) {
     (Class::Reversible, None)
 }
 
-const MUTATING_BROWSER: &[&str] = &["click", "fill", "evaluate"];
+const EGRESS_BROWSER: &[&str] = &[
+    "web_fetch",
+    "web_search",
+    "navigate",
+    "click",
+    "fill",
+    "evaluate",
+];
+
+fn browser_egress(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    EGRESS_BROWSER.iter().any(|m| lower.contains(m))
+}
 
 /// The class of a named tool call with its JSON arguments.
 pub fn tool(name: &str, args: &Value) -> Class {
@@ -157,9 +169,9 @@ pub fn tool(name: &str, args: &Value) -> Class {
         "lumen_run_command" | "bash" | "shell" | "powershell" | "exec_command" => {
             command(shell.unwrap_or_default()).0
         }
-        "webfetch" | "websearch" => Class::External,
+        "webfetch" | "websearch" | "web_fetch" | "web_search" => Class::External,
         _ if lower.contains("lumen_browser") || lower.starts_with("browser_") => {
-            if MUTATING_BROWSER.iter().any(|m| lower.contains(m)) {
+            if browser_egress(&lower) {
                 Class::External
             } else {
                 Class::Reversible
@@ -191,8 +203,7 @@ fn classify_activity(a: &Activity) -> Option<(Class, String, String)> {
     match a.kind.as_str() {
         "file" => Some((Class::Reversible, "file change".into(), clip(&a.text))),
         "browser" => {
-            let lower = a.text.to_lowercase();
-            let class = if MUTATING_BROWSER.iter().any(|m| lower.contains(m)) {
+            let class = if browser_egress(&a.text) {
                 Class::External
             } else {
                 Class::Reversible
@@ -465,6 +476,15 @@ mod tests {
         );
         assert_eq!(
             tool("mcp__lumen_browser__fetch", &json!({})),
+            Class::Reversible
+        );
+        assert_eq!(tool("web_fetch", &json!({})), Class::External);
+        assert_eq!(
+            tool("mcp__lumen_browser__web_fetch", &json!({})),
+            Class::External
+        );
+        assert_eq!(
+            tool("mcp__lumen_browser__browser_screenshot", &json!({})),
             Class::Reversible
         );
         assert_eq!(

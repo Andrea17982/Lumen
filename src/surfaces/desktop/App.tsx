@@ -88,7 +88,7 @@ function Shell({ preferences }: { preferences: Preferences }) {
   const tourRoot = useRef<HTMLDivElement>(null);
   const main = useRef<HTMLElement>(null);
   const onboarding = useSyncState((st) => st.onboarding);
-  const project = currentProject(workspaces, sessions, projectId);
+  const rememberedProject = currentProject(workspaces, sessions, projectId);
   const synced = useSyncState((st) => st.synced);
   const showWelcome = welcome ?? (onboarding?.setup === 'pending' && !onboarding.existing);
   const tourSection = tour === 6 ? 'general' : tour === 7 ? 'maintenance' : undefined;
@@ -102,6 +102,9 @@ function Shell({ preferences }: { preferences: Preferences }) {
     return () => { live = false; };
   }, [sync, selected, synced, sessions]);
   const candidate = sessions.find((x) => x.id === selected) ?? (outsideList?.id === selected ? outsideList : null);
+  // A conversation moved to another project stays open: the open project follows its owner,
+  // derived during the same render so the conversation is never unmounted for a frame.
+  const project = (candidate && workspaces.find((w) => inProject(candidate, w))) || rememberedProject;
   const session = candidate && project && inProject(candidate, project) ? candidate : null;
   const activeId = session?.id;
   useEffect(() => {
@@ -111,7 +114,10 @@ function Shell({ preferences }: { preferences: Preferences }) {
   }, [sync, activeId]);
   // Once chosen, the open project stays put: moving or updating a conversation never switches it.
   useEffect(() => {
-    if (project && project.id !== projectId) setProjectId(project.id);
+    if (project && project.id !== projectId) {
+      setProjectId(project.id);
+      remember('lumen.project', project.id);
+    }
   }, [project, projectId]);
   const connected = useSyncState((st) => st.connection.state === 'connected');
   const [error, setError] = useState<string | null>(null);
@@ -159,6 +165,7 @@ function Shell({ preferences }: { preferences: Preferences }) {
     try {
       const next = await sync.mutate<Session>('compact_session', { id });
       choose(next.id);
+      setNotice({ id: next.id, text: t.recovery.compacted(sessionTitle(next, t.untitled)) });
     } catch (e) {
       setError(String(e));
     }
@@ -290,9 +297,14 @@ function Banners() {
   const [installing, setInstalling] = useState(false);
   const [updateError, setUpdateError] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [kept, setKept] = useState<string[] | null>(null);
   // A Go back that could not finish at startup: the shell kept the current data and says why.
   useEffect(() => {
-    sync.call<UpdateStatus>('update_status').then((st) => setProblem(st.problem), () => {});
+    sync.call<UpdateStatus>('update_status').then((st) => {
+      setProblem(st.problem);
+      setKept(st.kept ?? null);
+      sync.seedUpdate(st.available);
+    }, () => {});
   }, [sync]);
   return (
     <div className={s.banners}>
@@ -301,6 +313,14 @@ function Banners() {
         <div className={s.banner} data-tone="warning" role="alert">
           <span>{t.banner.goBackFailed(problem)}</span>
           <Button variant="secondary" onPress={() => setProblem(null)}>
+            {t.banner.checked}
+          </Button>
+        </div>
+      )}
+      {kept && kept.length > 0 && (
+        <div className={s.banner} data-tone="warning" role="status">
+          <span>{t.banner.kept(kept[0].replace(/[\\/][^\\/]+$/, ''))}</span>
+          <Button variant="secondary" onPress={() => setKept(null)}>
             {t.banner.checked}
           </Button>
         </div>

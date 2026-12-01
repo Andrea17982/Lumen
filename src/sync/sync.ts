@@ -244,6 +244,11 @@ export class Sync {
     this.set({ unconfirmed: this.state.unconfirmed.filter((u) => u.id !== id) });
   }
 
+  /** An update the shell found before this window subscribed: shown until the next event. */
+  seedUpdate(info: UpdateInfo | null) {
+    if (info && !this.state.update) this.set({ update: info });
+  }
+
   /** Re-reads every snapshot. Runs after each connection and on the daemon's `lumen:resync`. */
   async resync() {
     const generation = ++this.generation;
@@ -503,6 +508,7 @@ ${text}` : text;
     void this.loadApprovals(id);
     const token = (this.loads.get(id) ?? 0) + 1;
     this.loads.set(id, token);
+    const lifecycle = this.lifecycle;
     if (!this.buffers.has(id)) this.buffers.set(id, []);
     let messages: Message[];
     try {
@@ -511,7 +517,7 @@ ${text}` : text;
       if (this.loads.get(id) === token) this.buffers.delete(id);
       throw error;
     }
-    const current = () => this.loads.get(id) === token && this.open.has(id);
+    const current = () => this.loads.get(id) === token && this.open.has(id) && this.lifecycle === lifecycle;
     if (!current()) return;
     const buffered = this.buffers.get(id) ?? [];
     this.buffers.delete(id);
@@ -519,6 +525,14 @@ ${text}` : text;
     for (const event of buffered) transcript = apply(transcript, event);
     this.set({ transcripts: { ...this.state.transcripts, [id]: transcript } });
     this.prune(id);
+    // The first page is enough to show the conversation; earlier pages continue in the
+    // background, so `synced` is not held by a long transcript.
+    void this.loadEarlier(id, current).catch((error) => {
+      if (current()) this.failed(error);
+    });
+  }
+
+  private async loadEarlier(id: string, current: () => boolean) {
     // Earlier pages: each one was read after anything already applied, so where an id is in both,
     // the page's copy is the newer one and sits in the right place. A page never raises `seq`:
     // its snapshotSeq covers events of newer messages that may still be on their way.

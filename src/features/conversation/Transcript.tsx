@@ -19,6 +19,9 @@ export function Transcript({ messages, running, outgoing, onDismiss }: { message
   const scroller = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
   const [behind, setBehind] = useState(false);
+  // The first and last message seen at the previous layout: an older page added above must not
+  // look like new messages at the bottom, and a page that also carries one must not hide them.
+  const previous = useRef<{ id?: string; last?: string }>({});
 
   useEffect(() => {
     if (mounted >= messages.length) return;
@@ -26,12 +29,29 @@ export function Transcript({ messages, running, outgoing, onDismiss }: { message
     return () => cancelAnimationFrame(id);
   }, [mounted, messages.length]);
 
-  // Follow the reply only while the reader is already at the bottom.
+  // Follow the reply only while the reader is already at the bottom. An older page keeps the
+  // native scroll anchor; the pill would claim new messages that arrived above.
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el) return;
-    if (pinned.current) el.scrollTop = el.scrollHeight;
-    else setBehind(true);
+    const first = messages[0]?.id;
+    const last = messages.at(-1)?.id;
+    const prepended =
+      previous.current.id !== undefined &&
+      first !== previous.current.id &&
+      messages.some((m) => m.id === previous.current.id);
+    const appended = previous.current.last !== undefined && last !== previous.current.last;
+    if (prepended) {
+      // A reader already at the bottom stays there; one who scrolled up keeps the native anchor.
+      if (pinned.current) el.scrollTop = el.scrollHeight;
+      else if (appended) setBehind(true);
+      else setBehind(false);
+    } else if (pinned.current) {
+      el.scrollTop = el.scrollHeight;
+    } else {
+      setBehind(true);
+    }
+    previous.current = { id: first, last };
   }, [messages, outgoing]);
 
   const onScroll = () => {

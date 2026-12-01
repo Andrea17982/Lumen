@@ -1,4 +1,5 @@
 .composer {
+  flex: none;
   padding: 0 var(--space-6) var(--space-4);
   background: var(--surface-canvas);
 }

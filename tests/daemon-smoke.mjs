@@ -145,6 +145,21 @@ console.log(spawnSync(process.execPath,['ipc-probe.mjs','nested'],{encoding:'utf
       const delegatedReply = (await client.call('get_messages', { id: delegated.id })).at(-1);
       assert.match(delegatedReply.text.trim(), /^PARENT_RESULT(?: <!-- lumen-autopilot: done -->)?$/, JSON.stringify(delegatedReply.activity.filter((a) => a.kind === 'error')));
     }
+    // A retryable Codex error is not the turn's failure: the turn continues and shows a retry.
+    {
+      const retried = await client.call('create_session', { workspace });
+      await client.call('send_message', {
+        id: retried.id,
+        text: 'WILL_RETRY_FIXTURE',
+        options: { mode: 'gpt', accountId: codex.id, model: 'gpt-luna-fixture', effort: 'low', accessMode: 'autopilot' },
+      });
+      for (let i = 0; i < 200 && !(await client.call('__status')).idle; i++) await sleep(100);
+      const retriedReply = (await client.call('get_messages', { id: retried.id })).at(-1);
+      assert.equal(retriedReply.text.trim(), 'RETRY_RECOVERED');
+      const kinds = retriedReply.activity.map((a) => a.kind);
+      assert.ok(kinds.includes('retry'), JSON.stringify(kinds));
+      assert.ok(!kinds.includes('error'), JSON.stringify(kinds));
+    }
     const stoppedFolder = await mkdtemp(path.join(data, 'stop-child-'));
     const stoppedChat = await client.call('create_session', { workspace: stoppedFolder });
     const stopOptions = { mode: 'claude', accountId: quotaHandoff.id, model: 'sonnet', effort: 'low', accessMode: 'autopilot', autoReview: false };
@@ -164,6 +179,44 @@ console.log(spawnSync(process.execPath,['ipc-probe.mjs','nested'],{encoding:'utf
     const owned = JSON.parse(await readFile(path.join(stoppedFolder, 'daemon-owned-pids.json'), 'utf8'));
     for (const pid of owned) {
       assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+    }
+    // Stop does not replay the queue: the message waits, then starts once after a turn that
+    // finishes. It is never started by the Stop itself.
+    {
+      const queueFolder = await mkdtemp(path.join(data, 'queue-after-stop-'));
+      const queuedChat = await client.call('create_session', { workspace: queueFolder });
+      await client.call('set_session_access_mode', { id: queuedChat.id, mode: 'read-only' });
+      const queueOptions = { mode: 'claude', accountId: quotaHandoff.id, model: 'sonnet', effort: 'low', accessMode: 'read-only' };
+      await client.call('send_message', { id: queuedChat.id, text: 'QUEUE_FIXTURE slow turn', options: queueOptions });
+      for (let i = 0; i < 100; i++) {
+        const status = (await client.call('list_sessions', { search: '', offset: 0 })).find((s) => s.id === queuedChat.id)?.status;
+        if (status === 'running') break;
+        if (i === 99) assert.fail('the slow turn did not start');
+        await sleep(50);
+      }
+      await client.call('queue_message', { id: queuedChat.id, text: 'QUEUED_AFTER_STOP', options: queueOptions });
+      await client.call('cancel_run', { id: queuedChat.id });
+      for (let i = 0; i < 100 && !(await client.call('__status')).idle; i++) await sleep(50);
+      const afterStop = await client.call('queued_messages', { id: queuedChat.id });
+      assert.deepEqual(afterStop.map((m) => [m.text, m.starting]), [['QUEUED_AFTER_STOP', false]]);
+      const duringStop = await client.call('get_messages', { id: queuedChat.id });
+      assert.ok(!duringStop.some((m) => m.text.includes('QUEUED_AFTER_STOP')), 'Stop must not send the queued message');
+      // A later turn that finishes lets the queue advance, exactly once.
+      await client.call('send_message', { id: queuedChat.id, text: 'CLAUDE_STALE_TASK_FIXTURE', options: queueOptions });
+      let afterDrain = [];
+      let drained = false;
+      for (let i = 0; i < 600; i++) {
+        afterDrain = await client.call('get_messages', { id: queuedChat.id });
+        const queued = await client.call('queued_messages', { id: queuedChat.id });
+        if (afterDrain.filter((m) => m.text.includes('QUEUED_AFTER_STOP')).length === 1 && queued.length === 0) {
+          drained = true;
+          break;
+        }
+        await sleep(50);
+      }
+      assert.ok(drained, 'the queued message never started');
+      assert.equal(afterDrain.filter((m) => m.text.includes('QUEUED_AFTER_STOP')).length, 1);
+      assert.deepEqual(await client.call('queued_messages', { id: queuedChat.id }), []);
     }
     {
       // Ask first: the project's Claude settings (allow rules, hooks) do not apply, and its
@@ -201,6 +254,12 @@ console.log(spawnSync(process.execPath,['ipc-probe.mjs','nested'],{encoding:'utf
     for (let i = 0; i < 100 && !(await client.call('__status')).idle; i++) await sleep(50);
     const afterStale = (await client.call('get_messages', { id: stoppedChat.id })).at(-1);
     assert.match(afterStale.text.trim(), /^STALE_TASK_ANSWERED(?: <!-- lumen-autopilot: done -->)?$/, JSON.stringify(afterStale.activity.filter((a) => a.kind === 'error')));
+    // The queued result can carry text too: zero turns before the echo is still not the answer.
+    await client.call('send_message', { id: stoppedChat.id, text: 'CLAUDE_STALE_RESULT_FIXTURE', options: stopOptions });
+    for (let i = 0; i < 100 && !(await client.call('__status')).idle; i++) await sleep(50);
+    const afterStaleText = (await client.call('get_messages', { id: stoppedChat.id })).at(-1);
+    assert.match(afterStaleText.text.trim(), /^STALE_RESULT_ANSWERED(?: <!-- lumen-autopilot: done -->)?$/, JSON.stringify(afterStaleText.activity.filter((a) => a.kind === 'error')));
+    assert.ok(!JSON.stringify(afterStaleText).includes('STALE_QUEUED_ANSWER'), 'the queued answer stays out of this turn');
     // The process stays open in both cases below: the turn must end on the result, not on exit.
     await client.call('send_message', { id: stoppedChat.id, text: 'CLAUDE_NO_REPLAY_FIXTURE', options: stopOptions });
     for (let i = 0; i < 100 && !(await client.call('__status')).idle; i++) await sleep(50);
@@ -614,7 +673,34 @@ console.log(spawnSync(process.execPath,['ipc-probe.mjs','nested'],{encoding:'utf
 
     // OpenCode Go is the emergency chain after Claude and ChatGPT: with every primary
     // account out of quota, Auto runs the curated tier model; a pinned model wins always.
+    // The warm service answers empty at first: the catalogue asks again (regression of PR #40).
+    await writeFile(path.join(data, 'opencode-cold'), '');
     const opencode = await client.call('add_account', { name: 'Offline OpenCode', provider: 'opencode' });
+    const coldModels = await client.call('list_models', { id: opencode.id, workspace: folder });
+    assert(
+      coldModels.some((model) => model.id === 'opencode-go/deepseek-v4.1-flash'),
+      JSON.stringify(coldModels),
+    );
+    const fixtureRoot = path.join(data, 'native-opencode-fixture');
+    assert.ok((await readFile(path.join(fixtureRoot, 'cold-model.txt'), 'utf8')).length >= 3, 'the empty catalogue is read again');
+    assert.ok(
+      !(await readFile(path.join(fixtureRoot, 'standalone-calls.txt'), 'utf8').catch(() => '')).includes('GET /api/model'),
+      'the catalogue uses the warm background service',
+    );
+    await rm(path.join(data, 'opencode-cold'));
+    // The CLI's own stderr reaches the user instead of being discarded.
+    await writeFile(path.join(data, 'opencode-stderr'), '');
+    const brokenChat = await client.call('create_session', { workspace: folder });
+    await assert.rejects(
+      client.call('send_message', {
+        id: brokenChat.id,
+        text: 'OPENCODE_STDERR_FIXTURE',
+        options: { mode: 'opencode', accountId: opencode.id, model: null, effort: '', accessMode: 'read-only' },
+      }),
+      /cannot read credentials/,
+    );
+    for (let i = 0; i < 200 && !(await client.call('__status')).idle; i++) await sleep(100);
+    await rm(path.join(data, 'opencode-stderr'));
     await writeFile(path.join(data, 'usage.json'), JSON.stringify(
       [codex, secondCodex, thirdCodex, claude, secondClaude].map((account) => {
         const at = Date.now() - 100;

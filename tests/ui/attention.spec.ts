@@ -223,6 +223,37 @@ test('a quota stop reads in Italian and lets the user choose another provider an
   await expect(elsewhere).toHaveCount(0);
 });
 
+// The real app at 150% text scale has a 827×547 CSS viewport. Six questions in a row must not
+// turn the window into a question panel with a strip of conversation above it.
+test.describe('a compact question panel', () => {
+  test.use({ viewport: { width: 827, height: 547 } });
+
+  test('six questions in a row keep the conversation visible', async ({ page }) => {
+    test.setTimeout(120_000);
+    await open(page, CLAUDE);
+    await send(page, 'QUESTION_SEQUENCE_FIXTURE');
+    for (let i = 1; i <= 6; i++) {
+      const card = attention(page).getByRole('form', { name: 'The agent has a question' });
+      await expect(card).toBeVisible({ timeout: 30_000 });
+      await expect(card).toContainText(`Question ${i} of 6?`);
+      const sizes = await page.evaluate(() => {
+        const height = (selector: string) => document.querySelector(selector)?.getBoundingClientRect().height ?? 0;
+        return {
+          main: height('main'),
+          panel: height('section[aria-label="Needs your attention"]'),
+          transcript: document.querySelector('[role=log]')?.parentElement?.getBoundingClientRect().height ?? 0,
+        };
+      });
+      expect(sizes.panel, `question ${i}: the panel takes half the window`).toBeLessThanOrEqual(sizes.main * 0.5);
+      expect(sizes.transcript, `question ${i}: the conversation is still readable`).toBeGreaterThanOrEqual(120);
+      await card.getByText('Option A', { exact: true }).click();
+      await card.getByRole('button', { name: 'Send answers' }).click();
+    }
+    await expect(page.getByRole('log').getByText('SEQUENCE_ANSWERED')).toBeVisible({ timeout: 30_000 });
+    await expect(attention(page)).toHaveCount(0);
+  });
+});
+
 test('rewind shows what it undoes and gives the prompt back to edit', async ({ page }) => {
   test.setTimeout(90_000);
   await open(page, CLAUDE);
@@ -256,5 +287,6 @@ test('a conversation continues in a new one seeded from it', async ({ page }) =>
   await expect.poll(async () => (await list()).find((x) => x.id === created.id)?.title).toBeTruthy();
   // The new conversation is the one now open; the old one is still there.
   await expect(page.locator('main header h1')).toHaveText((await list()).find((x) => x.id === created.id)!.title);
+  await expect(page.locator('main').getByRole('status').filter({ hasText: 'conversation continues in' })).toContainText('The conversation continues in');
   expect((await list()).some((x) => x.title === 'Compact me')).toBe(true);
 });

@@ -2,6 +2,7 @@
 use crate::models::*;
 use serde_json::Value;
 use std::path::Path;
+use tokio::io::AsyncReadExt;
 
 /// Auto's curated OpenCode Go models, one capability tier each (0 fast, 1 balanced, 2 flagship,
 /// 3 frontier). The second entry covers a catalog where the first is disabled or missing.
@@ -46,8 +47,34 @@ async fn request(
     cancel: Option<tokio::sync::watch::Receiver<bool>>,
     standalone: bool,
 ) -> Result<Value, String> {
+    api_request(
+        Path::new(""),
+        dir,
+        "GET",
+        path,
+        None,
+        standalone,
+        cancel,
+        false,
+    )
+    .await
+}
+
+/// The one way Lumen asks the official `opencode api`: same command, timeout, bounded output and
+/// error text (including the CLI's own stderr) for the catalogue and for the session/policy calls.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn api_request(
+    config: &Path,
+    dir: Option<&Path>,
+    method: &str,
+    path: &str,
+    body: Option<Value>,
+    standalone: bool,
+    cancel: Option<tokio::sync::watch::Receiver<bool>>,
+    allow_empty: bool,
+) -> Result<Value, String> {
     let mut command = crate::providers::command(&Provider::Opencode)?;
-    crate::providers::isolate(&mut command, &Provider::Opencode, Path::new(""));
+    crate::providers::isolate(&mut command, &Provider::Opencode, config);
     if let Some(dir) = dir {
         command.current_dir(dir);
     }
@@ -55,18 +82,123 @@ async fn request(
     if standalone {
         command.arg("--standalone");
     }
+    command.args([method, path]);
+    if let Some(body) = body {
+        command.args(["--data", &body.to_string()]);
+    }
     command
-        .args(["GET", path])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null());
-    let text = crate::catalog::cli_output(command, cancel).await?;
-    let value: Value =
-        serde_json::from_str(&text).map_err(|_| "Invalid OpenCode API response".to_string())?;
-    if value.get("error").is_some() {
-        return Err(format!("OpenCode API rejected {path}"));
+        .stderr(std::process::Stdio::piped());
+    let mut child = crate::proc::ServiceChild::spawn(command)
+        .map_err(|e| format!("Cannot start opencode api: {e}"))?;
+    let stdout = child.stdout.take().ok_or("Missing OpenCode API output")?;
+    // The CLI's own words reach the user instead of being thrown away.
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or("Missing OpenCode API diagnostics")?;
+    let mut cancel = cancel;
+    let stopped = async {
+        if let Some(rx) = &mut cancel {
+            if !*rx.borrow() {
+                let _ = rx.changed().await;
+            }
+        } else {
+            std::future::pending::<()>().await
+        }
+    };
+    let read = async {
+        let (out, err) =
+            tokio::join!(read_keeping(stdout, 2_000_000), read_keeping(stderr, 8_000),);
+        (out, err)
+    };
+    let result = tokio::select! { biased;
+        _ = stopped => Err("Cancelled".into()),
+        r = tokio::time::timeout(std::time::Duration::from_secs(30), read) => match r {
+            Ok((Ok(out), Ok(err))) => Ok((out, err)),
+            Ok((Err(e), _)) | Ok((_, Err(e))) => Err(format!("OpenCode API stream failed: {e}")),
+            Err(_) => Err("OpenCode API did not answer in time".into()),
+        }
+    };
+    let finished = match result {
+        Ok(((out, out_total), (err, _))) => {
+            if out_total > 2_000_000 {
+                let _ = child.finish(false).await;
+                return Err("OpenCode API response exceeded its limit".into());
+            }
+            match tokio::time::timeout(std::time::Duration::from_secs(2), child.wait()).await {
+                Ok(Ok(status)) if status.success() => Ok((out, err)),
+                Ok(Ok(status)) => Err(format!("opencode api exited with {status}{}", detail(&err))),
+                _ => Err("opencode api did not exit".into()),
+            }
+        }
+        Err(e) => Err(e),
+    };
+    child.finish(finished.is_ok()).await?;
+    let (out, err) = finished?;
+    let text = String::from_utf8_lossy(&out);
+    if text.trim().is_empty() {
+        if allow_empty {
+            return Ok(Value::Null);
+        }
+        return Err(format!("OpenCode API returned nothing{}", detail(&err)));
+    }
+    let value: Value = serde_json::from_str(&text)
+        .map_err(|e| format!("Invalid OpenCode API response: {e}{}", detail(&err)))?;
+    if let Some(error) = value.get("error") {
+        let error = error
+            .as_str()
+            .map(str::to_owned)
+            .unwrap_or_else(|| error.to_string());
+        let error: String = error.chars().take(500).collect();
+        return Err(format!(
+            "OpenCode API rejected {method} {path}: {error}{}",
+            detail(&err)
+        ));
     }
     Ok(value.get("data").cloned().unwrap_or(value))
+}
+
+fn detail(stderr: &[u8]) -> String {
+    let text = String::from_utf8_lossy(stderr);
+    let text = text.trim();
+    if text.is_empty() {
+        return String::new();
+    }
+    // The CLI's own words are useful; a token it prints by accident is not.
+    let text = SECRETS.replace_all(text, "[redacted]");
+    let shown: String = text.chars().take(2000).collect();
+    format!("\n{shown}")
+}
+
+static SECRETS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+    regex::Regex::new(
+        r"(?i)(sk-[a-z0-9_-]{8,}|bearer\s+[a-z0-9._-]{8,}|(?:token|api[_-]?key|secret)\s*[=:]\s*[^\s,;]+)",
+    )
+    .expect("stderr redaction pattern")
+});
+
+/// Reads a pipe to EOF while keeping only the first `keep` bytes; returns the kept bytes and the
+/// total. The pipe is never abandoned early, so a chatty CLI cannot block on a full stderr.
+async fn read_keeping<R: tokio::io::AsyncRead + Unpin>(
+    mut reader: R,
+    keep: usize,
+) -> std::io::Result<(Vec<u8>, usize)> {
+    let mut kept = Vec::with_capacity(keep.min(8192));
+    let mut total = 0;
+    let mut buffer = [0u8; 8192];
+    loop {
+        let read = reader.read(&mut buffer).await?;
+        if read == 0 {
+            return Ok((kept, total));
+        }
+        total += read;
+        if kept.len() < keep {
+            let take = (keep - kept.len()).min(read);
+            kept.extend_from_slice(&buffer[..take]);
+        }
+    }
 }
 
 /// Every usable model of the profile: real names, reasoning variants and console-credit labels.
@@ -481,5 +613,29 @@ mod tests {
         assert_eq!(windows.len(), 3);
         assert_eq!(windows[1].used_percent, 100.0);
         assert_eq!(windows[2].window_minutes, 43_200);
+    }
+
+    #[tokio::test]
+    async fn a_chatty_pipe_is_drained_while_only_a_capped_prefix_is_kept() {
+        let input = vec![b'x'; 20_000];
+        let (kept, total) = super::read_keeping(&input[..], 128).await.unwrap();
+        assert_eq!(total, 20_000);
+        assert_eq!(kept, vec![b'x'; 128]);
+    }
+
+    #[test]
+    fn the_cli_diagnostics_keep_their_words_but_not_tokens() {
+        assert!(
+            super::detail(b"opencode: cannot read credentials").contains("cannot read credentials")
+        );
+        for secret in [
+            "sk-1234567890abcdef",
+            "Authorization: Bearer abcdefghijklmnop",
+            "token=abcdef123456",
+        ] {
+            let detail = super::detail(secret.as_bytes());
+            assert!(!detail.contains("abcdef"), "{secret}: {detail}");
+            assert!(detail.contains("[redacted]"), "{secret}: {detail}");
+        }
     }
 }

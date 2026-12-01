@@ -76,6 +76,7 @@ export const en = {
     updateNow: 'Update',
     later: 'Later',
     goBackFailed: (reason: string) => `Lumen could not finish going back to the earlier version and kept your current data: ${reason}`,
+    kept: (folder: string) => `Your newer data from before the Go back is kept in ${folder}. It is not merged into the current conversations.`,
   },
   maintenance: {
     updates: 'Updates',
@@ -90,7 +91,7 @@ export const en = {
     updateHelp: 'Lumen checks for new versions at startup and downloads one only when you choose. Each update is signed and checked before it is installed.',
     goBack: (version: string) => `Go back to ${version}`,
     goBackTitle: (version: string) => `Go back to Lumen ${version}?`,
-    goBackBody: 'Lumen reinstalls the earlier signed version. If it cannot read your current data, Lumen restores the copy made before the update and keeps the newer one in its backups.',
+    goBackBody: 'Lumen reinstalls the earlier signed version. If it cannot read your current data, Lumen restores the copy made before the update and keeps the newer database in the backups/kept folder. The newer conversations are not merged.',
     repair: 'Repair Lumen',
     repairHelp: 'Checks the service, the database, interrupted conversations, each agent and leftover task folders. Lumen fixes what is safe and asks before removing anything.',
     repairing: 'Repairing…',
@@ -242,6 +243,7 @@ export const en = {
     rewindConfirm: 'Rewind',
     compact: 'Continue in a new conversation',
     compactHelp: 'Lumen starts a new conversation with the goal, decisions and changes so far.',
+    compacted: (title: string) => `The conversation continues in "${title}".`,
   },
   quota: {
     stopped: (provider: string) => `${provider} has run out of quota.`,
@@ -633,6 +635,7 @@ export const en = {
     discardPr: (url: string) => `The pull request ${url} stays open on GitHub, and Lumen stops following it.`,
     pr: 'Pull request',
     watching: 'Lumen checks it every minute and fixes failed checks and requested changes. It merges only when you choose Merge.',
+    wait: 'Wait for the current turn to finish.',
     stopWatching: 'Stop watching',
     ready: 'Ready to merge',
     merge: 'Merge',

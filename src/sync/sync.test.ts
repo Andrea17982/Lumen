@@ -351,6 +351,9 @@ describe('Sync', () => {
     await sync.start();
     await settle();
     expect(sync.getState().transcripts.s1.complete).toBe(false);
+    // The first page is usable before the held earlier page resolves.
+    expect(sync.getState().transcripts.s1.messages).toHaveLength(FIRST_PAGE);
+    expect(sync.getState().synced).toBe(true);
     stored.push({ id: 'q', role: 'user', text: 'Next', activity: [], eventSeq: 0, snapshotSeq: 60 });
     daemon.emit({ event: 'lumen:run', payload: { sessionId: 's1', messageId: 'r', kind: 'start', text: '', seq: 61 } });
     release();
@@ -482,5 +485,19 @@ describe('Sync', () => {
     const messages = sync.getState().transcripts.s1.messages;
     expect(messages.map((m) => m.id)).toEqual(['m1', 'm2']);
     expect(messages[1].activity.map((a) => a.kind)).toEqual(['native']);
+  });
+
+  it('seeds an update found before the window and never overrides a newer event', async () => {
+    const daemon = fakeDaemon({ list_sessions: () => [], get_messages: () => [] });
+    const sync = new Sync(daemon.transport);
+    await sync.start();
+    sync.seedUpdate({ version: '0.20.0', notes: null, installable: false, page: '' });
+    expect(sync.getState().update?.version).toBe('0.20.0');
+    // A later seed does not replace what is already shown.
+    sync.seedUpdate({ version: '0.21.0', notes: null, installable: false, page: '' });
+    expect(sync.getState().update?.version).toBe('0.20.0');
+    daemon.emit({ event: 'lumen:update', payload: { version: '0.22.0', notes: null, installable: true, page: '' } });
+    expect(sync.getState().update?.version).toBe('0.22.0');
+    sync.stop();
   });
 });

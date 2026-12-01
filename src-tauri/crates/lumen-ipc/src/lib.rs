@@ -24,6 +24,9 @@ pub fn receipted(command: &str) -> bool {
             | "orchestra_resume"
             | "orchestra_raise"
             | "merge_task_pr"
+            | "rewind"
+            | "compact_session"
+            | "repair_remove_task"
     )
 }
 
@@ -530,6 +533,13 @@ mod tests {
             server.await.unwrap();
         }
     }
+    #[test]
+    fn recovery_commands_have_a_receipt() {
+        for command in ["rewind", "compact_session", "repair_remove_task"] {
+            assert!(receipted(command), "{command}");
+        }
+    }
+
     #[test]
     fn long_commands_get_the_long_deadline() {
         let long = std::time::Duration::from_secs(15 * 60);

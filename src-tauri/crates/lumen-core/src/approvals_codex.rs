@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncWriteExt, BufReader};
 use tokio::sync::{mpsc, watch};
 
 const STEP_TIMEOUT: Duration = Duration::from_secs(60);
@@ -93,7 +93,7 @@ async fn cached_schemas(config: &Path, version: &str) -> Result<(Value, Value, V
 }
 
 struct Wire {
-    lines: tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
+    reader: BufReader<tokio::process::ChildStdout>,
     out: mpsc::Sender<Value>,
     next: u64,
 }
@@ -111,12 +111,12 @@ impl Wire {
 
     async fn read(&mut self) -> Result<Option<Value>, String> {
         loop {
-            let Some(line) = self.lines.next_line().await.map_err(|e| e.to_string())? else {
+            let Some(line) = crate::proc::line(&mut self.reader, MAX_LINE)
+                .await
+                .map_err(|e| e.to_string())?
+            else {
                 return Ok(None);
             };
-            if line.len() > MAX_LINE {
-                return Err("Codex sent an oversized protocol message".into());
-            }
             if let Ok(v) = serde_json::from_str::<Value>(&line) {
                 return Ok(Some(v));
             }
@@ -285,13 +285,18 @@ fn activity(v: &Value, text: &mut String, emit: &mut impl FnMut(Activity)) {
                 _ => {}
             }
         }
-        "error" => push(
-            "error",
-            v["params"]["error"]["message"]
+        "error" => {
+            let error = &v["params"]["error"];
+            let message = error["message"]
                 .as_str()
-                .unwrap_or("Codex reported an error")
-                .into(),
-        ),
+                .unwrap_or("Codex reported an error");
+            // Codex retries this one itself: it is not the turn's failure and must not read as one.
+            if error["willRetry"].as_bool() == Some(true) {
+                push("retry", message.into());
+            } else {
+                push("error", message.into());
+            }
+        }
         _ => {}
     }
 }
@@ -406,7 +411,7 @@ pub async fn codex_turn(
         failed_tx,
     ));
     let mut wire = Wire {
-        lines: BufReader::new(stdout).lines(),
+        reader: BufReader::new(stdout),
         out: queue,
         next: 0,
     };
@@ -906,6 +911,30 @@ mod tests {
         let question = refuse_foreign(&request("item/tool/requestUserInput"));
         assert!(question.get("result").is_none());
         assert_eq!(question["error"]["code"], -32601);
+    }
+
+    #[test]
+    fn a_retryable_error_is_not_shown_as_a_failure() {
+        let mut text = String::new();
+        let mut seen = vec![];
+        let mut emit = |a: Activity| seen.push((a.kind, a.text));
+        activity(
+            &json!({"method":"error","params":{"error":{"message":"Reconnecting","willRetry":true}}}),
+            &mut text,
+            &mut emit,
+        );
+        activity(
+            &json!({"method":"error","params":{"error":{"message":"The model is unavailable","willRetry":false}}}),
+            &mut text,
+            &mut emit,
+        );
+        assert_eq!(
+            seen,
+            vec![
+                ("retry".to_string(), "Reconnecting".to_string()),
+                ("error".to_string(), "The model is unavailable".to_string())
+            ]
+        );
     }
 
     #[test]

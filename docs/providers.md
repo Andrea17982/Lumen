@@ -42,7 +42,7 @@ CODEX_HOME='/path/to/lumen/accounts/<uuid>' codex login
 
 | Profile | Behavior |
 | --- | --- |
-| Read only | Initial profile. Read-only provider controls; Moli can read and capture but not mutate pages. |
+| Read only | Initial profile. Read-only provider controls; Moli does not reach the web (no fetch, search or navigation) and can only read or capture a page already open. |
 | File edits | Workspace edits through native controls. Antigravity's headless profile also allows shell commands. |
 | Autopilot | All available tools under the OS user, without approval prompts. Not administrator, not an OS sandbox. |
 | Ask first | Native callbacks (Claude, Codex, OpenCode) or one-shot host decisions (APIs). Google print runners have no equivalent. |
