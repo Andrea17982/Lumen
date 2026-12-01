@@ -142,7 +142,7 @@ function effortsFor(stage, provider) {
 
 function buildCells({ state, repos, tasks, stage, provider, taskId, arm, rep, retryFailed }) {
   const categories = stage === 'b' ? STAGE_B : STAGE_A;
-  const providers = provider ? [provider] : Object.keys(DEFAULT_BUDGET);
+  const providers = !provider || provider === 'all' ? Object.keys(DEFAULT_BUDGET) : [provider];
   const cells = [];
   for (const p of providers) {
     const config = MODELS[p];
