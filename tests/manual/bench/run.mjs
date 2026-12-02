@@ -132,7 +132,9 @@ async function loadTasks(repos) {
 }
 
 function armsFor(provider) {
-  return provider === 'ollama' ? ['L0', 'L0-G'] : ['N', 'L0', 'L0-G'];
+  if (provider === 'ollama') return ['L0', 'L0-G'];
+  if (provider === 'opencode') return ['N', 'L0', 'L0-G', 'V'];
+  return ['N', 'L0', 'L0-G'];
 }
 
 function repsFor(stage, provider) {
@@ -332,6 +334,7 @@ async function runLumenArm(cell, { worktree }) {
     effort: cell.provider === 'antigravity' ? '' : cell.effort,
     arm: cell.arm,
     repoContext: cell.arm !== 'L0-G',
+    verifyChanges: cell.arm === 'V',
     logDir: cell.artifacts,
   });
 }
