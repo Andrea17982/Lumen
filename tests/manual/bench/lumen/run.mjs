@@ -143,15 +143,29 @@ export async function runLumen({
   effort,
   arm,
   repoContext,
+  verifyChanges = false,
   logDir,
 }) {
   const data = await prepareDataDir({ campaign, provider, arm, repoContext });
+  {
+    const settingsPath = path.join(data, 'settings.json');
+    const settings = JSON.parse(await readFile(settingsPath, 'utf8'));
+    settings.verifyChanges = verifyChanges;
+    await writeFile(settingsPath, `${JSON.stringify(settings, null, 2)}\n`, 'utf8');
+  }
   const client = await daemonClient(data, undefined, { useFixtures: false, cleanEnv: true });
   const daemon = client.start();
   let stderr = '';
   daemon.stderr.on('data', (chunk) => {
     stderr += chunk;
   });
+  const call = async (command, args = {}, timeoutMs = 15_000) =>
+    Promise.race([
+      client.call(command, args),
+      sleep(timeoutMs).then(() => {
+        throw new Error(`IPC ${command} timed out`);
+      }),
+    ]);
   const result = {
     finalText: '',
     usage: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0, costUsd: null },
@@ -173,12 +187,12 @@ export async function runLumen({
   try {
     await client.ready();
     result.daemonBuild = client.build;
-    const accounts = await client.call('list_accounts');
+    const accounts = await call('list_accounts');
     const wanted = provider === 'codex' ? 'gpt' : provider;
     const account = accounts.find((a) => a.provider === wanted);
     if (!account) throw new Error(`No ${wanted} account in the copied Lumen data dir`);
     const readQuota = async () => {
-      const rows = await client.call('get_usage').catch(() => []);
+      const rows = await call('get_usage', {}, 15_000).catch(() => []);
       const row = rows.find((usage) => usage.accountId === account.id || usage.account_id === account.id);
       const window = row?.windows?.[0];
       return {
@@ -188,7 +202,7 @@ export async function runLumen({
       };
     };
     const quotaBefore = await readQuota();
-    const session = await client.call('create_session', { workspace: worktree });
+    const session = await call('create_session', { workspace: worktree });
     const sent = client
       .call('send_message', {
         id: session.id,
@@ -210,15 +224,15 @@ export async function runLumen({
     ]);
     if (raced.timeout) {
       result.timedOut = true;
-      await client.call('cancel_run', { id: session.id }).catch(() => {});
+      await call('cancel_run', { id: session.id }, 10_000).catch(() => {});
     }
     const idleLimit = Math.ceil(timeout / 200);
     for (let i = 0; i < idleLimit; i++) {
-      const status = await client.call('__status').catch(() => ({ idle: true }));
+      const status = await call('__status', {}, 5_000).catch(() => ({ idle: true }));
       if (status.idle) break;
       await sleep(200);
     }
-    const messages = await client.call('get_messages', { id: session.id });
+    const messages = await call('get_messages', { id: session.id });
     const parsed = parseLumen(messages);
     Object.assign(result, parsed);
     if (provider === 'opencode' && result.usage.input > 0) {
@@ -236,7 +250,7 @@ export async function runLumen({
   } finally {
     result.wallMs = Date.now() - started;
     result.stderr = stderr;
-    await client.call('__shutdown').catch(() => {});
+    await call('__shutdown', {}, 5_000).catch(() => {});
     await Promise.race([new Promise((resolve) => daemon.once('exit', resolve)), sleep(5000)]);
     if (daemon.exitCode === null) {
       await runCommand('taskkill.exe', ['/pid', String(daemon.pid), '/T', '/F'], {
