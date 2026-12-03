@@ -634,12 +634,20 @@ fn position(path: &Path, args: &Value) -> Result<(u64, u64), String> {
                     .lines()
                     .nth(line.saturating_sub(1) as usize)
                     .ok_or_else(|| format!("{} has no line {line}", path.display()))?;
-                symbol
-                    .and_then(|name| word_index(content, name))
-                    .map(|byte| {
+                match symbol.and_then(|name| word_index(content, name)) {
+                    Some(byte) => {
                         content[..byte].chars().map(char::len_utf16).sum::<usize>() as u64 + 1
-                    })
-                    .unwrap_or(1)
+                    }
+                    None => {
+                        if let Some(name) = symbol {
+                            return Err(format!(
+                                "`{name}` is not on line {line} of {}; pass the exact `column`",
+                                path.display()
+                            ));
+                        }
+                        1
+                    }
+                }
             }
         };
         return Ok((line.saturating_sub(1), column - 1));
@@ -991,6 +999,7 @@ mod tests {
         assert_eq!((line, character), (1, 4));
         let (line, character) = position(&path, &json!({"line":2,"symbol":"foo"})).unwrap();
         assert_eq!((line, character), (1, 10));
+        assert!(position(&path, &json!({"line":1,"symbol":"bar"})).is_err());
         assert!(position(&path, &json!({"symbol":"oo"})).is_err());
     }
 
