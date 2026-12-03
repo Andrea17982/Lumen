@@ -335,12 +335,17 @@ pub async fn call(
                 connection.drain(emit);
                 Ok(serde_json::to_string(&answer).unwrap_or_default())
             }
-            n if n.starts_with("lumen_graph_") => crate::graph_mcp::call(
-                crate::api::root(input.config)?,
-                input.workspace,
-                &n[12..],
-                args,
-            ),
+            n if n.starts_with("lumen_graph_") => {
+                let data = crate::api::root(input.config)?.to_path_buf();
+                let root = input.workspace.to_path_buf();
+                let tool = n[12..].to_string();
+                let args = args.clone();
+                tokio::task::spawn_blocking(move || {
+                    crate::graph_mcp::call(&data, &root, &tool, &args)
+                })
+                .await
+                .map_err(|e| format!("Project tool failed: {e}"))?
+            }
             _ => Err("Unknown project tool".into()),
         }
     };
