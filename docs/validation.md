@@ -61,5 +61,6 @@ These are single configurations, not certified:
 - **Integrations.** Portability is limited to the documented subset ([Providers](providers.md#shared-integrations)). Cursor runs in Autopilot only. Droid has no Ask first. API adapters buffer responses and are not Orchestra workers.
 - **Memory and schedules.** Facts come from model replies and can echo untrusted content. Routine end dates use UTC. The Orchestra time limit counts active time only.
 - **Graph.** Pattern-based. Arbitrary aliases, dynamic paths and Godot UIDs are not resolved.
+- **Measured savings.** The Anthropic prompt cache and the shell-output filter are covered by deterministic tests; a live measurement of token savings is still to do. No language-server navigation tool ships in this version.
 - **Moli.** Results vary by site; there is no Canvas/WebGL parity.
 - **Security.** Autopilot has full OS-user access, the database is not encrypted, and packages are unsigned. See [Security](../SECURITY.md).
