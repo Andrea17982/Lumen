@@ -55,6 +55,47 @@ enum Session {
     Stdio(Box<StdioSession>),
     Http(crate::shared_http::Session),
 }
+const MCP_TEXT_LIMIT: usize = 12_000;
+const MCP_TEXT_HALF: usize = MCP_TEXT_LIMIT / 2;
+
+/// MCP servers can return files, logs or documents far larger than a turn needs.
+/// Keep a bounded head and tail so both the beginning and the failure signal survive.
+fn bound_text(text: &str) -> String {
+    if text.chars().count() <= MCP_TEXT_LIMIT {
+        return text.to_owned();
+    }
+    let head: String = text.chars().take(MCP_TEXT_HALF).collect();
+    let tail: String = text
+        .chars()
+        .rev()
+        .take(MCP_TEXT_HALF)
+        .collect::<String>()
+        .chars()
+        .rev()
+        .collect();
+    format!(
+        "{head}\n[Lumen: MCP result truncated; kept the first and last {MCP_TEXT_HALF} characters of {}]\n{tail}",
+        text.chars().count()
+    )
+}
+
+fn bound_result(mut value: Value) -> Value {
+    if let Some(content) = value.get_mut("content").and_then(Value::as_array_mut) {
+        for part in content {
+            if part.get("type").and_then(Value::as_str) == Some("text") {
+                if let Some(text) = part.get("text").and_then(Value::as_str) {
+                    part["text"] = json!(bound_text(text));
+                }
+            }
+        }
+        return value;
+    }
+    if let Some(text) = value.as_str() {
+        return json!(bound_text(text));
+    }
+    value
+}
+
 impl Session {
     fn capabilities(&self) -> Value {
         match self {
@@ -647,7 +688,14 @@ impl Hub {
                 .rpc(method, params, browser)
                 .await;
             return match result {
-                Ok(result) => json!({"content":[{"type":"text","text":result.to_string()}]}),
+                Ok(result) => {
+                    let text = if browser.code_only() {
+                        result.to_string()
+                    } else {
+                        bound_text(&result.to_string())
+                    };
+                    json!({"content":[{"type":"text","text":text}]})
+                }
                 Err(reason) => {
                     self.remove_tools(server);
                     if let Some(session) = self.sessions.remove(server) {
@@ -688,7 +736,10 @@ impl Hub {
             )
             .await
         {
-            Ok(result) => result,
+            // Code Mode keeps large results in turn-local documents for explicit reads;
+            // bounding here would destroy that path before the model can use it.
+            Ok(result) if browser.code_only() => result,
+            Ok(result) => bound_result(result),
             Err(reason) => {
                 if let Some(session) = self.sessions.remove(&server) {
                     let _ = session.close().await;
@@ -1153,5 +1204,28 @@ pub(crate) mod tests {
             .await["isError"],
             true
         );
+    }
+
+    #[test]
+    fn oversized_mcp_text_is_bounded_but_keeps_both_ends() {
+        let text = format!("HEAD{}TAIL", "x".repeat(MCP_TEXT_LIMIT * 2));
+        let bounded = bound_text(&text);
+        assert!(bounded.chars().count() < text.chars().count());
+        assert!(bounded.starts_with("HEAD"));
+        assert!(bounded.ends_with("TAIL"));
+        assert!(bounded.contains("MCP result truncated"));
+        assert_eq!(bound_text("small"), "small");
+    }
+
+    #[test]
+    fn mcp_content_parts_are_bounded_without_losing_structure() {
+        let value = json!({
+            "content": [{"type": "text", "text": "y".repeat(MCP_TEXT_LIMIT + 10)}],
+            "structuredContent": {"keep": true}
+        });
+        let bounded = bound_result(value);
+        assert_eq!(bounded["structuredContent"]["keep"], true);
+        let text = bounded["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains("MCP result truncated"));
     }
 }

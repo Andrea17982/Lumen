@@ -70,7 +70,8 @@ export async function runNative({ task, worktree, model, effort, logDir }) {
   } else {
     args.push('--auto');
   }
-  if (model) args.push('--model', model);
+  const selected = model && effort && !model.includes('#') ? `${model}#${effort}` : model;
+  if (selected) args.push('--model', selected);
   const r = await runCommand(command(), args, {
     cwd: worktree,
     input: task.prompt,

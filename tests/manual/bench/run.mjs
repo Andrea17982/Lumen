@@ -42,29 +42,29 @@ const MODELS = {
     model: 'claude-sonnet-5-5',
     nativeModel: 'claude-sonnet-5-5',
     lumenModel: 'sonnet',
-    efforts: ['low'],
+    efforts: ['high'],
   },
   opencode: {
     model: 'opencode-go/deepseek-v4.1-flash',
     nativeModel: 'opencode-go/deepseek-v4.1-flash',
     lumenModel: 'opencode-go/deepseek-v4.1-flash',
-    efforts: ['low'],
+    efforts: ['max'],
   },
   antigravity: {
     model: 'gemini-4-hydrogen',
     nativeModel: 'gemini-4-hydrogen',
     lumenModel: (effort) => `gemini-4-hydrogen-${effort || 'medium'}`,
-    efforts: ['low'],
+    efforts: ['xhigh'],
   },
   codex: {
     model: 'gpt-6.2-sol',
     nativeModel: 'gpt-6.2-sol',
     lumenModel: 'gpt-6.2-sol',
-    efforts: ['low'],
+    efforts: ['high'],
   },
   ollama: { model: '', nativeModel: '', lumenModel: '', efforts: [''] },
 };
-const STAGE_A = new Set(['N1', 'N2', 'N3', 'N4']);
+const STAGE_A = new Set(['N1', 'N2', 'N3', 'N4', 'N5', 'N6']);
 const STAGE_B = new Set(['N2', 'N3']);
 const REPEATS_A = { claude: 1, default: 2 };
 const REPEATS_B = { default: 3 };
@@ -78,8 +78,10 @@ function parseArgs(argv) {
     else if (arg === '--stage') out.stage = next();
     else if (arg === '--provider') out.provider = next();
     else if (arg === '--task') out.task = next();
+    else if (arg === '--tasks') out.tasks = next();
     else if (arg === '--rep') out.rep = Number(next());
     else if (arg === '--arm') out.arm = next();
+    else if (arg === '--arms') out.arms = next();
     else if (arg === '--limit') out.limit = Number(next());
     else if (arg === '--resume') out.resume = true;
     else if (arg === '--retry-failed') out.retryFailed = true;
@@ -147,9 +149,11 @@ function effortsFor(stage, provider) {
   return stage === 'b' ? ['low', 'high'] : MODELS[provider]?.efforts ?? ['low'];
 }
 
-function buildCells({ state, repos, tasks, stage, provider, taskId, arm, rep, retryFailed }) {
+function buildCells({ state, repos, tasks, stage, provider, taskId, taskIds, arm, arms, rep, retryFailed }) {
   const categories = stage === 'b' ? STAGE_B : STAGE_A;
   const providers = !provider || provider === 'all' ? Object.keys(DEFAULT_BUDGET) : [provider];
+  const taskFilter = taskIds ? new Set(taskIds.split(',')) : null;
+  const armFilter = arms ? new Set(arms.split(',')) : null;
   const cells = [];
   for (const p of providers) {
     const config = MODELS[p];
@@ -160,8 +164,11 @@ function buildCells({ state, repos, tasks, stage, provider, taskId, arm, rep, re
     for (const task of tasks) {
       if (!categories.has(task.category)) continue;
       if (taskId && task.id !== taskId) continue;
+      if (taskFilter && !taskFilter.has(task.id)) continue;
       for (const a of armsFor(p)) {
+        if (task.lumenOnly && a === 'N') continue;
         if (arm && a !== arm) continue;
+        if (armFilter && !armFilter.has(a)) continue;
         for (let r = 1; r <= repsFor(stage, p); r++) {
           if (rep && r !== rep) continue;
           for (const effort of effortsFor(stage, p)) {
@@ -196,7 +203,10 @@ function buildCells({ state, repos, tasks, stage, provider, taskId, arm, rep, re
 
 async function writeArtifacts(dir, { task, result, checks, diff }) {
   await mkdir(dir, { recursive: true });
-  await writeFile(path.join(dir, 'prompt.txt'), `${task.prompt}\n`, 'utf8');
+  const prompt = Array.isArray(task.turns)
+    ? task.turns.map((turn) => turn.text ?? turn.prompt ?? '').join('\n\n---\n\n')
+    : task.prompt;
+  await writeFile(path.join(dir, 'prompt.txt'), `${prompt}\n`, 'utf8');
   await writeFile(path.join(dir, 'result.json'), `${JSON.stringify(result, null, 2)}\n`, 'utf8');
   await writeFile(path.join(dir, 'stdout.txt'), result.stdout ?? '', 'utf8');
   await writeFile(path.join(dir, 'stderr.txt'), result.stderr ?? '', 'utf8');
@@ -259,7 +269,17 @@ async function applySetup(task, worktree) {
   }
 }
 
-async function gitGrep(worktree, pattern) {
+async function gitGrep(worktree, pattern, file = null) {
+  const paths = file
+    ? [file]
+    : [
+        '.',
+        ':(exclude)target',
+        ':(exclude)node_modules',
+        ':(exclude)dist',
+        ':(exclude)LUMEN.md',
+        ':(exclude).lumen',
+      ];
   const r = await runCommand('git', [
     'grep',
     '-n',
@@ -267,12 +287,7 @@ async function gitGrep(worktree, pattern) {
     '-e',
     pattern,
     '--',
-    '.',
-    ':(exclude)target',
-    ':(exclude)node_modules',
-    ':(exclude)dist',
-    ':(exclude)LUMEN.md',
-    ':(exclude).lumen',
+    ...paths,
   ], { cwd: worktree, timeoutMs: 120_000 });
   if (r.code === 1) return { found: false, output: '' };
   if (r.code !== 0) {
@@ -293,10 +308,24 @@ async function verify(task, result, worktree) {
       const pass = r.code === 0;
       checks.push({ kind: 'command', command: check.command, pass, code: r.code, output: (r.stdout + r.stderr).slice(-4000) });
       ok &&= pass;
-    } else if (check.kind === 'absent' || check.kind === 'present') {
-      const r = await gitGrep(worktree, check.pattern);
-      const pass = !r.error && (check.kind === 'absent' ? !r.found : r.found);
-      checks.push({ kind: check.kind, pattern: check.pattern, pass, matches: r.output.slice(0, 2000), error: r.error });
+    } else if (
+      check.kind === 'absent' ||
+      check.kind === 'present' ||
+      check.kind === 'absentIn' ||
+      check.kind === 'presentIn'
+    ) {
+      const scoped = check.kind === 'absentIn' || check.kind === 'presentIn';
+      const r = await gitGrep(worktree, check.pattern, scoped ? check.path : null);
+      const absent = check.kind === 'absent' || check.kind === 'absentIn';
+      const pass = !r.error && (absent ? !r.found : r.found);
+      checks.push({
+        kind: check.kind,
+        pattern: check.pattern,
+        path: scoped ? check.path : undefined,
+        pass,
+        matches: r.output.slice(0, 2000),
+        error: r.error,
+      });
       ok &&= pass;
     } else if (check.kind === 'answerAllOf' || check.kind === 'answerNoneOf') {
       const matches = check.patterns.map((p) => new RegExp(p, 'i').test(result.finalText ?? ''));
@@ -383,7 +412,9 @@ async function main() {
     stage: args.stage,
     provider: args.provider,
     taskId: args.task,
+    taskIds: args.tasks,
     arm: args.arm,
+    arms: args.arms,
     rep: args.rep,
     retryFailed: args.retryFailed,
   });

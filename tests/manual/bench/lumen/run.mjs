@@ -189,7 +189,24 @@ export async function runLumen({
     result.daemonBuild = client.build;
     const accounts = await call('list_accounts');
     const wanted = provider === 'codex' ? 'gpt' : provider;
-    const account = accounts.find((a) => a.provider === wanted);
+    let account = accounts.find((a) => a.provider === wanted);
+    if (wanted === 'claude') {
+      // A database can keep several Claude slots, including a signed-out one.
+      // The benchmark must use the slot whose copied OAuth token is still valid.
+      for (const candidate of accounts.filter((a) => a.provider === 'claude')) {
+        const credential = path.join(data, 'accounts', candidate.id, '.credentials.json');
+        try {
+          const value = JSON.parse(await readFile(credential, 'utf8'));
+          if (
+            value.claudeAiOauth &&
+            Number(value.claudeAiOauth.expiresAt) > Date.now()
+          ) {
+            account = candidate;
+            break;
+          }
+        } catch {}
+      }
+    }
     if (!account) throw new Error(`No ${wanted} account in the copied Lumen data dir`);
     const readQuota = async () => {
       const rows = await call('get_usage', {}, 15_000).catch(() => []);
@@ -203,47 +220,72 @@ export async function runLumen({
     };
     const quotaBefore = await readQuota();
     const session = await call('create_session', { workspace: worktree });
-    const sent = client
-      .call('send_message', {
-        id: session.id,
-        text: task.prompt,
-        options: {
-          mode: account.provider,
-          accountId: account.id,
-          model: model || null,
-          effort: effort || '',
-          accessMode: task.permission,
-          autoReview: false,
-        },
-      })
-      .catch((error) => ({ error: String(error) }));
+    const turns =
+      Array.isArray(task.turns) && task.turns.length
+        ? task.turns
+        : [{ text: task.prompt, permission: task.permission, model, effort }];
     const timeout = (task.timeoutSeconds ?? 900) * 1000;
-    const raced = await Promise.race([
-      sent.then((value) => ({ value })),
-      sleep(timeout).then(() => ({ timeout: true })),
-    ]);
-    if (raced.timeout) {
-      result.timedOut = true;
-      await call('cancel_run', { id: session.id }, 10_000).catch(() => {});
+    let lastMessages = [];
+    for (const turn of turns) {
+      const sent = client
+        .call('send_message', {
+          id: session.id,
+          text: turn.text ?? turn.prompt ?? '',
+          options: {
+            mode: account.provider,
+            accountId: account.id,
+            model: turn.model ?? model ?? null,
+            effort: turn.effort ?? effort ?? '',
+            accessMode: turn.permission ?? task.permission,
+            autoReview: false,
+          },
+        })
+        .catch((error) => ({ error: String(error) }));
+      const raced = await Promise.race([
+        sent.then((value) => ({ value })),
+        sleep(timeout).then(() => ({ timeout: true })),
+      ]);
+      if (raced.timeout) {
+        result.timedOut = true;
+        await call('cancel_run', { id: session.id }, 10_000).catch(() => {});
+        break;
+      }
+      if (raced.value?.error) {
+        result.errors.push(raced.value.error);
+        break;
+      }
+      const idleLimit = Math.ceil(timeout / 200);
+      for (let i = 0; i < idleLimit; i++) {
+        const status = await call('__status', {}, 5_000).catch(() => ({ idle: true }));
+        if (status.idle) break;
+        await sleep(200);
+      }
+      const messages = await call('get_messages', { id: session.id });
+      lastMessages = messages;
+      const parsed = parseLumen(messages);
+      result.finalText = parsed.finalText || result.finalText;
+      result.toolCalls += parsed.toolCalls;
+      result.assistantMessages += parsed.assistantMessages;
+      result.toolNames.push(...parsed.toolNames);
+      result.errors.push(...parsed.errors);
+      result.quota.push(...parsed.quota);
+      result.validation.push(...parsed.validation);
+      result.usage.input = Math.max(result.usage.input, parsed.usage.input);
+      result.usage.cacheRead = Math.max(result.usage.cacheRead, parsed.usage.cacheRead);
+      result.usage.cacheWrite = Math.max(result.usage.cacheWrite, parsed.usage.cacheWrite);
+      result.usage.output = Math.max(result.usage.output, parsed.usage.output);
+      result.usage.costUsd = Math.max(result.usage.costUsd ?? 0, parsed.usage.costUsd ?? 0);
+      if (provider === 'opencode' && parsed.usage.input > 0) {
+        // ACP `used` is context occupancy, not the last request's input tokens.
+        result.contextUsed = Math.max(result.contextUsed ?? 0, parsed.usage.input);
+      }
     }
-    const idleLimit = Math.ceil(timeout / 200);
-    for (let i = 0; i < idleLimit; i++) {
-      const status = await call('__status', {}, 5_000).catch(() => ({ idle: true }));
-      if (status.idle) break;
-      await sleep(200);
-    }
-    const messages = await call('get_messages', { id: session.id });
-    const parsed = parseLumen(messages);
-    Object.assign(result, parsed);
-    if (provider === 'opencode' && result.usage.input > 0) {
-      // ACP `used` is context occupancy, not the last request's input tokens.
-      result.contextUsed = result.usage.input;
+    if (provider === 'opencode' && (result.contextUsed ?? 0) > 0) {
       result.usage = { input: 0, cacheRead: 0, cacheWrite: 0, output: 0, costUsd: null };
     }
-    result.quotaSnapshot = parsed.quota;
+    result.quotaSnapshot = result.quota;
     result.quota = { before: quotaBefore, after: await readQuota() };
-    if (raced.value?.error) result.errors.push(raced.value.error);
-    result.stdout = JSON.stringify(messages);
+    result.stdout = JSON.stringify(lastMessages);
   } catch (error) {
     result.errors.push(String(error.message ?? error));
     result.exitCode = 1;

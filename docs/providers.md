@@ -48,6 +48,7 @@ CODEX_HOME='/path/to/lumen/accounts/<uuid>' codex login
 | Ask first | Native callbacks (Claude, Codex, OpenCode) or one-shot host decisions (APIs). Google print runners have no equivalent. |
 
 - Reviewers and analysis workers are always read-only.
+- **Antigravity in Read only.** The graph MCP server is not offered in this profile: the CLI denies its MCP reads, so Lumen points the model at project-only built-in search, list and read tools. File edits and Autopilot keep the graph.
 - A profile change applies from the next action.
 - Questions, clarified requirements and past approvals never raise the profile.
 - Native provider and organization policies still apply.
@@ -75,7 +76,7 @@ The versioned Rust contract (`capability_catalog.rs`) declares what each of the 
 | --- | --- | --- | --- | --- |
 | Claude Code | Native continuation | All four | Native MCP + filtered owner gateway | Input when emitted; no cost |
 | Codex | Native continuation | All four | Native MCP + filtered owner gateway | Input when emitted; no cost |
-| Antigravity | Context continuation | No Approve each | Native namespaces or gateway | Input when emitted; no cost |
+| Antigravity | Context continuation | No Approve each | Native namespaces or gateway; graph only in File edits/Autopilot | Input when emitted; no cost |
 | OpenCode | ACP load/continuation | All four, verified session policy | Moli/graph + shared MCP via ACP | Unavailable |
 | Cursor CLI | Headless continuation | Autopilot only | Native profile only | Unavailable |
 | Factory Droid | Headless continuation | Read only, File edits, Autopilot (`--auto`) | Native profile only | Unavailable |

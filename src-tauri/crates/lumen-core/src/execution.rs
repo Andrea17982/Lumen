@@ -121,6 +121,8 @@ pub struct Snapshot {
     cache_read: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     cache_write: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cache_hit_ratio: Option<f64>,
 }
 pub struct Trace {
     snapshot: Snapshot,
@@ -154,6 +156,7 @@ impl Trace {
                 code_mode: None,
                 cache_read: None,
                 cache_write: None,
+                cache_hit_ratio: None,
             },
             tools: HashSet::new(),
             questions: HashSet::new(),
@@ -226,6 +229,13 @@ impl Trace {
             }
             if let Some(write) = value["cacheWriteTokens"].as_u64() {
                 self.snapshot.cache_write = Some(write);
+            }
+            if let (Some(read), Some(input)) =
+                (self.snapshot.cache_read, value["inputTokens"].as_u64())
+            {
+                if input > 0 {
+                    self.snapshot.cache_hit_ratio = Some(read as f64 / input as f64);
+                }
             }
         }
         if event.kind == "latency" {
@@ -461,9 +471,14 @@ mod tests {
             r#"{"read":100,"write":20,"prompt":"private","tool":"private"}"#,
         ));
         trace.observe(&event("cache", r#"{"read":50,"write":5}"#));
+        trace.observe(&event(
+            "native-usage",
+            r#"{"inputTokens":400,"cachedTokens":300}"#,
+        ));
         let value: serde_json::Value = serde_json::from_str(&trace.activity().text).unwrap();
-        assert_eq!(value["cacheRead"], 150);
+        assert_eq!(value["cacheRead"], 300);
         assert_eq!(value["cacheWrite"], 25);
+        assert_eq!(value["cacheHitRatio"], 0.75);
         assert!(!trace.activity().text.contains("private"));
     }
 
