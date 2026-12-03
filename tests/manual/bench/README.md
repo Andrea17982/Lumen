@@ -40,7 +40,7 @@ node tests/manual/bench/cleanup.mjs wp0
 | OpenCode | `opencode-go/deepseek-v4.1-flash` | 36 | shares quota with the current session |
 | Antigravity | `gemini-4-hydrogen` | 24 | Google AI Pro |
 | Ollama | largest local model | 16 | no quota, slower |
-| Codex | `gpt-6.2-sol` | 0 | weekly quota exhausted; resume after reset |
+| Codex | `gpt-6.2-sol` | 24 | weekly quota restored on 2026-12-03 |
 | APIs | — | 0 live | no keys |
 
 Stage A uses 2 repetitions (1 for Claude), one effort, and is descriptive. Stage B uses 3 repetitions and two efforts; only Stage B can decide an option.

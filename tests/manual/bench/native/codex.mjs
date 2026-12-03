@@ -66,27 +66,49 @@ export function parseCodex(text) {
       continue;
     }
     const params = v.params ?? v;
-    const item = params.item ?? params;
-    if (item?.type === 'agentMessage' && typeof item.text === 'string') {
+    const item = params.item ?? v.item;
+    if (item?.type === 'agent_message' && typeof item.text === 'string') {
       out.finalText = item.text;
       out.assistantMessages += 1;
     }
-    if (item?.type === 'commandExecution' || item?.type === 'mcpToolCall') {
+    if (
+      item?.type === 'command_execution' ||
+      item?.type === 'mcp_tool_call' ||
+      item?.type === 'file_change'
+    ) {
       out.toolCalls += 1;
       if (item.tool) out.toolNames.push(item.tool);
     }
-    const usage = params.usage ?? params.tokenUsage?.last ?? {};
-    out.usage.input = Math.max(out.usage.input, Number(usage.inputTokens ?? usage.input_tokens ?? 0));
-    out.usage.cacheRead = Math.max(out.usage.cacheRead, Number(usage.cachedInputTokens ?? usage.cache_read_input_tokens ?? 0));
-    out.usage.output = Math.max(out.usage.output, Number(usage.outputTokens ?? usage.output_tokens ?? 0));
-    if (params.error) out.errors.push(String(params.error.message ?? params.error));
+    const usage = params.usage ?? v.usage ?? params.tokenUsage?.last ?? {};
+    out.usage.input = Math.max(out.usage.input, Number(usage.input_tokens ?? usage.inputTokens ?? 0));
+    out.usage.cacheRead = Math.max(
+      out.usage.cacheRead,
+      Number(usage.cached_input_tokens ?? usage.cachedInputTokens ?? 0),
+    );
+    out.usage.cacheWrite = Math.max(
+      out.usage.cacheWrite,
+      Number(usage.cache_write_input_tokens ?? 0),
+    );
+    out.usage.output = Math.max(
+      out.usage.output,
+      Number(usage.output_tokens ?? usage.outputTokens ?? 0),
+    );
+    if (v.type === 'turn.failed' || params.error) {
+      out.errors.push(String(params.error?.message ?? params.error ?? 'Codex turn failed'));
+    }
   }
+  out.usage.uncached = Math.max(
+    0,
+    out.usage.input - out.usage.cacheRead - out.usage.cacheWrite,
+  );
   return out;
 }
 
 export async function runNative({ campaign, task, worktree, model, effort, logDir }) {
   const { home, user } = await prepareCodexHome(campaign);
-  const args = ['exec', '--json', '--ignore-user-config', '-'];
+  const args = ['exec', '--json', '--ignore-user-config'];
+  if (process.platform === 'win32') args.push('-c', 'windows.sandbox="unelevated"');
+  args.push('-');
   if (model) args.push('-m', model);
   if (effort) args.push('-c', `model_reasoning_effort=${JSON.stringify(effort)}`);
   if (task.permission === 'read-only') args.push('-s', 'read-only');
@@ -94,7 +116,7 @@ export async function runNative({ campaign, task, worktree, model, effort, logDi
   else args.push('--dangerously-bypass-approvals-and-sandbox');
   const r = await runCommand(command(), args, {
     cwd: worktree,
-    env: cleanEnv({ CODEX_HOME: home, HOME: user, USERPROFILE: user, LUMEN_BENCH: '1' }),
+    env: cleanEnv({ CODEX_HOME: home, LUMEN_BENCH: '1' }),
     input: task.prompt,
     timeoutMs: (task.timeoutSeconds ?? 900) * 1000,
     shell: process.platform === 'win32',
