@@ -1,5 +1,5 @@
 # Release history
 
-- [0.20.0](0.20.0.md) - Less noisy tool output, Anthropic prompt caching and the OpenCode context window.
+- [0.21.0](0.21.0.md) - Antigravity read-only recovery, bounded MCP results and cache-hit telemetry.
 
 Earlier versions and their changelogs are on [GitHub Releases](https://github.com/Andrea17982/Lumen/releases) and in their Git tags.
