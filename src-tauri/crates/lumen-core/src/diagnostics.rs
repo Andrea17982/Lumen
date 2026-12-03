@@ -79,15 +79,15 @@ impl Report {
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
-struct Server {
-    name: String,
-    command: String,
-    args: Vec<String>,
-    address: Option<SocketAddr>,
-    extensions: Vec<String>,
-    root: Option<String>,
-    initialization_options: Value,
-    timeout_seconds: u64,
+pub(crate) struct Server {
+    pub(crate) name: String,
+    pub(crate) command: String,
+    pub(crate) args: Vec<String>,
+    pub(crate) address: Option<SocketAddr>,
+    pub(crate) extensions: Vec<String>,
+    pub(crate) root: Option<String>,
+    pub(crate) initialization_options: Value,
+    pub(crate) timeout_seconds: u64,
 }
 
 impl Default for Server {
@@ -105,7 +105,7 @@ impl Default for Server {
     }
 }
 
-fn servers(root: &Path) -> Result<Vec<Server>, String> {
+pub(crate) fn servers(root: &Path) -> Result<Vec<Server>, String> {
     let path = root.join(".lumen/diagnostics.json");
     if path.exists() {
         #[derive(Deserialize)]
@@ -154,7 +154,7 @@ fn servers(root: &Path) -> Result<Vec<Server>, String> {
     ])
 }
 
-fn language(path: &Path) -> &'static str {
+pub(crate) fn language(path: &Path) -> &'static str {
     match path.extension().and_then(|s| s.to_str()).unwrap_or("") {
         "rs" => "rust",
         "ts" | "mts" | "cts" => "typescript",
@@ -167,7 +167,7 @@ fn language(path: &Path) -> &'static str {
     }
 }
 
-fn project_root(root: &Path, file: &Path) -> PathBuf {
+pub(crate) fn project_root(root: &Path, file: &Path) -> PathBuf {
     for dir in file.ancestors().skip(1).take_while(|p| p.starts_with(root)) {
         if [
             "Cargo.toml",
@@ -191,10 +191,10 @@ fn project_root(root: &Path, file: &Path) -> PathBuf {
     root.into()
 }
 
-type Input = BufReader<Box<dyn AsyncRead + Send + Unpin>>;
-type Output = Box<dyn AsyncWrite + Send + Unpin>;
+pub(crate) type Input = BufReader<Box<dyn AsyncRead + Send + Unpin>>;
+pub(crate) type Output = Box<dyn AsyncWrite + Send + Unpin>;
 
-async fn write(output: &mut Output, value: Value) -> Result<(), String> {
+pub(crate) async fn write(output: &mut Output, value: Value) -> Result<(), String> {
     let body = serde_json::to_vec(&value).map_err(|e| e.to_string())?;
     output
         .write_all(format!("Content-Length: {}\r\n\r\n", body.len()).as_bytes())
@@ -204,7 +204,7 @@ async fn write(output: &mut Output, value: Value) -> Result<(), String> {
     output.flush().await.map_err(|e| e.to_string())
 }
 
-async fn read(input: &mut Input) -> Result<Value, String> {
+pub(crate) async fn read(input: &mut Input) -> Result<Value, String> {
     let mut length = None;
     let mut header_bytes = 0;
     loop {
@@ -265,7 +265,11 @@ fn diagnostic_items(file: &str, items: &Value) -> Vec<Diagnostic> {
         .collect()
 }
 
-async fn callback(output: &mut Output, message: &Value, options: &Value) -> Result<(), String> {
+pub(crate) async fn callback(
+    output: &mut Output,
+    message: &Value,
+    options: &Value,
+) -> Result<(), String> {
     let Some(id) = message.get("id") else {
         return Ok(());
     };
@@ -276,7 +280,9 @@ async fn callback(output: &mut Output, message: &Value, options: &Value) -> Resu
         }).collect()),
         "workspace/applyEdit" => json!({"applied":false,"failureReason":"Lumen's diagnostics client is read-only"}),
         "workspace/workspaceFolders" => Value::Null,
-        "window/workDoneProgress/create" | "workspace/diagnostic/refresh" => Value::Null,
+        "window/workDoneProgress/create" | "workspace/diagnostic/refresh" | "client/registerCapability" => Value::Null,
+        "window/showMessageRequest" => Value::Null,
+        "window/showDocument" => json!({"success":false}),
         _ => return write(output, json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":"Unsupported diagnostic-client request"}})).await,
     };
     write(output, json!({"jsonrpc":"2.0","id":id,"result":result})).await
