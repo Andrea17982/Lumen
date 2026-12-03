@@ -771,7 +771,17 @@ async fn execute_inner(
     }
     c.args(args);
     let prompt = if *p == Provider::Antigravity {
-        format!("{}\n", wire_prompt(p, input.prompt))
+        let mut prompt = if input.access == AccessMode::ReadOnly {
+            crate::turns::without_graph(input.prompt)
+        } else {
+            input.prompt.to_owned()
+        };
+        if input.access == AccessMode::ReadOnly {
+            prompt.push_str(
+                "\nRead-only Antigravity: inspect only project files with the built-in search, list and read tools. Do not run shell commands and do not read account, configuration or MCP files.",
+            );
+        }
+        format!("{}\n", wire_prompt(p, &prompt))
     } else {
         input.prompt.to_owned()
     };

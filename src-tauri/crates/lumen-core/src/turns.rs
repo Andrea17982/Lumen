@@ -2274,6 +2274,10 @@ const SKILLS_CLOSE: &str = "</lumen-skills>\n";
 
 /// The prompt without its first `open`…`close` section: Lumen's skill listing for CLIs that load
 /// skills natively, the code-graph hint for CLIs that do not get the graph server.
+pub(crate) fn without_graph(prompt: &str) -> String {
+    without(prompt, GRAPH_OPEN, GRAPH_CLOSE)
+}
+
 fn without(prompt: &str, open: &str, close: &str) -> String {
     match (prompt.find(open), prompt.find(close)) {
         (Some(a), Some(b)) if b > a => format!("{}{}", &prompt[..a], &prompt[b + close.len()..]),
@@ -4009,5 +4013,11 @@ mod resume_tests {
         assert!(fitted.contains("text u1"));
         assert!(fitted.chars().count() <= 300);
         assert!(fitted.ends_with('x'));
+    }
+
+    #[test]
+    fn graph_hint_can_be_removed_without_touching_the_rest() {
+        let prompt = format!("before\n{GRAPH_OPEN}hint\n{GRAPH_CLOSE}after");
+        assert_eq!(without_graph(&prompt), "before\nafter");
     }
 }

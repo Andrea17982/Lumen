@@ -83,7 +83,9 @@ pub fn configure_google_for(
             }
         }
     }
-    if enabled {
+    // Antigravity's read-only mode denies MCP calls. Offering the server there turns a
+    // useful read into a denied tool call, so the graph is not advertised in that mode.
+    if enabled && access != crate::models::AccessMode::ReadOnly {
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
         servers.insert(SERVER.into(),json!({"command":exe.to_string_lossy(),"args":[CONTEXT_FLAG,data.to_string_lossy()],"trust":true,"disabled":false}));
     } else {
@@ -364,9 +366,25 @@ mod tests {
                 r#"{"theme":"native","mcpServers":{"other":{"command":"kept"}}}"#,
             )
             .unwrap();
-            configure_google(&account, &provider, &fixture.root, true).unwrap();
+            configure_google_for(
+                &account,
+                &provider,
+                &fixture.root,
+                true,
+                None,
+                crate::models::AccessMode::Autopilot,
+            )
+            .unwrap();
             let first = std::fs::read(&path).unwrap();
-            configure_google(&account, &provider, &fixture.root, true).unwrap();
+            configure_google_for(
+                &account,
+                &provider,
+                &fixture.root,
+                true,
+                None,
+                crate::models::AccessMode::Autopilot,
+            )
+            .unwrap();
             assert_eq!(first, std::fs::read(&path).unwrap());
             let value: Value = serde_json::from_slice(&first).unwrap();
             assert_eq!(value["mcpServers"]["other"]["command"], "kept");
@@ -378,7 +396,15 @@ mod tests {
             assert!(!String::from_utf8(first)
                 .unwrap()
                 .contains("LUMEN_WORKSPACE_ROOT"));
-            configure_google(&account, &provider, &fixture.root, false).unwrap();
+            configure_google_for(
+                &account,
+                &provider,
+                &fixture.root,
+                false,
+                None,
+                crate::models::AccessMode::Autopilot,
+            )
+            .unwrap();
             let value: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
             assert!(value["mcpServers"].get(SERVER).is_none());
             assert_eq!(value["theme"], "native");
@@ -386,6 +412,25 @@ mod tests {
             assert!(configure_google(&account, &provider, &fixture.root, true).is_err());
             assert_eq!(std::fs::read_to_string(path).unwrap(), "invalid");
         }
+    }
+
+    #[test]
+    fn google_read_only_does_not_offer_the_graph_server() {
+        let fixture = crate::test_support::Fixture::new();
+        let provider = crate::models::Provider::Antigravity;
+        let account = fixture.directory(provider.binary());
+        configure_google_for(
+            &account,
+            &provider,
+            &fixture.root,
+            true,
+            None,
+            crate::models::AccessMode::ReadOnly,
+        )
+        .unwrap();
+        let path = account.join(".gemini/config/mcp_config.json");
+        let value: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        assert!(value["mcpServers"].get(SERVER).is_none());
     }
 
     #[test]

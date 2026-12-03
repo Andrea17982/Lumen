@@ -42,25 +42,25 @@ const MODELS = {
     model: 'claude-sonnet-5-5',
     nativeModel: 'claude-sonnet-5-5',
     lumenModel: 'sonnet',
-    efforts: ['low'],
+    efforts: ['high'],
   },
   opencode: {
     model: 'opencode-go/deepseek-v4.1-flash',
     nativeModel: 'opencode-go/deepseek-v4.1-flash',
     lumenModel: 'opencode-go/deepseek-v4.1-flash',
-    efforts: ['low'],
+    efforts: ['max'],
   },
   antigravity: {
     model: 'gemini-4-hydrogen',
     nativeModel: 'gemini-4-hydrogen',
     lumenModel: (effort) => `gemini-4-hydrogen-${effort || 'medium'}`,
-    efforts: ['low'],
+    efforts: ['xhigh'],
   },
   codex: {
     model: 'gpt-6.2-sol',
     nativeModel: 'gpt-6.2-sol',
     lumenModel: 'gpt-6.2-sol',
-    efforts: ['low'],
+    efforts: ['high'],
   },
   ollama: { model: '', nativeModel: '', lumenModel: '', efforts: [''] },
 };
@@ -78,8 +78,10 @@ function parseArgs(argv) {
     else if (arg === '--stage') out.stage = next();
     else if (arg === '--provider') out.provider = next();
     else if (arg === '--task') out.task = next();
+    else if (arg === '--tasks') out.tasks = next();
     else if (arg === '--rep') out.rep = Number(next());
     else if (arg === '--arm') out.arm = next();
+    else if (arg === '--arms') out.arms = next();
     else if (arg === '--limit') out.limit = Number(next());
     else if (arg === '--resume') out.resume = true;
     else if (arg === '--retry-failed') out.retryFailed = true;
@@ -147,9 +149,11 @@ function effortsFor(stage, provider) {
   return stage === 'b' ? ['low', 'high'] : MODELS[provider]?.efforts ?? ['low'];
 }
 
-function buildCells({ state, repos, tasks, stage, provider, taskId, arm, rep, retryFailed }) {
+function buildCells({ state, repos, tasks, stage, provider, taskId, taskIds, arm, arms, rep, retryFailed }) {
   const categories = stage === 'b' ? STAGE_B : STAGE_A;
   const providers = !provider || provider === 'all' ? Object.keys(DEFAULT_BUDGET) : [provider];
+  const taskFilter = taskIds ? new Set(taskIds.split(',')) : null;
+  const armFilter = arms ? new Set(arms.split(',')) : null;
   const cells = [];
   for (const p of providers) {
     const config = MODELS[p];
@@ -160,8 +164,10 @@ function buildCells({ state, repos, tasks, stage, provider, taskId, arm, rep, re
     for (const task of tasks) {
       if (!categories.has(task.category)) continue;
       if (taskId && task.id !== taskId) continue;
+      if (taskFilter && !taskFilter.has(task.id)) continue;
       for (const a of armsFor(p)) {
         if (arm && a !== arm) continue;
+        if (armFilter && !armFilter.has(a)) continue;
         for (let r = 1; r <= repsFor(stage, p); r++) {
           if (rep && r !== rep) continue;
           for (const effort of effortsFor(stage, p)) {
@@ -383,7 +389,9 @@ async function main() {
     stage: args.stage,
     provider: args.provider,
     taskId: args.task,
+    taskIds: args.tasks,
     arm: args.arm,
+    arms: args.arms,
     rep: args.rep,
     retryFailed: args.retryFailed,
   });
