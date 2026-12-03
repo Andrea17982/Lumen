@@ -133,7 +133,7 @@ async function loadTasks(repos) {
 
 function armsFor(provider) {
   if (provider === 'ollama') return ['L0', 'L0-G'];
-  if (provider === 'opencode') return ['N', 'L0', 'L0-G', 'V'];
+  if (provider === 'opencode' || provider === 'codex') return ['N', 'L0', 'L0-G', 'V'];
   return ['N', 'L0', 'L0-G'];
 }
 
