@@ -94,6 +94,8 @@ After a write turn, Lumen diffs the working tree against that turn's checkpoint.
 
 When verification is enabled, an independent reviewer sees the latest check results for the diff it reviews. Lumen also reuses the latest recorded evidence in a handoff. Failed checks include a compact excerpt. The verification step shows the captured log, within the output limit.
 
+Long successful output from common build, test and Git commands is compacted in Lumen's own tool loops and project checks. Warnings, errors and stack context stay; the full log is kept under `.lumen/spill/`. Failed commands, machine-readable formats and shell syntax with pipes or redirects are returned unchanged.
+
 Missing coverage is reported as missing, never as a pass.
 
 The code graph is pattern-based, not a compiler. It feeds pre- and post-edit impact (callers, tests, contracts) to workers and to integration.

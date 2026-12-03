@@ -56,8 +56,8 @@ Use synthetic data. Any test that contacts a real provider must be deliberate an
 
 ## Releases
 
-1. Bump the version in every crate's `Cargo.toml` and in `Cargo.lock`.
+1. Bump the version in `package.json`, `package-lock.json`, every crate's `Cargo.toml`, `src-tauri/desktop/tauri.conf.json` and the lockfiles.
 2. Write `docs/release-notes/<version>.md` and delete the previous one; GitHub Releases keeps the history.
 3. Run `node tests/docs-check.mjs`. It fails if the crate versions disagree or the release notes are missing.
-4. Signed updates: the workflow signs the Windows setup and the macOS app archive when the repository secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` are set (never on pull requests). The public key is in `tauri.conf.json`. The tagged run also builds `latest.json` with `scripts/update-manifest.mjs`; upload it to the release with the installers, because installed copies read `releases/latest/download/latest.json`. Keep the private key outside the repository and backed up: without it, installed copies cannot receive updates.
+4. Signed updates: the workflow signs the Windows setup and the macOS app archive when the repository secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` are set (never on pull requests). The public key is in `tauri.conf.json`. On a `v*` tag the workflow builds every package, writes `latest.json` and `SHA256SUMS.txt`, and creates or updates the GitHub Release with the changelog and all assets. Installed copies read `releases/latest/download/latest.json`. Keep the private key outside the repository and backed up: without it, installed copies cannot receive updates.
 5. Run the [source build](#build-from-source). It bundles the release daemon and Moli. On Windows, find the installer in `src-tauri/desktop/target/release/bundle/nsis/`. The [release workflow](../.github/workflows/release-builds.yml) defines the packages for each platform.

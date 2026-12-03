@@ -30,6 +30,7 @@ Lumen is free, MIT licensed and still in alpha. Try it, fork it, open an issue o
 - **Splits large tasks with Orchestra.** Once you approve the plan, agents can work in parallel, including across subscriptions.
 - **Shares project memory.** Agents read decisions from `LUMEN.md` so the project has one place for shared context.
 - **Keeps work running in the background.** You can choose whether Lumen stays in the notification area after you close the window.
+- **Keeps tool output readable.** Long successful build and test logs are compacted to their signal; failures, machine formats and the full log in `.lumen/spill/` are untouched.
 
 Orchestra and **Code Mode** are available in Settings. Code Mode groups tool calls into one script to save tokens and draws on Anthropic's experimental approach. Lumen also uses the Moli browser to reduce the amount of web content agents need to process.
 
@@ -39,7 +40,7 @@ Orchestra and **Code Mode** are available in Settings. Code Mode groups tool cal
 
 ## Download
 
-See the [0.18.1 release](https://github.com/Andrea17982/Lumen/releases/tag/v0.18.1) for available packages and SHA-256 checksums. The release targets Windows x64 setup and portable, macOS universal, and Linux x64 (Debian and Ubuntu). Windows may warn about unsigned packages.
+See the [0.20.0 release](https://github.com/Andrea17982/Lumen/releases/tag/v0.20.0) for available packages and SHA-256 checksums. The release targets Windows x64 setup and portable, macOS universal, and Linux x64 (Debian and Ubuntu). Windows may warn about unsigned packages.
 
 ## Build from source
 

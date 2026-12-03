@@ -19,7 +19,7 @@ The local daemon owns storage, accounts, process and API execution, permissions,
 | `turns.rs`, `router.rs`, `classify.rs` | Direct/Auto/review lifecycle, routing, classification |
 | `native_claude.rs`, `approvals_codex.rs` | Native Claude stream; Codex app-server |
 | `opencode.rs`, `opencode_acp.rs`, `cursor.rs`, `droid.rs` | OpenCode catalogs and ACP; Cursor and Factory Droid headless runners |
-| `api.rs`, `api_wire.rs`, `api_tools.rs` | Keychain and reservations; three wire formats; host file/command tools |
+| `api.rs`, `api_wire.rs`, `api_tools.rs` | Keychain and reservations; three wire formats; cache usage and pricing; host file/command tools |
 | `approvals.rs`, `interactions.rs`, `activity.rs` | Scoped approvals, questions, activity and child streams |
 | `capability_catalog.rs`, `integrations.rs`, `native_mcp.rs`, `shared_tools.rs` | Adapter contract, integration discovery, account gateway, shared MCP client |
 | `providers.rs`, `catalog.rs`, `proc.rs` | CLI launch, isolation, metadata, process-tree cancellation |
@@ -27,7 +27,7 @@ The local daemon owns storage, accounts, process and API execution, permissions,
 | `browser.rs`, `ollama.rs`, `ollama_agent.rs` | Moli broker and MCP proxy; Ollama discovery and tool loop |
 | `store.rs`, `migrations.rs`, `workstate.rs` | SQLite, migrations, durable task ledger |
 | `context.rs`, `codegraph.rs`, `graph_mcp.rs`, `impact.rs` | Context, pattern graph, pre/post-edit impact |
-| `diagnostics.rs`, `validation.rs`, `projecttools.rs` | LSP and project checks |
+| `diagnostics.rs`, `validation.rs`, `shellfilter.rs`, `projecttools.rs` | LSP diagnostics, project checks, compact tool output |
 | `autonomy.rs` | Action classes, audit log, restore safety, untrusted-content gating |
 | `gitops.rs`, `workspace.rs`, `review.rs` | Private-index checkpoints, folder changes, diffs |
 | `task_worktree.rs`, `pr_watch.rs` | A conversation's task worktree, Publish/Apply/Discard, follow-up of published pull requests |
@@ -35,7 +35,7 @@ The local daemon owns storage, accounts, process and API execution, permissions,
 | `plugins.rs` | Plugin manifests, declared permissions, plugin MCP servers |
 | `quota_resume.rs`, `routines.rs`, `command_receipts.rs` | One continuation after a quota reset or on an equivalent model elsewhere, recurring tasks, command receipts |
 | `connectors.rs`, `repomap.rs`, `layers.rs`, `media.rs`, `screens.rs` | MCP user input, repository symbol map, cross-layer change review, response links and images, screenshots |
-| `execution.rs` | Content-free timing and phase snapshots |
+| `execution.rs` | Content-free timing, phase and cache-ratio snapshots |
 | `settings.rs`, `host.rs`, `usage.rs`, `limits.rs` | Preferences, event journal, quota observation |
 | `signin.rs`, `repair.rs` | Terminal-free CLI sign-in; Repair Lumen (database check and backup, stale turns, leftover task folders) |
 
