@@ -64,7 +64,7 @@ const MODELS = {
   },
   ollama: { model: '', nativeModel: '', lumenModel: '', efforts: [''] },
 };
-const STAGE_A = new Set(['N1', 'N2', 'N3', 'N4']);
+const STAGE_A = new Set(['N1', 'N2', 'N3', 'N4', 'N5', 'N6']);
 const STAGE_B = new Set(['N2', 'N3']);
 const REPEATS_A = { claude: 1, default: 2 };
 const REPEATS_B = { default: 3 };
@@ -166,6 +166,7 @@ function buildCells({ state, repos, tasks, stage, provider, taskId, taskIds, arm
       if (taskId && task.id !== taskId) continue;
       if (taskFilter && !taskFilter.has(task.id)) continue;
       for (const a of armsFor(p)) {
+        if (task.lumenOnly && a === 'N') continue;
         if (arm && a !== arm) continue;
         if (armFilter && !armFilter.has(a)) continue;
         for (let r = 1; r <= repsFor(stage, p); r++) {
@@ -202,7 +203,10 @@ function buildCells({ state, repos, tasks, stage, provider, taskId, taskIds, arm
 
 async function writeArtifacts(dir, { task, result, checks, diff }) {
   await mkdir(dir, { recursive: true });
-  await writeFile(path.join(dir, 'prompt.txt'), `${task.prompt}\n`, 'utf8');
+  const prompt = Array.isArray(task.turns)
+    ? task.turns.map((turn) => turn.text ?? turn.prompt ?? '').join('\n\n---\n\n')
+    : task.prompt;
+  await writeFile(path.join(dir, 'prompt.txt'), `${prompt}\n`, 'utf8');
   await writeFile(path.join(dir, 'result.json'), `${JSON.stringify(result, null, 2)}\n`, 'utf8');
   await writeFile(path.join(dir, 'stdout.txt'), result.stdout ?? '', 'utf8');
   await writeFile(path.join(dir, 'stderr.txt'), result.stderr ?? '', 'utf8');
@@ -265,7 +269,17 @@ async function applySetup(task, worktree) {
   }
 }
 
-async function gitGrep(worktree, pattern) {
+async function gitGrep(worktree, pattern, file = null) {
+  const paths = file
+    ? [file]
+    : [
+        '.',
+        ':(exclude)target',
+        ':(exclude)node_modules',
+        ':(exclude)dist',
+        ':(exclude)LUMEN.md',
+        ':(exclude).lumen',
+      ];
   const r = await runCommand('git', [
     'grep',
     '-n',
@@ -273,12 +287,7 @@ async function gitGrep(worktree, pattern) {
     '-e',
     pattern,
     '--',
-    '.',
-    ':(exclude)target',
-    ':(exclude)node_modules',
-    ':(exclude)dist',
-    ':(exclude)LUMEN.md',
-    ':(exclude).lumen',
+    ...paths,
   ], { cwd: worktree, timeoutMs: 120_000 });
   if (r.code === 1) return { found: false, output: '' };
   if (r.code !== 0) {
@@ -299,10 +308,24 @@ async function verify(task, result, worktree) {
       const pass = r.code === 0;
       checks.push({ kind: 'command', command: check.command, pass, code: r.code, output: (r.stdout + r.stderr).slice(-4000) });
       ok &&= pass;
-    } else if (check.kind === 'absent' || check.kind === 'present') {
-      const r = await gitGrep(worktree, check.pattern);
-      const pass = !r.error && (check.kind === 'absent' ? !r.found : r.found);
-      checks.push({ kind: check.kind, pattern: check.pattern, pass, matches: r.output.slice(0, 2000), error: r.error });
+    } else if (
+      check.kind === 'absent' ||
+      check.kind === 'present' ||
+      check.kind === 'absentIn' ||
+      check.kind === 'presentIn'
+    ) {
+      const scoped = check.kind === 'absentIn' || check.kind === 'presentIn';
+      const r = await gitGrep(worktree, check.pattern, scoped ? check.path : null);
+      const absent = check.kind === 'absent' || check.kind === 'absentIn';
+      const pass = !r.error && (absent ? !r.found : r.found);
+      checks.push({
+        kind: check.kind,
+        pattern: check.pattern,
+        path: scoped ? check.path : undefined,
+        pass,
+        matches: r.output.slice(0, 2000),
+        error: r.error,
+      });
       ok &&= pass;
     } else if (check.kind === 'answerAllOf' || check.kind === 'answerNoneOf') {
       const matches = check.patterns.map((p) => new RegExp(p, 'i').test(result.finalText ?? ''));
