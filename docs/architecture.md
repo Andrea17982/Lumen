@@ -27,7 +27,7 @@ The local daemon owns storage, accounts, process and API execution, permissions,
 | `browser.rs`, `ollama.rs`, `ollama_agent.rs` | Moli broker and MCP proxy; Ollama discovery and tool loop |
 | `store.rs`, `migrations.rs`, `workstate.rs` | SQLite, migrations, durable task ledger |
 | `context.rs`, `codegraph.rs`, `graph_mcp.rs`, `impact.rs` | Context, pattern graph, pre/post-edit impact |
-| `diagnostics.rs`, `lsp.rs`, `validation.rs`, `projecttools.rs` | LSP diagnostics and precise navigation, project checks |
+| `diagnostics.rs`, `validation.rs`, `projecttools.rs` | LSP and project checks |
 | `autonomy.rs` | Action classes, audit log, restore safety, untrusted-content gating |
 | `gitops.rs`, `workspace.rs`, `review.rs` | Private-index checkpoints, folder changes, diffs |
 | `task_worktree.rs`, `pr_watch.rs` | A conversation's task worktree, Publish/Apply/Discard, follow-up of published pull requests |

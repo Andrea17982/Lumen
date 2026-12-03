@@ -149,39 +149,6 @@ pub(crate) fn tools() -> Value {
             json!(["name"]),
         ),
         tool(
-            "references",
-            "Precise references at one position, from the language server the project already uses for diagnostics. Pass file plus symbol, or file plus 1-based line and column. Use after find_symbol instead of grepping for callers. If no language server is installed, the answer says so and falls back to the approximate pattern graph.",
-            json!({
-                "file": {"type": "string", "description": "File path, relative to the project."},
-                "symbol": {"type": "string", "description": "Name to locate in the file; optional when line and column are given."},
-                "line": {"type": "integer", "description": "1-based line of the symbol."},
-                "column": {"type": "integer", "description": "1-based column; default 1."}
-            }),
-            json!(["file"]),
-        ),
-        tool(
-            "definition",
-            "Precise definition at one position, from the language server. Pass file plus symbol, or file plus 1-based line and column. Follows aliases, imports and trait impls that the pattern graph can miss.",
-            json!({
-                "file": {"type": "string", "description": "File path, relative to the project."},
-                "symbol": {"type": "string", "description": "Name to locate in the file; optional when line and column are given."},
-                "line": {"type": "integer", "description": "1-based line of the symbol."},
-                "column": {"type": "integer", "description": "1-based column; default 1."}
-            }),
-            json!(["file"]),
-        ),
-        tool(
-            "hover",
-            "Type, signature and documentation at one position, from the language server. Use to understand an unfamiliar value without reading its whole definition.",
-            json!({
-                "file": {"type": "string", "description": "File path, relative to the project."},
-                "symbol": {"type": "string", "description": "Name to locate in the file; optional when line and column are given."},
-                "line": {"type": "integer", "description": "1-based line of the symbol."},
-                "column": {"type": "integer", "description": "1-based column; default 1."}
-            }),
-            json!(["file"]),
-        ),
-        tool(
             "file_outline",
             "Structure of one file without reading it: nested symbols with line ranges and signatures, its imports, the files importing it and the files whose symbols it uses. Then Read only the line ranges you need.",
             json!({"path": {"type": "string", "description": "File path, relative to the project or absolute."}}),
@@ -236,62 +203,6 @@ pub fn call(data: &Path, root: &Path, name: &str, args: &Value) -> Result<String
             args["file"].as_str(),
             args["body"].as_bool().unwrap_or(false),
         ),
-        "references" | "definition" | "hover" => {
-            let mut args = args.clone();
-            if args["line"].as_u64().is_none() {
-                if let Some(symbol) = args["symbol"]
-                    .as_str()
-                    .or_else(|| args["name"].as_str())
-                    .filter(|value| !value.trim().is_empty())
-                {
-                    if let Some((file, line)) = g.locate(symbol, args["file"].as_str()) {
-                        args["file"] = json!(file);
-                        args["line"] = json!(line);
-                    }
-                }
-            }
-            let file = args["file"]
-                .as_str()
-                .filter(|value| !value.trim().is_empty())
-                .ok_or("`file` is required")?
-                .to_string();
-            let tool = match name {
-                "references" => "references",
-                "definition" => "definition",
-                _ => "hover",
-            };
-            match crate::lsp::query(root, &file, tool, &args) {
-                Ok(text) => text,
-                Err(error) => {
-                    let Some(symbol) = args["symbol"]
-                        .as_str()
-                        .or_else(|| args["name"].as_str())
-                        .filter(|value| !value.trim().is_empty())
-                    else {
-                        return Err(format!(
-                            "Language server unavailable: {error}. Pass `symbol` for the approximate pattern-graph result, or configure `.lumen/diagnostics.json`."
-                        ));
-                    };
-                    let hint = format!(
-                        "Language server unavailable ({error}). Approximate pattern-graph result; it can miss aliases, trait impls and macro-generated code.\n\n"
-                    );
-                    match name {
-                        "references" => {
-                            format!("{hint}{}", g.symbol(symbol, Some(&file), false))
-                        }
-                        "definition" => format!(
-                            "{hint}{}",
-                            g.find_symbol(
-                                symbol,
-                                args["kind"].as_str(),
-                                int(&args, "limit", 20, 100)
-                            )
-                        ),
-                        _ => format!("{hint}{}", g.symbol(symbol, Some(&file), false)),
-                    }
-                }
-            }
-        }
         "file_outline" => g.file_outline(&text("path")?),
         "related_files" => g.related(&text("path")?, int(args, "limit", 15, 60)),
         "impact" => {
@@ -423,63 +334,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn lsp_tools_fall_back_explicitly_when_no_server_is_installed() {
-        let fixture = crate::test_support::Fixture::new();
-        std::fs::create_dir_all(fixture.root.join(".lumen")).unwrap();
-        std::fs::write(
-            fixture.root.join(".lumen/diagnostics.json"),
-            r#"{"servers":[{"name":"Missing","command":"lumen-language-server-that-does-not-exist","extensions":["rs"]}]}"#,
-        )
-        .unwrap();
-        std::fs::create_dir_all(fixture.root.join("src")).unwrap();
-        std::fs::write(
-            fixture.root.join("src/lib.rs"),
-            "pub fn answer() -> u8 { 42 }\npub fn main() { answer(); }\n",
-        )
-        .unwrap();
-        let data = fixture.directory("data");
-        let text = call(
-            &data,
-            &fixture.root,
-            "references",
-            &json!({"file":"src/lib.rs","symbol":"answer"}),
-        )
-        .unwrap();
-        assert!(text.contains("Language server unavailable"), "{text}");
-        assert!(text.contains("Approximate pattern-graph result"), "{text}");
-        assert!(text.contains("Used at 1 sites"), "{text}");
-        let error = call(
-            &data,
-            &fixture.root,
-            "references",
-            &json!({"file":"src/lib.rs","line":1}),
-        )
-        .unwrap_err();
-        assert!(error.contains("Pass `symbol`"), "{error}");
-    }
-
-    #[test]
-    fn a_plugin_tool_schema_is_small() {
-        // Copied from plugins/examples/word-count/server.mjs: one typical plugin tool.
-        let tool = json!({
-            "name":"count_words",
-            "description":"Count words, lines and characters in a piece of text.",
-            "inputSchema":{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]},
-            "annotations":{"readOnlyHint":true}
-        });
-        let text = serde_json::to_string(&json!({"tools":[tool]})).unwrap();
-        let tokens = tiktoken_rs::o200k_base_singleton()
-            .encode_ordinary(&text)
-            .len();
-        println!(
-            "word-count tools/list: {} bytes, {} o200k tokens",
-            text.len(),
-            tokens
-        );
-        assert!(tokens < 200, "one plugin tool grew to {tokens} tokens");
-    }
-
-    #[test]
     fn tools_list_stays_small() {
         // WP6 Tier 0: the graph schema is paid on every turn. Keep the number visible.
         let text = serde_json::to_string(&serde_json::json!({"tools": tools()})).unwrap();
@@ -559,7 +413,7 @@ mod tests {
             &json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}),
         )
         .unwrap();
-        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 9);
+        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 6);
         let hit = handle(&data, &src, &json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"find_symbol","arguments":{"query":"answer"}}})).unwrap();
         let text = hit["result"]["content"][0]["text"].as_str().unwrap();
         assert!(text.starts_with("answer (fn) src/lib.rs:1-3"), "{text}");

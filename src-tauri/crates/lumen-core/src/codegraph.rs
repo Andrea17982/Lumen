@@ -770,14 +770,6 @@ impl Graph {
         out
     }
 
-    /// The first definition the graph knows for `name`, as a project-relative file and line.
-    /// Used to put a language server on the declaration instead of the first comment or use.
-    pub(crate) fn locate(&self, name: &str, file: Option<&str>) -> Option<(String, u32)> {
-        self.definitions(name, file)
-            .first()
-            .map(|(index, symbol)| (self.files[*index].clone(), symbol.line))
-    }
-
     fn definitions(&self, name: &str, file: Option<&str>) -> Vec<(usize, &Symbol)> {
         let want = file.and_then(|p| self.rel(p));
         let mut d: Vec<(usize, &Symbol)> = self

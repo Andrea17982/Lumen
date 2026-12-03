@@ -60,7 +60,6 @@ These are single configurations, not certified:
 - **Live coverage.** The paired correction probe covers two tasks. The multi-account, CLI-version, quota and restart matrix remains uncertified.
 - **Integrations.** Portability is limited to the documented subset ([Providers](providers.md#shared-integrations)). Cursor runs in Autopilot only. Droid has no Ask first. API adapters buffer responses and are not Orchestra workers.
 - **Memory and schedules.** Facts come from model replies and can echo untrusted content. Routine end dates use UTC. The Orchestra time limit counts active time only.
-- **Precise navigation.** The `lumen_graph` helper keeps a bounded, read-only language-server pool. Fixtures cover initialization, exact references and definitions, hover, UTF-16 positions, the explicit fallback when no server is installed, a crashed server, refused workspace edits and both pool caps. An opt-in test runs the installed `rust-analyzer` against a real project.
-- **Graph.** Pattern-based. Arbitrary aliases, dynamic paths and Godot UIDs are not resolved. `references`, `definition` and `hover` use an installed language server for exact answers; without one they say the pattern-graph result is approximate. TypeScript and C# precise navigation need `typescript-language-server` and `csharp-ls` installed.
+- **Graph.** Pattern-based. Arbitrary aliases, dynamic paths and Godot UIDs are not resolved.
 - **Moli.** Results vary by site; there is no Canvas/WebGL parity.
 - **Security.** Autopilot has full OS-user access, the database is not encrypted, and packages are unsigned. See [Security](../SECURITY.md).
