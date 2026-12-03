@@ -96,7 +96,7 @@ When verification is enabled, an independent reviewer sees the latest check resu
 
 Missing coverage is reported as missing, never as a pass.
 
-The code graph is pattern-based, not a compiler. It feeds pre- and post-edit impact (callers, tests, contracts) to workers and to integration. For precise references, definitions and hover, its tools ask the same installed language server as diagnostics when one is available; otherwise the answer says it is approximate.
+The code graph is pattern-based, not a compiler. It feeds pre- and post-edit impact (callers, tests, contracts) to workers and to integration.
 
 ## Recoverable autonomy
 
