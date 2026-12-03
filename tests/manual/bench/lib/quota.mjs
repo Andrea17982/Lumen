@@ -12,7 +12,11 @@ export const DEFAULT_BUDGET = {
   opencode: { maxRuns: 36, used: 0, note: 'condivide la quota con la sessione corrente' },
   antigravity: { maxRuns: 24, used: 0 },
   ollama: { maxRuns: 16, used: 0, note: 'locale, nessuna quota' },
-  codex: { maxRuns: 0, used: 0, pausedQuota: true, note: 'quota settimanale esaurita' },
+  codex: {
+    maxRuns: 24,
+    used: 0,
+    note: 'quota settimanale ripristinata il 2026-12-03',
+  },
 };
 
 const QUOTA =
