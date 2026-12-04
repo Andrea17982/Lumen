@@ -312,6 +312,8 @@ impl Turn {
         head: Option<usize>,
     ) -> bool {
         let mut retained = false;
+        // Like the other routes, an error result is never projected.
+        let is_error = result["isError"] == true;
         let Some(blocks) = result["content"].as_array_mut() else {
             return false;
         };
@@ -327,7 +329,19 @@ impl Turn {
                 continue;
             };
             let mut preview = text.to_owned();
-            if let Some(head) = head {
+            let projected = head
+                .filter(|_| !is_error)
+                .and_then(|_| crate::mcp_projection::project(text));
+            if let Some(projected) = projected {
+                // A JSON result shows its structure and error fields instead of its first bytes.
+                preview = format!(
+                    "{}\n{projected}",
+                    crate::mcp_projection::header(
+                        text.len(),
+                        &format!("context document {id} (context.get({id}) in lumen_code)")
+                    )
+                );
+            } else if let Some(head) = head {
                 let mut cut = head.min(text.len());
                 while !text.is_char_boundary(cut) {
                     cut -= 1;
@@ -557,6 +571,53 @@ mod tests {
     use axum::{routing::post, Json, Router};
     use std::time::Duration;
     use tokio::sync::watch;
+
+    #[tokio::test]
+    async fn held_json_results_preview_a_projection_and_keep_the_full_document() {
+        let fixture = Fixture::new();
+        let turn = Turn::new(
+            &fixture.root,
+            "127.0.0.1:1",
+            Some("fixture"),
+            Effort::Low,
+            &Sources::default(),
+        );
+        let rows: Vec<Value> = (0..800)
+            .map(|i| json!({"id": i, "name": format!("row {i}")}))
+            .collect();
+        let big = json!({"rows": rows, "errors": [{"code": "LATE"}]}).to_string();
+        let mut json_result = json!({"content": [{"type": "text", "text": big}]});
+        assert!(turn.retain_tool_text_with("export", &mut json_result, 8 * 1024, Some(2048)));
+        let shown = json_result["content"][0]["text"].as_str().unwrap();
+        let id = json_result["content"][0]["contextId"].as_u64().unwrap();
+        assert!(shown.contains(&format!("context.get({id})")));
+        assert!(
+            shown.contains("lumenArray") && shown.contains("LATE"),
+            "{shown}"
+        );
+        assert!(shown.len() < 2048, "{}", shown.len());
+        assert_eq!(
+            turn.document(&json!({"method": "get", "id": id})).unwrap(),
+            json!(big)
+        );
+        // A large JSON error keeps the head preview, as on the other routes.
+        let mut error_result = json!({"isError": true, "content": [{"type": "text", "text": big}]});
+        assert!(turn.retain_tool_text_with("export", &mut error_result, 8 * 1024, Some(2048)));
+        assert!(!error_result["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("lumenArray"));
+        // Non-JSON text keeps the head preview.
+        let log = "plain line\n".repeat(2000);
+        let mut text_result = json!({"content": [{"type": "text", "text": log}]});
+        assert!(turn.retain_tool_text_with("log", &mut text_result, 8 * 1024, Some(2048)));
+        let shown = text_result["content"][0]["text"].as_str().unwrap();
+        assert!(
+            shown.contains("plain line")
+                && shown.contains("bytes,")
+                && !shown.contains("lumenArray")
+        );
+    }
 
     #[tokio::test]
     async fn context_operations_keep_utf8_and_large_tool_data() {

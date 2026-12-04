@@ -61,6 +61,7 @@ mod interactions;
 mod latency_probe;
 mod layers;
 mod limits;
+mod mcp_projection;
 mod media;
 #[cfg(windows)]
 mod metadata_windows;
