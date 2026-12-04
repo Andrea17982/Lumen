@@ -141,9 +141,11 @@ pub fn answer_context(activity: &[Activity]) -> Vec<String> {
             .find(|v| v["id"] == result["id"]);
         if result["kind"] == "permission"
             || result["kind"] == "connector"
-            || request
-                .as_ref()
-                .is_some_and(|r| r["kind"] == "connector" || r["kind"] == "permission")
+            || request.as_ref().is_some_and(|r| {
+                // Lumen's own question about Auto's model is routing, not a task clarification:
+                // account names and ids never reach a provider's prompt.
+                r["kind"] == "connector" || r["kind"] == "permission" || r["kind"] == "auto-choice"
+            })
         {
             continue;
         }
@@ -230,6 +232,22 @@ impl Connection {
         wire: String,
     ) -> Result<(Activity, oneshot::Receiver<Answers>), String> {
         self.ask_inner(questions, wire, None)
+    }
+    /// Lumen's own question about Auto's choice: always waits for the user, and carries the
+    /// facts the client words in the user's language.
+    pub fn ask_auto_choice(
+        &self,
+        questions: Vec<Question>,
+        wire: String,
+        facts: serde_json::Value,
+    ) -> Result<(Activity, oneshot::Receiver<Answers>), String> {
+        let (mut activity, receive) = self.ask_inner(questions, wire, None)?;
+        let mut value: serde_json::Value =
+            serde_json::from_str(&activity.text).map_err(|_| "Invalid question")?;
+        value["kind"] = "auto-choice".into();
+        value["autoChoice"] = facts;
+        activity.text = value.to_string();
+        Ok((activity, receive))
     }
     pub fn ask_permission(
         &self,
@@ -508,6 +526,43 @@ mod tests {
             serde_json::from_str::<serde_json::Value>(&activity[1].text).unwrap()["kind"],
             "permission"
         );
+        assert!(answer_context(&activity).is_empty());
+    }
+
+    #[tokio::test]
+    async fn auto_choice_answers_never_reach_the_prompt() {
+        let c = Connection::default();
+        let (request, rx) = c
+            .ask_auto_choice(
+                vec![
+                    q(
+                        "choice",
+                        "Lumen chose Sol · high (Work account).",
+                        &["Use", "Choose another"],
+                    ),
+                    Question {
+                        optional: true,
+                        ..q("route", "The model chosen instead.", &[])
+                    },
+                ],
+                "auto-choice".into(),
+                serde_json::json!({"account": "Work account"}),
+            )
+            .unwrap();
+        let asked: serde_json::Value = serde_json::from_str(&request.text).unwrap();
+        assert_eq!(asked["kind"], "auto-choice");
+        assert_eq!(asked["autoChoice"]["account"], "Work account");
+        answer_question(
+            asked["id"].as_str().unwrap().to_owned(),
+            HashMap::from([
+                ("choice".into(), vec!["Choose another".into()]),
+                ("route".into(), vec![r#"{"accountId":"secret-id"}"#.into()]),
+            ]),
+        )
+        .unwrap();
+        rx.await.unwrap();
+        let mut activity = vec![request];
+        c.drain(&mut |a| activity.push(a));
         assert!(answer_context(&activity).is_empty());
     }
 

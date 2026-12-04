@@ -188,6 +188,10 @@ pub struct RunOptions {
     pub audit_of: Option<String>,
     #[serde(default)]
     pub resume_only: bool,
+    /// Set by the daemon only (routines, continuations): the user already chose this route,
+    /// so Auto does not ask to confirm its choice. Never read from a client.
+    #[serde(skip)]
+    pub route_chosen: bool,
 }
 impl RunOptions {
     pub fn access(&self) -> AccessMode {

@@ -25,6 +25,10 @@ export function Conversation({ session }: { session: Session }) {
   const [draft, setDraft] = useState<{ text: string } | null>(null);
   const [handoff, setHandoff] = useState<string>();
   const continuation = transcript?.messages.at(-1)?.id === handoff && !running ? handoff : undefined;
+  // Another model for Auto's choice: offered only while that question still waits.
+  const [picking, setPicking] = useState<string>();
+  const pending = useSyncState((st) => st.questions);
+  const pick = picking && pending?.includes(picking) ? picking : undefined;
   const [linkError, setLinkError] = useState<string | null>(null);
   const rewind = useRewind(session.id, (command, args) => sync.call(command, args), (prompt) => {
     setDraft({ text: prompt });
@@ -59,8 +63,8 @@ export function Conversation({ session }: { session: Session }) {
         )}
         {rewind.dialog}
         {linkError && <p className={s.error} role="alert">{linkError}</p>}
-        <Attention session={session} choosing={!!continuation} onChoose={setHandoff} />
-        <Composer session={session} draft={draft} continuation={continuation} onContinuationDone={() => setHandoff(undefined)} />
+        <Attention session={session} choosing={!!continuation || !!pick} onChoose={setHandoff} onPick={setPicking} />
+        <Composer session={session} draft={draft} continuation={continuation} onContinuationDone={() => setHandoff(undefined)} pick={pick} onPickDone={() => setPicking(undefined)} />
       </MarkdownHostContext>
       </RewindContext>
     </ConversationContext>

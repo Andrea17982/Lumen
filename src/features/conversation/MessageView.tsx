@@ -7,8 +7,9 @@ import { filesOf, opening, partsOf, stepBody, stepTitle, type MessageParts } fro
 import { blocks, StreamingBlocks } from './blocks';
 import { CodeBlock, Markdown } from './Markdown';
 import { NoGitCard, OrchestraCard } from '../orchestra/Orchestra';
-import { quotaText, switchText, type QuotaStop } from '../attention/quota';
+import { autoChoiceLabel, autoChoiceOf, quotaText, switchText, type QuotaStop } from '../attention/quota';
 import { orchestraOf } from '../orchestra/state';
+import { visibleText } from '../attention/requests';
 import { Notes } from './Notes';
 import { RewindButton } from './Rewind';
 import s from './Conversation.module.css';
@@ -101,13 +102,40 @@ function QuotaNote({ stop }: { stop: QuotaStop }) {
   );
 }
 
+/** The model the user picked instead of Auto's choice, from the saved answer. */
+function pickedLabel(t: Catalog, route: string | undefined): string {
+  try {
+    const value: unknown = route ? JSON.parse(route) : null;
+    if (value && typeof value === 'object' && typeof (value as { model?: unknown }).model === 'string') {
+      const { model, effort } = value as { model: string; effort?: unknown };
+      return autoChoiceLabel(t, { modelName: model, effort: typeof effort === 'string' ? effort : '' });
+    }
+  } catch {
+    // A malformed answer still reads as a change of model.
+  }
+  return t.autoChoice.another;
+}
+
 /** What the agent asked and what it was told. Open questions are answered above the composer. */
 function Asked({ asked }: { asked: MessageParts['asked'] }) {
   const t = useT();
   return (
     <dl className={s.asked}>
-      {asked.flatMap(({ request, result }) =>
-        request.questions.map((q) => {
+      {asked.flatMap(({ request, result }, index) => {
+        const choice = autoChoiceOf(request);
+        if (choice) {
+          // Auto's choice reads as what ran: kept, or the model picked instead. A pick the daemon
+          // refused is followed by another card, so it reads as asked again.
+          const refused = asked.slice(index + 1).some((later) => later.request.kind === 'auto-choice');
+          const answer = result?.cancelled ? t.attention.closed : !result ? '…' : result.answers.choice?.[0] === 'Use' ? t.autoChoice.used : refused ? t.autoChoice.refused : t.autoChoice.chose(pickedLabel(t, result.answers.route?.[0]));
+          return [
+            <div key={request.id}>
+              <dt>{t.autoChoice.choice(autoChoiceLabel(t, choice), visibleText(choice.account))}</dt>
+              <dd>{answer}</dd>
+            </div>,
+          ];
+        }
+        return request.questions.map((q) => {
           const quota = request.kind === 'quota-fallback' ? request.quota : undefined;
           const word = (answer: string) => (quota && Object.hasOwn(t.quota.options, answer) ? t.quota.options[answer] : answer);
           const answer = result?.cancelled ? t.attention.closed : result ? (result.answers[q.id]?.map(word).join(', ') ?? (q.secret ? t.attention.notSaved : '—')) : '…';
@@ -117,8 +145,8 @@ function Asked({ asked }: { asked: MessageParts['asked'] }) {
               <dd>{answer}</dd>
             </div>
           );
-        }),
-      )}
+        });
+      })}
     </dl>
   );
 }

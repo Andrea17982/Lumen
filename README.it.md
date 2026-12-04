@@ -22,7 +22,7 @@ Non voglio stare a cambiare settaggi su settaggi, e non voglio andare a dover sc
 
 ## Cosa fa
 
-- **Sceglie l'agente al posto tuo.** Il migliore disponibile in quel momento per la vostra richiesta; se una quota finisce, ne continua un altro senza rifare quello che era già finito. Gli agenti comunicano fra loro facilmente evitando di dover creare continui handoff tra le app proprietarie.
+- **Sceglie l'agente al posto tuo, e impara i tuoi gusti.** Il migliore disponibile in quel momento per la vostra richiesta, con modello e ragionamento: te lo mostra prima di partire, puoi tenerlo o sceglierne un altro, e Lumen impara dalle tue scelte per le richieste simili; se una quota finisce, ne continua un altro senza rifare quello che era già finito. Gli agenti comunicano fra loro facilmente evitando di dover creare continui handoff tra le app proprietarie.
 - **Si ferma quando deve.** Proprio come le CLI native, ha un sistema di permessi che ti consente di gestire gli agenti in sola lettura, in edits con approvazioni, o col pilota automatico.
 - **Divide i task grandi con Orchestra.** Dopo che approvi il piano, più agenti possono lavorare in parallelo, anche da abbonamenti diversi.
 - **Si ricorda del progetto.** Le decisioni finiscono in `LUMEN.md`, che ogni agente legge. Questo file punta a fare da memoria condivisa rimpiazzando le molteplici cartelle per Claude, Codex ecc... creando un'unica fonte di verità.
@@ -37,7 +37,7 @@ Orchestra e **Code Mode** si attivano nelle Impostazioni. Code Mode raggruppa le
 
 ## Download
 
-Consulta la [release 0.21.0](https://github.com/Andrea17982/Lumen/releases/tag/v0.21.0) per i pacchetti disponibili e i checksum SHA-256. La distribuzione prevede Windows x64 (setup e portable), macOS universale e Linux x64 (Debian e Ubuntu). Windows può mostrare un avviso perché i pacchetti non sono firmati.
+Consulta la [release 0.22.0](https://github.com/Andrea17982/Lumen/releases/tag/v0.22.0) per i pacchetti disponibili e i checksum SHA-256. La distribuzione prevede Windows x64 (setup e portable), macOS universale e Linux x64 (Debian e Ubuntu). Windows può mostrare un avviso perché i pacchetti non sono firmati.
 
 Per compilare Lumen dai sorgenti, segui la [guida di sviluppo](docs/development.md).
 

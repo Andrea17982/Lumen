@@ -7,7 +7,7 @@ import { useSyncClient } from '../../sync/react';
 import s from './Settings.module.css';
 
 /** The daemon's settings as it stores them. The client changes only the fields it shows. */
-export type AppSettings = Record<string, unknown> & { orchestra: boolean; codeMode: 'off' | 'auto' | 'on'; openAtLogin: boolean; closeToTray: boolean };
+export type AppSettings = Record<string, unknown> & { orchestra: boolean; codeMode: 'off' | 'auto' | 'on'; openAtLogin: boolean; closeToTray: boolean; confirmAuto?: boolean };
 export type Language = 'system' | 'en' | 'it';
 
 /** Reads the daemon's settings and saves a change merged into the latest copy. */
@@ -88,6 +88,15 @@ export function General({ preferences }: { preferences: Preferences }) {
             </Switch>
           </div>
           <div className={s.option}>
+            <Switch isSelected={value.confirmAuto !== false} onChange={(confirmAuto) => void save({ confirmAuto })}>
+              <span className={s.switchText}>
+                {t.general.confirmAuto}
+                <small>{t.general.confirmAutoHelp}</small>
+              </span>
+            </Switch>
+            <LearnedChoices />
+          </div>
+          <div className={s.option}>
             <Switch isSelected={value.openAtLogin} onChange={(openAtLogin) => void save({ openAtLogin })}>
               {t.general.openAtLogin}
             </Switch>
@@ -113,6 +122,40 @@ export function General({ preferences }: { preferences: Preferences }) {
       )}
       <About />
     </div>
+  );
+}
+
+/** How many Auto choices Lumen remembers, and a way to forget them. */
+function LearnedChoices() {
+  const t = useT();
+  const sync = useSyncClient();
+  const [count, setCount] = useState<number | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    sync.call<number>('auto_choices_count').then((n) => { if (live) setCount(n); }, (e) => { if (live) setError(String(e)); });
+    return () => { live = false; };
+  }, [sync]);
+  if (!count && !error) return null;
+  return (
+    <>
+    {error && <p className={s.error} role="alert">{error}</p>}
+    {!!count && <p className={s.status}>
+      {t.general.learned(count)}{' '}
+      <ConfirmDialog
+        trigger={<Button variant="plain">{t.general.forget}</Button>}
+        title={t.general.forgetTitle}
+        body={t.general.forgetBody}
+        confirmLabel={t.general.forget}
+        cancelLabel={t.cancel}
+        danger
+        onConfirm={() => {
+          setError(null);
+          void sync.call('reset_auto_choices').then(() => setCount(0), (e) => setError(String(e)));
+        }}
+      />
+    </p>}
+    </>
   );
 }
 

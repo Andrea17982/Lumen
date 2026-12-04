@@ -12,6 +12,8 @@ const HIDDEN = new Set([
   'code-metrics', 'start', 'done', 'status', 'workspace', 'task-worktree', 'tool-start', 'window',
   // Shown with the question it answers; quota rows feed the recovery card above the composer.
   'interaction-result', 'quota-reset', 'quota-scheduled', 'quota-stop', 'quota-alternative',
+  // What Auto's choice became; the question shows it with its answer.
+  'auto-choice', 'auto-routed',
 ]);
 // Rendered by later milestones: Orchestra (M7), quota and cost (M6),
 // memory and recipes (M8). Until then they stay out of the step list rather than show raw JSON.

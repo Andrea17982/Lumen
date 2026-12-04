@@ -59,6 +59,9 @@ pub struct AppSettings {
     pub emergency_models: HashMap<String, String>,
     /// RLM effort for provider models without a mapped native reasoning effort.
     pub(crate) rlm_effort: crate::rlm::Effort,
+    /// Auto shows its model and reasoning before a request runs, so the user can keep it or
+    /// pick another; Lumen learns from those choices (`personal.rs`).
+    pub confirm_auto: bool,
 }
 impl Default for AppSettings {
     fn default() -> Self {
@@ -80,6 +83,7 @@ impl Default for AppSettings {
             ollama_code_models: Vec::new(),
             emergency_models: HashMap::new(),
             rlm_effort: crate::rlm::Effort::Medium,
+            confirm_auto: true,
         }
     }
 }
@@ -134,6 +138,7 @@ mod tests {
         assert!(!s.auto_fallback && !s.orchestra && s.close_to_tray && !s.open_at_login);
         assert!(s.ollama_model.is_empty() && s.self_heal);
         assert!(s.ollama_code_models.is_empty());
+        assert!(s.confirm_auto);
     }
     #[test]
     fn saved_off_becomes_auto_unless_chosen() {

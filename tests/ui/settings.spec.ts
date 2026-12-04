@@ -87,6 +87,14 @@ test('General has few choices, each saved where it belongs', async ({ page }) =>
   await page.getByRole('alertdialog').getByRole('button', { name: 'Restore defaults' }).click();
   await expect(code).toBeChecked();
   expect((await daemonSettings()).codeMode).toBe('auto');
+  // Confirming Auto's choice is on by default and is a plain switch over the daemon's setting.
+  const confirm = settings(page).getByRole('switch', { name: /Confirm Auto’s choice/ });
+  await expect(confirm).toBeChecked();
+  await confirm.focus();
+  await page.keyboard.press('Space');
+  await expect(confirm).not.toBeChecked();
+  // Off again for the specs below that read Auto replies.
+  await expect.poll(async () => (await daemonSettings()).confirmAuto).toBe(false);
   await settings(page).getByText('About').click();
   await expect(settings(page)).toContainText(/Lumen \d+\.\d+\.\d+/);
   expect(await seriousViolations(page)).toEqual([]);

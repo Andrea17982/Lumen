@@ -4,11 +4,13 @@ import { Icon } from '../../design/icons';
 import { useLocale, useT } from '../../i18n';
 import { formatDate, formatTime } from '../../i18n/format';
 import type { Locale } from '../../i18n';
-import { isSessionActive, type Session } from '../../protocol/types';
+import { isSessionActive, type Answers, type Session } from '../../protocol/types';
 import { useSyncClient, useSyncState } from '../../sync/react';
 import { openQuestions, recovery, shown, visibleText, type Recovery } from './requests';
 import { ApprovalCard } from './ApprovalCard';
 import { QuestionCard } from './QuestionCard';
+import { AutoChoiceCard } from './AutoChoiceCard';
+import { autoChoiceOf } from './quota';
 import s from './Attention.module.css';
 
 const EMPTY: never[] = [];
@@ -17,7 +19,7 @@ const EMPTY: never[] = [];
  * What the agent is waiting for in this session: Gatekeeper approvals and native questions.
  * Sits above the composer; nothing here decides anything without the user's action.
  */
-export function Attention({ session, choosing, onChoose }: { session: Session; choosing?: boolean; onChoose?: (message: string) => void }) {
+export function Attention({ session, choosing, onChoose, onPick }: { session: Session; choosing?: boolean; onChoose?: (message: string) => void; onPick?: (requestId: string) => void }) {
   const t = useT();
   const sync = useSyncClient();
   const approvals = useSyncState((st) => st.approvals[session.id]);
@@ -63,15 +65,21 @@ export function Attention({ session, choosing, onChoose }: { session: Session; c
           onDecide={(action, note) => sync.decide({ requestId: request.id, scope: request.scope, action, note })}
         />
       ))}
-      {questions.map((q) => (
+      {questions.map((q) => {
+        const answer = (answers: Answers) => sync.answer(session.id, q.request.id, answers);
+        const choice = autoChoiceOf(q.request);
+        // While the composer offers the other models, the card waits there instead.
+        if (choice) return choosing ? null : <AutoChoiceCard key={q.request.id} request={q.request} choice={choice} state={q.state} onAnswer={answer} onChoose={onPick} />;
+        return (
         <QuestionCard
           key={q.request.id}
           request={q.request}
           state={q.state}
-          onAnswer={(answers) => sync.answer(session.id, q.request.id, answers)}
+          onAnswer={answer}
           onOpenSignIn={() => sync.call('open_connector_url', { id: q.request.id }, session.id)}
         />
-      ))}
+        );
+      })}
       {/* A new key per offer: the one-press latch of one action never disables the next one. */}
       {stopped && !choosing && <RecoveryCard key={stopped.kind === 'quota' ? `quota:${stopped.messageId}` : stopped.kind === 'scheduled' ? `scheduled:${stopped.at}` : stopped.kind} recovery={stopped} session={session} onChoose={onChoose} />}
     </section>

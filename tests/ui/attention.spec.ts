@@ -223,6 +223,53 @@ test('a quota stop reads in Italian and lets the user choose another provider an
   await expect(elsewhere).toHaveCount(0);
 });
 
+test("Auto's choice reads in Italian, runs the model picked instead and is proposed next time", async ({ page }) => {
+  test.setTimeout(120_000);
+  const settings = (await daemon.client.call('get_settings')) as Record<string, unknown>;
+  await daemon.client.call('save_settings', { value: { ...settings, confirmAuto: true } });
+  try {
+    const request = 'Refactor the composer module. AUTO_CHOICE_UI';
+    const ask = async () => {
+      const chat = (await daemon.client.call('create_session', { workspace: daemon.workspace })) as { id: string };
+      await daemon.client.call('set_session_access_mode', { id: chat.id, mode: 'read-only' });
+      const plan = (await daemon.client.call('send_message', { id: chat.id, text: request, options: { mode: 'auto', effort: '', accessMode: 'read-only' } })) as { accountId: string };
+      await page.goto(daemon.url().replace('locale=en', 'locale=it'));
+      await page.getByRole('navigation').getByRole('listitem').first().getByRole('button').first().click();
+      const card = page.getByRole('region', { name: 'La scelta di Auto' });
+      await expect(card).toContainText('Va bene, o ne vuoi scegliere un altro?', { timeout: 30_000 });
+      return { plan, card };
+    };
+    const first = await ask();
+    await expect(first.card).toContainText('Lumen ha scelto');
+    await expect(first.card).not.toContainText('In base a cosa hai scelto');
+    expect(await seriousViolations(page)).toEqual([]);
+    await first.card.getByRole('button', { name: 'Scegli un altro modello' }).click();
+    // The same picker as after a quota stop, without Auto among the agents.
+    const composer = page.getByRole('form');
+    await expect(composer.getByText('Lumen lo ricorda per le richieste simili.')).toBeVisible();
+    await composer.getByRole('button', { name: /Agente/ }).click();
+    await expect(page.getByRole('option', { name: 'Auto' })).toHaveCount(0);
+    await page.getByRole('option', { name: CLAUDE }).click();
+    await expect(composer.getByRole('combobox', { name: 'Modello' })).toBeVisible();
+    await composer.getByRole('button', { name: 'Usa questo modello' }).click();
+    await expect(page.getByRole('log').getByText(/^Scelto /)).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole('region', { name: 'La scelta di Auto' })).toHaveCount(0);
+    await expect.poll(() => daemon.client.call('auto_choices_count'), { timeout: 30_000 }).toBe(1);
+    await expect.poll(async () => ((await daemon.client.call('__status')) as { idle: boolean }).idle, { timeout: 30_000 }).toBe(true);
+
+    const second = await ask();
+    expect(second.plan.accountId).toBe(claudeId);
+    await expect(second.card).toContainText('In base a cosa hai scelto per richieste simili.');
+    await second.card.getByRole('button', { name: 'Va bene' }).click();
+    await expect(page.getByRole('log').getByText('Scelta di Auto confermata')).toBeVisible({ timeout: 30_000 });
+    await expect.poll(() => daemon.client.call('auto_choices_count'), { timeout: 30_000 }).toBe(2);
+    await expect.poll(async () => ((await daemon.client.call('__status')) as { idle: boolean }).idle, { timeout: 30_000 }).toBe(true);
+  } finally {
+    await daemon.client.call('reset_auto_choices');
+    await daemon.client.call('save_settings', { value: { ...(await daemon.client.call('get_settings') as Record<string, unknown>), confirmAuto: false } });
+  }
+});
+
 // The real app at 150% text scale has a 827×547 CSS viewport. Six questions in a row must not
 // turn the window into a question panel with a strip of conversation above it.
 test.describe('a compact question panel', () => {

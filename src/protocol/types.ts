@@ -229,7 +229,9 @@ export interface Question {
 export interface Interaction {
   id: string;
   questions: Question[];
-  kind?: 'connector' | 'permission' | 'quota-fallback';
+  kind?: 'connector' | 'permission' | 'quota-fallback' | 'auto-choice';
+  /** For Auto's choice before a request runs: the facts the client words in the user's language. */
+  autoChoice?: AutoChoice;
   /** For connectors: the question whose answer is Accept, Decline or Cancel. */
   actionId?: string;
   /** For a quota fallback: the facts the client words in the user's language. */
@@ -245,6 +247,22 @@ export interface Interaction {
   /** For a connector's sign-in page: its origin, shown before opening it. */
   urlOrigin?: string;
   worker?: Worker | null;
+}
+
+/** The model and reasoning Auto chose for a request, shown before anything is sent. */
+export interface AutoChoice {
+  provider: Provider;
+  account: string;
+  accountId: string;
+  model: string;
+  modelName: string;
+  effort: string;
+  /** Auto adapted the choice to the user's earlier choices. */
+  personalized: boolean;
+  /** No available model meets the task's difficulty. */
+  weaker: boolean;
+  /** Why the previous answer could not be used, in the daemon's words. */
+  problem?: string;
 }
 
 /** The `interaction-result` activity. Secret answers and connector answers are left out. */

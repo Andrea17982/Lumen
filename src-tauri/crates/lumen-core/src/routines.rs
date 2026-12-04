@@ -304,7 +304,11 @@ pub(crate) fn start(app: crate::host::EventHub, core: &Arc<Core>) {
                     continue;
                 };
                 let options = match runnable(&session.access_mode, &options) {
-                    Ok(options) => options,
+                    // The user chose this route when creating the routine; it runs unattended.
+                    Ok(options) => RunOptions {
+                        route_chosen: true,
+                        ..options
+                    },
                     Err(reason) => {
                         // Told once: a routine that could not be removed is not announced
                         // again on every tick.

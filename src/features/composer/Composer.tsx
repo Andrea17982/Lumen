@@ -6,6 +6,7 @@ import { useLocale, useT } from '../../i18n';
 import { isCancelled, isSessionActive, type AccessMode, type AutoPolicy, type ModelInfo, type RunOptions, type Session } from '../../protocol/types';
 import { useSyncClient, useSyncState } from '../../sync/react';
 import { visibleText } from '../attention/requests';
+import { chooseAnother } from '../attention/AutoChoiceCard';
 import s from './Composer.module.css';
 
 const AUTO = 'auto';
@@ -22,7 +23,7 @@ type Health = { accountId: string; state: string };
  * the session and is saved at once. Stop asks the daemon to cancel; "stopped" shows only when
  * the daemon reports it.
  */
-export function Composer({ session, draft, continuation, onContinuationDone }: { session: Session; draft?: { text: string } | null; continuation?: string; onContinuationDone?: () => void }) {
+export function Composer({ session, draft, continuation, onContinuationDone, pick, onPickDone }: { session: Session; draft?: { text: string } | null; continuation?: string; onContinuationDone?: () => void; pick?: string; onPickDone?: () => void }) {
   const t = useT();
   const locale = useLocale();
   const sync = useSyncClient();
@@ -51,6 +52,8 @@ export function Composer({ session, draft, continuation, onContinuationDone }: {
   const picker = useRef<HTMLInputElement>(null);
   // Stop is offered from the moment a message is sent: Auto may still be preparing the turn.
   const running = isSessionActive(session.status) || sending;
+  // Choosing a model for a stopped reply (continuation) or instead of Auto's choice (pick).
+  const choosing = continuation ?? pick;
 
   useEffect(() => {
     if (!connected) return;
@@ -82,7 +85,7 @@ ${text}` : text));
     : [];
 
   useEffect(() => {
-    if (!continuation) return;
+    if (!choosing) return;
     let live = true;
     setRoute(AUTO);
     setHealth(null);
@@ -93,12 +96,34 @@ ${text}` : text));
       (e) => { if (live) setError(String(e)); },
     );
     return () => { live = false; };
-  }, [sync, continuation]);
+  }, [sync, choosing]);
 
-  const eligible = continuation
+  const eligible = choosing
     ? accounts.filter((a) => health?.some((h) => h.accountId === a.id && h.state !== 'cooldown'))
     : accounts;
   const account = eligible.find((a) => a.id === route);
+  // Instead of Auto's choice the user picks a model: Auto itself is not offered again.
+  const firstEligible = pick ? eligible[0]?.id : undefined;
+  useEffect(() => {
+    if (firstEligible && route === AUTO) {
+      setModels([]);
+      setRoute(firstEligible);
+    }
+  }, [firstEligible, route]);
+  // A pick answers one question: afterwards the composer is back on Auto, with the field focused.
+  const picked = useRef(false);
+  useEffect(() => {
+    if (pick) {
+      picked.current = true;
+      return;
+    }
+    if (!picked.current) return;
+    picked.current = false;
+    setError(null);
+    setModels([]);
+    setRoute(AUTO);
+    requestAnimationFrame(() => input.current?.focus());
+  }, [pick]);
   useEffect(() => {
     if (!account) return setModels([]);
     let live = true;
@@ -135,10 +160,26 @@ ${text}` : text));
   }, [text]);
 
   const current = models.find((m) => m.id === model);
-  const ready = connected && !blocked && !queueing && (!!continuation || text.trim().length > 0) && (route === AUTO || (!!account && !!current));
-  const canSend = ready && !running;
+  const ready = pick
+    ? connected && !blocked && !!account && !!current
+    : connected && !blocked && !queueing && (!!continuation || text.trim().length > 0) && (route === AUTO || (!!account && !!current));
+  const canSend = ready && (!running || !!pick);
 
   async function send(queue = false) {
+    if (pick) {
+      if (!ready || sending || !account || !model) return;
+      setSending(true);
+      setError(null);
+      try {
+        await sync.answer(session.id, pick, chooseAnother({ accountId: account.id, model, effort }));
+        onPickDone?.();
+      } catch (e) {
+        setError(String(e));
+      } finally {
+        setSending(false);
+      }
+      return;
+    }
     if (!ready || (!queue && running)) return;
     const options: RunOptions =
       route === AUTO
@@ -270,7 +311,7 @@ ${current}` : sent));
     );
   }
 
-  const routes = [{ id: AUTO, label: t.modeAuto }, ...eligible.map((a) => ({ id: a.id, label: a.name }))];
+  const routes = [...(pick ? [] : [{ id: AUTO, label: t.modeAuto }]), ...eligible.map((a) => ({ id: a.id, label: a.name }))];
   return (
     <form
       ref={form}
@@ -332,7 +373,7 @@ ${current}` : sent));
             e.target.value = '';
           }}
         />
-        {!continuation && attachments.length > 0 && (
+        {!choosing && attachments.length > 0 && (
           <ul className={s.attachments} aria-label={t.conversationText.attachments}>
             {attachments.map((a) => (
               <li key={a}>
@@ -344,7 +385,7 @@ ${current}` : sent));
             ))}
           </ul>
         )}
-        {!continuation && commands.length > 0 && (
+        {!choosing && commands.length > 0 && (
           <ul className={s.commands} aria-label={t.composer.commands}>
             {commands.map((c) => (
               <li key={c.name}>
@@ -362,7 +403,7 @@ ${current}` : sent));
             ))}
           </ul>
         )}
-        {continuation ? <p className={s.handoffHelp}>{t.recovery.elsewhereHelp}</p> : <textarea
+        {choosing ? <p className={s.handoffHelp}>{pick ? t.autoChoice.pickHelp : t.recovery.elsewhereHelp}</p> : <textarea
           ref={input}
           className={s.input}
           rows={1}
@@ -393,7 +434,7 @@ ${current}` : sent));
               {current && current.efforts.length > 0 && <Select compact label={t.composer.effort} value={current.efforts.includes(effort) ? effort : 'default'} options={[{ id: 'default', label: t.composer.effortDefault }, ...current.efforts.map((e) => ({ id: e, label: e }))]} onChange={(id) => setEffort(id === 'default' ? '' : id)} />}
             </>
           )}
-          {continuation ? <Button variant="plain" onPress={onContinuationDone}>{t.cancel}</Button> : <>
+          {choosing ? <Button variant="plain" onPress={pick ? onPickDone : onContinuationDone}>{t.cancel}</Button> : <>
           <Select
             compact
             tourTarget="access"
@@ -408,14 +449,14 @@ ${current}` : sent));
           }} />
           </>}
           <span className={s.spacer} />
-          {!continuation && tokens !== null && <span className={s.tokens}>{t.composer.tokens(formatNumber(locale, tokens))}</span>}
-          {running ? (
+          {!choosing && tokens !== null && <span className={s.tokens}>{t.composer.tokens(formatNumber(locale, tokens))}</span>}
+          {running && !pick ? (
             <Button variant="secondary" data-tour-target="stop" onPress={() => sync.call('cancel_run', { id: session.id }).catch((e) => setError(String(e)))}>
               {t.stop}
             </Button>
           ) : (
             <Button variant="primary" type="submit" isDisabled={!canSend}>
-              {continuation ? t.recovery.continueTask : t.send}
+              {pick ? t.autoChoice.run : continuation ? t.recovery.continueTask : t.send}
             </Button>
           )}
         </div>
