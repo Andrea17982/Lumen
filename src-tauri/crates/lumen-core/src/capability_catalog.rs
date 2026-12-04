@@ -603,11 +603,13 @@ async fn relay(
     server: impl tokio::io::AsyncRead + Unpin,
     workspace: &Path,
 ) -> std::io::Result<()> {
-    use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
     let (mut client, mut server) = (
         tokio::io::BufReader::new(client),
         tokio::io::BufReader::new(server),
     );
+    // A frame longer than the limit arrives in chunks that are forwarded unparsed.
+    let chunk = crate::mcp_projection::FRAME_LIMIT as u64 + 1;
     let pending = std::sync::Mutex::new(std::collections::HashSet::new());
     let keep = |text: &str| crate::context::store_spill(workspace, text);
     tokio::select! {
@@ -615,10 +617,10 @@ async fn relay(
             let mut line = vec![];
             loop {
                 line.clear();
-                if client.read_until(b'\n', &mut line).await? == 0 {
+                if (&mut client).take(chunk).read_until(b'\n', &mut line).await? == 0 {
                     return Ok(());
                 }
-                crate::mcp_projection::note_request(&line, &mut pending.lock().unwrap());
+                crate::mcp_projection::note_request(&line, &mut pending.lock().unwrap_or_else(|e| e.into_inner()));
                 to_server.write_all(&line).await?;
                 to_server.flush().await?;
             }
@@ -627,12 +629,12 @@ async fn relay(
             let mut line = vec![];
             loop {
                 line.clear();
-                if server.read_until(b'\n', &mut line).await? == 0 {
+                if (&mut server).take(chunk).read_until(b'\n', &mut line).await? == 0 {
                     return Ok(());
                 }
                 let projected = crate::mcp_projection::project_frame(
                     &line,
-                    &mut pending.lock().unwrap(),
+                    &mut pending.lock().unwrap_or_else(|e| e.into_inner()),
                     keep,
                 );
                 to_client.write_all(projected.as_deref().unwrap_or(&line)).await?;

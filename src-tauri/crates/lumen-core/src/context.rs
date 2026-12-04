@@ -503,8 +503,21 @@ pub fn spill(workspace: &Path, text: &str) -> (String, Option<String>) {
 /// Stores the full text in `.lumen/spill` and returns its workspace-relative path. The folder
 /// ignores itself. Only the newest 50 logs are kept.
 pub(crate) fn store_spill(workspace: &Path, text: &str) -> Option<String> {
-    let dir = workspace.join(".lumen").join("spill");
-    std::fs::create_dir_all(&dir).ok()?;
+    // A link planted at `.lumen` or `.lumen/spill` must not redirect writes or pruning, so
+    // each level is created and checked before anything is made inside it.
+    std::fs::create_dir_all(workspace).ok()?;
+    let mut real = dunce::canonicalize(workspace).ok()?;
+    let mut dir = workspace.to_path_buf();
+    for part in [".lumen", "spill"] {
+        dir.push(part);
+        real.push(part);
+        if !dir.exists() {
+            std::fs::create_dir(&dir).ok()?;
+        }
+        if dunce::canonicalize(&dir).ok()? != real {
+            return None;
+        }
+    }
     if std::fs::write(dir.join(".gitignore"), "*\n").is_err() {
         return None;
     }
@@ -561,6 +574,30 @@ pub fn verify_command(workspace: &Path) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    /// A repository that ships `.lumen` as a link to another folder gets no spill writes there.
+    #[test]
+    fn spill_refuses_a_linked_folder() {
+        let f = crate::test_support::Fixture::new();
+        let workspace = f.directory("project");
+        let elsewhere = f.directory("elsewhere");
+        #[cfg(windows)]
+        let linked = std::process::Command::new("cmd")
+            .args(["/d", "/c", "mklink", "/J"])
+            .arg(workspace.join(".lumen"))
+            .arg(&elsewhere)
+            .output()
+            .is_ok_and(|o| o.status.success());
+        #[cfg(unix)]
+        let linked = std::os::unix::fs::symlink(&elsewhere, workspace.join(".lumen")).is_ok();
+        assert!(linked, "test setup: cannot create the link");
+        assert_eq!(super::store_spill(&workspace, "secret output"), None);
+        assert!(!elsewhere.join("spill").exists());
+        // A real folder still works.
+        let plain = f.directory("plain");
+        let path = super::store_spill(&plain, "output").unwrap();
+        assert_eq!(std::fs::read_to_string(plain.join(path)).unwrap(), "output");
+    }
+
     #[test]
     fn memory_is_captured_deduplicated_and_filtered() {
         let dir = std::env::temp_dir().join(format!("lumen-mem-{}", std::process::id()));
