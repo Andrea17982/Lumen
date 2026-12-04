@@ -540,7 +540,6 @@ fn discovery_environment() -> Value {
     json!({"LUMEN_DISCOVERY_HOME":home,"LUMEN_DISCOVERY_CLAUDE_HOME":claude,"LUMEN_DISCOVERY_CODEX_HOME":codex})
 }
 pub async fn serve_stdio(data: PathBuf, workspace: PathBuf, id: &str) -> Result<(), String> {
-    use tokio::io::AsyncWriteExt;
     let catalog = discover(&data, Some(&workspace));
     let server = catalog
         .entries
@@ -583,48 +582,66 @@ pub async fn serve_stdio(data: PathBuf, workspace: PathBuf, id: &str) -> Result<
         .map_err(|_| "Could not start imported MCP server")?;
     let mut input = child.stdin.take().ok_or("MCP input unavailable")?;
     let output = child.stdout.take().ok_or("MCP output unavailable")?;
-    use tokio::io::AsyncBufReadExt;
-    let mut stdin = tokio::io::BufReader::new(tokio::io::stdin());
-    let mut output = tokio::io::BufReader::new(output);
-    let mut stdout = tokio::io::stdout();
-    // Frames are newline-delimited JSON-RPC and pass through byte for byte, except answers
-    // to `tools/call` whose large JSON text is projected (full text in the project spill).
+    let result = relay(
+        tokio::io::stdin(),
+        tokio::io::stdout(),
+        &mut input,
+        output,
+        &workspace,
+    )
+    .await;
+    drop(input);
+    child.finish(result.is_ok()).await?;
+    result.map_err(|_| "Imported MCP connection closed".into())
+}
+/// Frames are newline-delimited JSON-RPC and pass through byte for byte, except answers to
+/// `tools/call` whose large JSON text is projected (full text in the project spill).
+async fn relay(
+    client: impl tokio::io::AsyncRead + Unpin,
+    mut to_client: impl tokio::io::AsyncWrite + Unpin,
+    mut to_server: impl tokio::io::AsyncWrite + Unpin,
+    server: impl tokio::io::AsyncRead + Unpin,
+    workspace: &Path,
+) -> std::io::Result<()> {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+    let (mut client, mut server) = (
+        tokio::io::BufReader::new(client),
+        tokio::io::BufReader::new(server),
+    );
     let pending = std::sync::Mutex::new(std::collections::HashSet::new());
-    let keep = |text: &str| crate::context::store_spill(&workspace, text);
-    let result = tokio::select! {
+    let keep = |text: &str| crate::context::store_spill(workspace, text);
+    tokio::select! {
         result = async {
             let mut line = vec![];
             loop {
                 line.clear();
-                if stdin.read_until(b'\n', &mut line).await? == 0 {
-                    return Ok::<(), std::io::Error>(());
+                if client.read_until(b'\n', &mut line).await? == 0 {
+                    return Ok(());
                 }
                 crate::mcp_projection::note_request(&line, &mut pending.lock().unwrap());
-                input.write_all(&line).await?;
-                input.flush().await?;
+                to_server.write_all(&line).await?;
+                to_server.flush().await?;
             }
         } => result,
         result = async {
             let mut line = vec![];
             loop {
                 line.clear();
-                if output.read_until(b'\n', &mut line).await? == 0 {
-                    return Ok::<(), std::io::Error>(());
+                if server.read_until(b'\n', &mut line).await? == 0 {
+                    return Ok(());
                 }
                 let projected = crate::mcp_projection::project_frame(
                     &line,
                     &mut pending.lock().unwrap(),
                     keep,
                 );
-                stdout.write_all(projected.as_deref().unwrap_or(&line)).await?;
-                stdout.flush().await?;
+                to_client.write_all(projected.as_deref().unwrap_or(&line)).await?;
+                to_client.flush().await?;
             }
         } => result,
-    };
-    drop(input);
-    child.finish(result.is_ok()).await?;
-    result.map_err(|_| "Imported MCP connection closed".into())
+    }
 }
+
 pub(crate) fn expand(text: &str) -> Result<String, String> {
     let regex = regex::Regex::new(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}").unwrap();
     let mut missing = false;
@@ -653,6 +670,104 @@ mod tests {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
     }
+    /// The stdio relay changes only the answer to a pending `tools/call` with a large JSON
+    /// text; every other frame, in both directions, is passed byte for byte.
+    #[tokio::test]
+    async fn relay_projects_only_large_json_tool_answers() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let f = crate::test_support::Fixture::new();
+        let workspace = f.directory("project");
+        let rows: Vec<Value> = (0..1500)
+            .map(|i| json!({"id": i, "name": format!("row {i}"), "error": null}))
+            .collect();
+        let big = json!({"total": 1500, "rows": rows, "errors": [{"code": "LATE"}]}).to_string();
+        let answer = |id: Value, extra: Value| {
+            let mut frame = json!({"jsonrpc": "2.0", "id": id, "result": {"content": [{"type": "text", "text": big}]}});
+            if let Some(map) = extra.as_object() {
+                for (k, v) in map {
+                    frame["result"][k] = v.clone();
+                }
+            }
+            frame.to_string() + "\n"
+        };
+        let requests = [
+            json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}),
+            json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "export"}}),
+            json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "fail"}}),
+            json!({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "log"}}),
+            json!({"jsonrpc": "2.0", "id": 5, "method": "resources/read", "params": {}}),
+        ]
+        .map(|r| r.to_string() + "\n")
+        .concat();
+        let log_text = "plain log line\n".repeat(2000);
+        let replies = [
+            r#"{"jsonrpc":"2.0","id":1,"result":{"capabilities":{}}}"#.to_owned() + "\n",
+            r#"{"jsonrpc":"2.0","method":"notifications/progress","params":{}}"#.to_owned() + "\n",
+            json!({"jsonrpc": "2.0", "id": "s1", "method": "elicitation/create", "params": {"message": big}}).to_string() + "\n",
+            answer(json!(3), json!({"isError": true})),
+            json!({"jsonrpc": "2.0", "id": 4, "result": {"content": [{"type": "text", "text": log_text}]}}).to_string() + "\n",
+            answer(json!(5), json!({})),
+            answer(json!(2), json!({})),
+            // The last frame may end without a newline when the server exits.
+            r#"{"jsonrpc":"2.0","id":9,"result":{}}"#.to_owned(),
+        ];
+        let (mut client, client_side) = tokio::io::duplex(1 << 20);
+        let (server_side, mut server) = tokio::io::duplex(1 << 20);
+        let (client_read, client_write) = tokio::io::split(client_side);
+        let (server_read, server_write) = tokio::io::split(server_side);
+        let relay = tokio::spawn({
+            let workspace = workspace.clone();
+            async move {
+                relay(
+                    client_read,
+                    client_write,
+                    server_write,
+                    server_read,
+                    &workspace,
+                )
+                .await
+            }
+        });
+        client.write_all(requests.as_bytes()).await.unwrap();
+        let mut seen = vec![0u8; requests.len()];
+        server.read_exact(&mut seen).await.unwrap();
+        assert_eq!(
+            seen,
+            requests.as_bytes(),
+            "client frames reach the server unchanged"
+        );
+        for reply in &replies {
+            server.write_all(reply.as_bytes()).await.unwrap();
+        }
+        drop(server);
+        let mut received = String::new();
+        client.read_to_string(&mut received).await.unwrap();
+        relay.await.unwrap().unwrap();
+
+        let frames: Vec<&str> = received.split_inclusive('\n').collect();
+        assert_eq!(frames.len(), replies.len());
+        for i in [0, 1, 2, 3, 4, 5, 7] {
+            assert_eq!(frames[i], replies[i], "frame {i} must be unchanged");
+        }
+        let projected: Value = serde_json::from_str(frames[6]).unwrap();
+        assert_eq!(projected["id"], 2);
+        let text = projected["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(
+            text.len() * 10 < big.len(),
+            "{} vs {}",
+            text.len(),
+            big.len()
+        );
+        assert!(text.contains("LATE") && text.contains("\"length\":1500"));
+        let path = regex::Regex::new(r"\.lumen/spill/[0-9a-f]+\.log")
+            .unwrap()
+            .find(text)
+            .unwrap()
+            .as_str()
+            .to_owned();
+        assert_eq!(std::fs::read_to_string(workspace.join(path)).unwrap(), big);
+    }
+
     #[test]
     fn native_restricted_modes_do_not_whitelist_unfiltered_shared_namespaces() {
         use crate::models::{AccessMode, Provider};
