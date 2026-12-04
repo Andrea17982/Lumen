@@ -32,7 +32,9 @@ try {
   let { browser } = app;
   await client.ready();
   await client.call('onboarding_state', { action: 'skipSetup' });
-  const status = "return document.querySelector('[role=status]')?.textContent";
+  // The shell checks below send from the composer in Auto and read the reply: no confirmation card.
+  await client.call('save_settings', { value: { ...(await client.call('get_settings')), confirmAuto: false } });
+  const status ="return document.querySelector('[role=status]')?.textContent";
   await browser.until(status, (s) => s === 'Connected' || s === 'Connesso', 'connection');
   const first = await client.call('__status');
   checks.push('the shell started the bundled service and connected to it');
