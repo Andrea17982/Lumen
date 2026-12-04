@@ -134,9 +134,9 @@ async function loadTasks(repos) {
 }
 
 function armsFor(provider) {
-  if (provider === 'ollama') return ['L0', 'L0-G', 'L1'];
-  if (provider === 'opencode' || provider === 'codex') return ['N', 'L0', 'L0-G', 'V', 'L1'];
-  return ['N', 'L0', 'L0-G', 'L1'];
+  if (provider === 'ollama') return ['L0', 'L0-G'];
+  if (provider === 'opencode' || provider === 'codex') return ['N', 'L0', 'L0-G', 'V'];
+  return ['N', 'L0', 'L0-G'];
 }
 
 function repsFor(stage, provider) {
@@ -148,6 +148,9 @@ function effortsFor(stage, provider) {
   if (provider === 'ollama') return [''];
   return stage === 'b' ? ['low', 'high'] : MODELS[provider]?.efforts ?? ['low'];
 }
+
+// Opt-in arms: never added to a campaign unless named with --arm or --arms.
+const OPT_IN_ARMS = ['L1'];
 
 function buildCells({ state, repos, tasks, stage, provider, taskId, taskIds, arm, arms, rep, retryFailed }) {
   const categories = stage === 'b' ? STAGE_B : STAGE_A;
@@ -166,7 +169,8 @@ function buildCells({ state, repos, tasks, stage, provider, taskId, taskIds, arm
       if (!taskId && !taskFilter && !categories.has(task.category)) continue;
       if (taskId && task.id !== taskId) continue;
       if (taskFilter && !taskFilter.has(task.id)) continue;
-      for (const a of armsFor(p)) {
+      for (const a of [...armsFor(p), ...OPT_IN_ARMS]) {
+        if (OPT_IN_ARMS.includes(a) && a !== arm && !armFilter?.has(a)) continue;
         if (task.lumenOnly && a === 'N') continue;
         if (arm && a !== arm) continue;
         if (armFilter && !armFilter.has(a)) continue;

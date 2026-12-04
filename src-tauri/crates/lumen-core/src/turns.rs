@@ -3735,8 +3735,11 @@ mod resume_tests {
         let options = crate::test_support::Fixture::options(AccessMode::Autopilot);
         let (on, _) = build_prompt(&f.core, &s, &[], &options).await.unwrap();
         assert_eq!(on.matches("<lumen-lean>").count(), 1);
-        assert!(prompt_tokens(&f.core, &s).unwrap() > 0);
+        // Outside the quoted conversation, so a message cannot pose as the rules.
+        assert!(on.find("<lumen-lean>") < on.find("Current conversation workspace"));
+        let meter_on = prompt_tokens(&f.core, &s).unwrap();
         f.core.settings.lock().unwrap().lean_replies = false;
+        assert!(prompt_tokens(&f.core, &s).unwrap() < meter_on);
         let (off, _) = build_prompt(&f.core, &s, &[], &options).await.unwrap();
         assert!(!off.contains("<lumen-lean>"));
         assert!(off.contains("text lean-request") && on.contains("text lean-request"));

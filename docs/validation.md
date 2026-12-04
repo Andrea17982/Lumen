@@ -26,38 +26,45 @@ Automated checks, live observations and open limits. Evidence for earlier versio
 - **Correction loop.** Failed logs and owner reviews reach the correction request, untrusted reviewers are ignored, green checks mark the pull request ready without merging it, and a correction without a commit stops the loop. Merge merges only the head commit that was checked (`--match-head-commit`), refuses a pull request that changed since, keeps it ready when GitHub refuses, falls back to auto-merge under branch protection and never merges twice.
 - **Live run** on a disposable private GitHub repository with Claude Code. Worktree, commit, Publish, green CI and merge all worked. The run found and fixed three bugs: a line-ending commit, a premature `gh pr merge --auto`, and a missing Claude session.
 
-## Code Mode measurements
+## Current release evidence
 
-| Run | Result |
+- **0.22.0 checks.** Workspace tests, Clippy, formatting, the daemon smoke test (including Auto's confirmation and learning), documentation and version checks, 130 Vitest tests, 86 Playwright tests and the real-app WebDriver checks passed before the tag. CI was green and the release workflow built Windows, macOS and Linux packages.
+- **Antigravity read-only.** A live read-only turn answered after the graph server and its prompt hint were removed; the same task failed before the change. One repetition, so the result is descriptive.
+- **Context bounds.** The 12,000-character shared-MCP bound and the cache-hit snapshot are covered by deterministic tests. Code Mode keeps full results in turn-local documents.
+
+## Measured changes
+
+Each efficiency change is measured live before and after on the same tasks, with hidden checks the agent cannot see. A change ships only if it saves without losing correct answers. Rows with one or two repetitions per cell are descriptive, not statistical. Rejected candidates are kept here so they are not retried blind.
+
+### Adopted
+
+| Change | Result |
 | --- | --- |
-| Automatic, gpt-oss 20B local, 50 paired runs | 45 → 50 successes, none lost. Many-call edits: tokens −45%, round-trips −42%. [Results](https://github.com/Andrea17982/Lumen/blob/v0.13.0/reports/bench/2026-11-23/summary.md) |
-| Automatic, Claude Code (Haiku), 18 paired runs | 14 → 16 correct. Uncached tokens −56% overall, −81% on large reads. [Results](https://github.com/Andrea17982/Lumen/blob/v0.13.0/reports/bench/2026-11-23/summary.md#t3--cli-in-automatico) |
-| Codex | 18/18 → 14/18 with more tokens, so Codex keeps direct tools. |
-| Always mode, Claude Code, large results | Uncached tokens −90%, answers 1/3 → 2/3. [Results](https://github.com/Andrea17982/Lumen/blob/v0.13.0/reports/bench/2026-11-22/summary.md) |
-| Qwen3-Coder 30B local | Gains on repeated edits, loses on log filtering. Never calls `llm()`. [Results](https://github.com/Andrea17982/Lumen/blob/v0.13.0/reports/bench/2026-11-18/summary.md) |
+| Code Mode, Automatic, gpt-oss 20B local, 50 paired runs | 45 → 50 successes, none lost. Many-call edits: tokens −45%, round-trips −42%. [Results](https://github.com/Andrea17982/Lumen/blob/v0.13.0/reports/bench/2026-11-23/summary.md) |
+| Code Mode, Automatic, Claude Code (Haiku), 18 paired runs | 14 → 16 correct. Uncached tokens −56% overall, −81% on large reads. [Results](https://github.com/Andrea17982/Lumen/blob/v0.13.0/reports/bench/2026-11-23/summary.md#t3--cli-in-automatico) |
+| Code Mode, Always, Claude Code, large results | Uncached tokens −90%, answers 1/3 → 2/3. [Results](https://github.com/Andrea17982/Lumen/blob/v0.13.0/reports/bench/2026-11-22/summary.md) |
+| Compact verification output for Codex corrections, 2 paired tasks | Input tokens outside cache −79.7%, 11/11 acceptance checks in both arms. [Method](https://github.com/Andrea17982/Lumen/releases/tag/v0.13.0) |
+| Lean replies (rules condensed from Chisle), 6 pairs on three tasks | 6/6 → 6/6 correct. Reply text −36% (OpenCode −39%, Antigravity −34%), fewer tool calls and shorter wall time in all 6 pairs. One repetition per cell. Claude (sign-in expired) and Codex (no credit) not measured here; Chisle publishes −39% to −49% billed output tokens on Claude Code. |
+| Structured MCP results shown as a projection (0.21) | Bytes reaching the model −99.7% on a 376 KB result; 7/7 → 7/7 correct with the error signal kept. Claude weighted tokens −43%, OpenCode context −55%, Antigravity input −22%. Codex not measured (no credit). |
 
-Paid APIs have not been measured. No configuration passes the gate for making Code Mode always-on.
+### Rejected or not proven
 
-## Codex correction benchmark
-
-Two paired synthetic tasks on Codex GPT‑6.2 Sol at low effort used 79.7% fewer input tokens outside cache after verification output was compacted. Both arms passed all 11 acceptance checks. [Method, token counts and limits](https://github.com/Andrea17982/Lumen/releases/tag/v0.13.0).
-
-## Earlier live observations
-
-These are single configurations, not certified:
-
-- recurring-task and memory recognition with Claude Sonnet (6/6, 3/3);
-- Codex native questions and continuation;
-- a two-worker Orchestra run;
-- Moli on Codex and Antigravity;
-- Ollama tool calls;
-- real language-server errors.
+| Candidate | Why it did not ship |
+| --- | --- |
+| Code Mode for Codex | 18/18 → 14/18 correct with more tokens: Codex keeps direct tools. |
+| Code Mode always on | No configuration passed the gate; Automatic stays the default. Qwen3-Coder 30B gained on repeated edits, lost on log filtering and never called `llm()`. |
+| Line-range reads with a read ledger | 0 calls to the new read tool in 18 live cells: the CLIs kept their own readers, so no saving could be attributed. |
+| Main-content extraction for Moli pages | Page bytes −98.7% to −99.0%, but correct answers 2/2 → 2/2: the required quality gain was not observed. |
+| Incremental Moli observations | Antigravity 0/1 → 1/1 and bytes −39.6%; the Codex comparison could not run (quota). Not verifiable. |
+| Dedicated review package | 2/2 → 2/2 and 6/6 → 6/6 defects found, wall time +14.5%, reviewer input −4.3%. Not enough to adopt. |
+| Context compiler (deduplicated history) | Antigravity input +3.0%, wall time +33.0%; the handoff cell could not run (quota). |
+| Memory ranked by relevance and age | Prompt −87.1% in a local estimate, but a live retry quoted an outdated fact: quality gate failed. |
 
 ## Known limits
 
 - **Platforms.** Interactive desktop acceptance has been recorded on Windows x64. See [releases](release-notes/README.md) for packaging.
 - **Screen readers.** The transcript is checked through UI Automation; a full NVDA and Narrator pass by a person is still to do.
-- **Live coverage.** The paired correction probe covers two tasks. The multi-account, CLI-version, quota and restart matrix remains uncertified.
+- **Live coverage.** The multi-account, CLI-version, quota and restart matrix remains uncertified. The current multi-turn continuity checks are single runs, not statistical certification.
 - **Integrations.** Portability is limited to the documented subset ([Providers](providers.md#shared-integrations)). Cursor runs in Autopilot only. Droid has no Ask first. API adapters buffer responses and are not Orchestra workers.
 - **Memory and schedules.** Facts come from model replies and can echo untrusted content. Routine end dates use UTC. The Orchestra time limit counts active time only.
 - **Graph.** Pattern-based. Arbitrary aliases, dynamic paths and Godot UIDs are not resolved.

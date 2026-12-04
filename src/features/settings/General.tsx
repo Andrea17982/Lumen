@@ -7,7 +7,7 @@ import { useSyncClient } from '../../sync/react';
 import s from './Settings.module.css';
 
 /** The daemon's settings as it stores them. The client changes only the fields it shows. */
-export type AppSettings = Record<string, unknown> & { orchestra: boolean; codeMode: 'off' | 'auto' | 'on'; openAtLogin: boolean; closeToTray: boolean; confirmAuto?: boolean };
+export type AppSettings = Record<string, unknown> & { orchestra: boolean; codeMode: 'off' | 'auto' | 'on'; openAtLogin: boolean; closeToTray: boolean; confirmAuto?: boolean; leanReplies?: boolean };
 export type Language = 'system' | 'en' | 'it';
 
 /** Reads the daemon's settings and saves a change merged into the latest copy. */
@@ -78,6 +78,12 @@ export function General({ preferences }: { preferences: Preferences }) {
               <span className={s.switchText}>
                 {t.general.orchestra}
                 <small>{t.general.orchestraHelp}</small>
+              </span>
+            </Switch>
+            <Switch isSelected={value.leanReplies !== false} onChange={(leanReplies) => void save({ leanReplies })}>
+              <span className={s.switchText}>
+                {t.general.leanReplies}
+                <small>{t.general.leanRepliesHelp}</small>
               </span>
             </Switch>
             <Switch isSelected={value.codeMode !== 'off'} onChange={(on) => void save({ codeMode: on ? 'auto' : 'off', codeModeChosen: true })}>

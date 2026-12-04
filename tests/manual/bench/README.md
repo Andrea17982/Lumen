@@ -51,7 +51,7 @@ Stage A uses 2 repetitions (1 for Claude), one effort, and is descriptive. Stage
 - `L0`: Lumen with `repoContext=true` and `leanReplies=false`.
 - `L0-G`: Lumen with `repoContext=false` (isolates the graph, no extra arm).
 - `V`: Lumen with `verifyChanges=true` (WP9 measurement).
-- `L1`: `L0` with `leanReplies=true` (the lean rules). Each Lumen row also records `answer_chars`, the length of every assistant reply in the session, the one size measure all providers expose.
+- `L1`: `L0` with `leanReplies=true` (the lean rules). Opt-in: it runs only when named with `--arm L1` or `--arms L0,L1`, so resuming an older campaign never spends quota on it. Each Lumen row also records `answer_chars`, the length of every assistant reply in the session, the one size measure all providers expose; it is empty when a turn timed out or failed.
 
 ## Ceiling analysis
 

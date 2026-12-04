@@ -286,9 +286,13 @@ export async function runLumen({
       result.usage = { input: 0, cacheRead: 0, cacheWrite: 0, output: 0, costUsd: null };
     }
     // Every assistant reply of the session, so multi-turn tasks count each answer once.
-    result.answerChars = lastMessages
-      .filter((m) => m.role === 'assistant')
-      .reduce((sum, m) => sum + (m.text ?? '').length, 0);
+    // A turn that timed out or failed was never read: its size is unknown, not zero.
+    result.answerChars =
+      result.timedOut || result.errors.length
+        ? null
+        : lastMessages
+            .filter((m) => m.role === 'assistant')
+            .reduce((sum, m) => sum + (m.text ?? '').length, 0);
     result.quotaSnapshot = result.quota;
     result.quota = { before: quotaBefore, after: await readQuota() };
     result.stdout = JSON.stringify(lastMessages);
