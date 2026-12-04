@@ -48,10 +48,10 @@ Stage A uses 2 repetitions (1 for Claude), one effort, and is descriptive. Stage
 ## Arms
 
 - `N`: native CLI, clean home, no Lumen.
-- `L0`: Lumen with `repoContext=true`.
+- `L0`: Lumen with `repoContext=true` and `leanReplies=false`.
 - `L0-G`: Lumen with `repoContext=false` (isolates the graph, no extra arm).
 - `V`: Lumen with `verifyChanges=true` (WP9 measurement).
-- `L1…`: reserved for a future one-option arm; no experimental switch is live today.
+- `L1`: `L0` with `leanReplies=true` (the lean rules). Each Lumen row also records `answer_chars`, the length of every assistant reply in the session, the one size measure all providers expose.
 
 ## Ceiling analysis
 

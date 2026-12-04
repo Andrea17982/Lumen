@@ -62,6 +62,9 @@ pub struct AppSettings {
     /// Auto shows its model and reasoning before a request runs, so the user can keep it or
     /// pick another; Lumen learns from those choices (`personal.rs`).
     pub confirm_auto: bool,
+    /// Every agent gets `context::LEAN_RULES`: terse replies, the smallest change, a lean
+    /// context. Adapted from Chisle (MIT).
+    pub lean_replies: bool,
 }
 impl Default for AppSettings {
     fn default() -> Self {
@@ -84,6 +87,7 @@ impl Default for AppSettings {
             emergency_models: HashMap::new(),
             rlm_effort: crate::rlm::Effort::Medium,
             confirm_auto: true,
+            lean_replies: true,
         }
     }
 }
@@ -138,7 +142,7 @@ mod tests {
         assert!(!s.auto_fallback && !s.orchestra && s.close_to_tray && !s.open_at_login);
         assert!(s.ollama_model.is_empty() && s.self_heal);
         assert!(s.ollama_code_models.is_empty());
-        assert!(s.confirm_auto);
+        assert!(s.confirm_auto && s.lean_replies);
     }
     #[test]
     fn saved_off_becomes_auto_unless_chosen() {

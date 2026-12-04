@@ -102,7 +102,7 @@ function help() {
   --stage a|b         screening (a) or confirmation (b)
   --provider <id>     claude | opencode | antigravity | codex | ollama
   --task <id>         one task id
-  --arm <id>          N | L0 | L0-G
+  --arm <id>          N | L0 | L0-G | L1
   --rep <n>           one repetition
   --limit <n>         stop after n cells
   --resume            accepted for clarity; done cells are always skipped, pauses respected
@@ -134,9 +134,9 @@ async function loadTasks(repos) {
 }
 
 function armsFor(provider) {
-  if (provider === 'ollama') return ['L0', 'L0-G'];
-  if (provider === 'opencode' || provider === 'codex') return ['N', 'L0', 'L0-G', 'V'];
-  return ['N', 'L0', 'L0-G'];
+  if (provider === 'ollama') return ['L0', 'L0-G', 'L1'];
+  if (provider === 'opencode' || provider === 'codex') return ['N', 'L0', 'L0-G', 'V', 'L1'];
+  return ['N', 'L0', 'L0-G', 'L1'];
 }
 
 function repsFor(stage, provider) {
@@ -365,6 +365,7 @@ async function runLumenArm(cell, { worktree }) {
     arm: cell.arm,
     repoContext: cell.arm !== 'L0-G',
     verifyChanges: cell.arm === 'V',
+    leanReplies: cell.arm === 'L1',
     logDir: cell.artifacts,
   });
 }
@@ -515,6 +516,7 @@ async function main() {
         success: checks.ok,
         tokens: tokenRow(result),
         context_used: result.contextUsed ?? null,
+        answer_chars: result.answerChars ?? null,
         tool_calls: result.toolCalls ?? 0,
         tool_result_bytes: null,
         round_trips: result.assistantMessages ?? 0,
