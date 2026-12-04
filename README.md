@@ -25,7 +25,7 @@ Lumen is free, MIT licensed and still in alpha. Try it, fork it, open an issue o
 
 ## What it does
 
-- **Picks an agent for you.** Lumen chooses an available agent for your request. When a quota runs out, another agent can pick up where it left off.
+- **Picks an agent for you, and learns your taste.** Lumen chooses an available agent, model and reasoning for your request and shows its choice first: keep it or pick another. It learns from your picks, so the next proposal for the same kind of request matches what you prefer. When a quota runs out, another agent can pick up where it left off.
 - **Lets you choose how agents get permission.** Use read-only access, approve edits as they come up, or enable Autopilot.
 - **Splits large tasks with Orchestra.** Once you approve the plan, agents can work in parallel, including across subscriptions.
 - **Shares project memory.** Agents read decisions from `LUMEN.md` so the project has one place for shared context.
@@ -40,7 +40,7 @@ Orchestra and **Code Mode** are available in Settings. Code Mode groups tool cal
 
 ## Download
 
-See the [0.21.0 release](https://github.com/Andrea17982/Lumen/releases/tag/v0.21.0) for available packages and SHA-256 checksums. The release targets Windows x64 setup and portable, macOS universal, and Linux x64 (Debian and Ubuntu). Windows may warn about unsigned packages.
+See the [0.22.0 release](https://github.com/Andrea17982/Lumen/releases/tag/v0.22.0) for available packages and SHA-256 checksums. The release targets Windows x64 setup and portable, macOS universal, and Linux x64 (Debian and Ubuntu). Windows may warn about unsigned packages.
 
 ## Build from source
 
