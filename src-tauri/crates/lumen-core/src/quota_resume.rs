@@ -284,6 +284,8 @@ pub async fn continue_elsewhere(
     options.attachments.clear();
     options.audit_of = None;
     options.resume_only = false;
+    // The user picked this route on the recovery card.
+    options.route_chosen = true;
     turns::submit(
         app,
         core,

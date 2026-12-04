@@ -483,6 +483,91 @@ pub(crate) fn effort_grade(effort: &str) -> i32 {
     }
 }
 
+/// The coarse kind of a request (English and Italian), so Auto learns the user's choices for
+/// "commit and push" apart from "refactor this module".
+pub fn task_kind(prompt: &str) -> &'static str {
+    let text = prompt.to_lowercase();
+    let words: Vec<&str> = text
+        .split(|c: char| !c.is_alphanumeric() && c != '-')
+        .filter(|w| !w.is_empty())
+        .collect();
+    let word = |list: &[&str]| words.iter().any(|w| list.contains(w));
+    let phrase = |list: &[&str]| list.iter().any(|p| text.contains(p));
+    if word(&[
+        "commit",
+        "commits",
+        "committa",
+        "push",
+        "pusha",
+        "merge",
+        "mergia",
+        "rebase",
+        "pr",
+        "cherry-pick",
+        "stash",
+    ]) || phrase(&["pull request"])
+    {
+        "git"
+    } else if word(&["review", "revisiona", "rivedi", "audit"]) || phrase(&["code review"]) {
+        "review"
+    } else if word(&[
+        "refactor",
+        "refactoring",
+        "rifattorizza",
+        "ristruttura",
+        "riorganizza",
+        "restructure",
+    ]) {
+        "refactor"
+    } else if deep_research(prompt)
+        || word(&[
+            "research",
+            "ricerca",
+            "compare",
+            "confronta",
+            "investigate",
+            "indaga",
+        ])
+    {
+        "research"
+    } else if word(&[
+        "fix",
+        "correggi",
+        "implement",
+        "implementa",
+        "add",
+        "aggiungi",
+        "modifica",
+        "change",
+        "cambia",
+        "bug",
+        "create",
+        "crea",
+        "write",
+        "scrivi",
+        "build",
+        "update",
+        "aggiorna",
+        "remove",
+        "rimuovi",
+        "test",
+    ]) {
+        "edit"
+    } else if text.trim_end().ends_with('?')
+        || words.first().is_some_and(|w| {
+            [
+                "what", "why", "how", "when", "where", "which", "explain", "cosa", "perché",
+                "perche", "come", "quando", "dove", "quale", "spiega", "spiegami",
+            ]
+            .contains(w)
+        })
+    {
+        "question"
+    } else {
+        "other"
+    }
+}
+
 /// Only an explicit instruction at the start pins Auto; mentioning a provider is not a choice.
 pub fn requested_provider(prompt: &str) -> Option<&'static str> {
     let text = prompt.trim_start().to_lowercase();
@@ -1053,6 +1138,7 @@ mod tests {
             attachments: vec![],
             audit_of: None,
             resume_only: false,
+            route_chosen: false,
         }
     }
     fn accounts() -> Vec<Account> {
@@ -1567,5 +1653,23 @@ mod tests {
         assert_eq!(select_tier(&models, 1).unwrap().id, "sonnet");
         assert_eq!(select_tier(&models, 2).unwrap().id, "opus");
         assert_eq!(select_tier(&models[..1], 1).unwrap().id, "default");
+    }
+
+    #[test]
+    fn task_kinds_separate_requests_in_english_and_italian() {
+        for (prompt, kind) in [
+            ("Fai commit e push di quello fatto", "git"),
+            ("Open a pull request for this branch", "git"),
+            ("Rivedi il diff prima del merge? No, solo rivedi", "git"),
+            ("Review the changes in src/", "review"),
+            ("Refactoring super complesso del modulo turns", "refactor"),
+            ("Correggi il bug nel composer", "edit"),
+            ("Implement the settings switch", "edit"),
+            ("Perché il daemon riparte?", "question"),
+            ("What does the router do", "question"),
+            ("Ciao", "other"),
+        ] {
+            assert_eq!(task_kind(prompt), kind, "{prompt}");
+        }
     }
 }

@@ -84,6 +84,7 @@ mod native_claude;
 mod ollama;
 mod ollama_agent;
 mod orchestra;
+mod personal;
 mod plugins;
 mod pr_watch;
 mod proc;
@@ -1349,6 +1350,8 @@ pub async fn dispatch(
         "pending_questions" => interactions::__ipc_pending_questions(app, core, args).await,
         "answer_question" => interactions::__ipc_answer_question(app, core, args).await,
         "open_connector_url" => interactions::__ipc_open_connector_url(app, core, args).await,
+        "auto_choices_count" => personal::__ipc_auto_choices_count(app, core, args).await,
+        "reset_auto_choices" => personal::__ipc_reset_auto_choices(app, core, args).await,
         "account_cli" => __ipc_account_cli(app, core, args).await,
         "export_session" => export::__ipc_export_session(app, core, args).await,
         "onboarding_state" => onboarding::__ipc_onboarding_state(app, core, args).await,

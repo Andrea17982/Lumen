@@ -46,6 +46,21 @@ pub fn record(v: &Verdict) -> Activity {
     }
 }
 
+/// The verdict stored on one request, or its keyword profile.
+pub fn of_request(request: &Message) -> Verdict {
+    request
+        .activity
+        .iter()
+        .find(|a| a.kind == "route")
+        .and_then(|a| parse(&a.text))
+        .map(|(task, complex)| Verdict {
+            task,
+            complex,
+            source: "previous request",
+        })
+        .unwrap_or_else(|| heuristic(&request.text))
+}
+
 /// The verdict of the latest earlier request in this chat.
 pub fn previous(messages: &[Message]) -> Option<Verdict> {
     let mut end = messages.len();

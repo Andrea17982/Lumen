@@ -675,6 +675,8 @@ async fn submit_correction(
             (crate::models::AccessMode::Autopilot, current) => current,
             _ => return Err("The conversation's access mode changed. Review the pending pull request correction.".into()),
         });
+        // The user chose this route when the watch started; corrections run unattended.
+        options.route_chosen = true;
         crate::turns::submit(
             app.clone(),
             core.clone(),

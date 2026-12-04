@@ -8,7 +8,7 @@ import path from 'node:path';
 import { daemonClient } from '../daemon-harness.mjs';
 import { startBridge } from '../support/ipc-bridge.mjs';
 
-export async function startDaemon(origin: string, { welcome = false } = {}) {
+export async function startDaemon(origin: string, { welcome = false, confirmAuto = false } = {}) {
   const executable = path.resolve('src-tauri/target/debug/lumen-daemon.exe');
   expect(existsSync(executable), 'build the daemon first: cargo build -p lumen-daemon').toBe(true);
   const data = await mkdtemp(path.join(tmpdir(), 'lumen-ui-'));
@@ -21,6 +21,11 @@ export async function startDaemon(origin: string, { welcome = false } = {}) {
   if (!welcome) {
     await client.call('onboarding_state', { action: 'skipSetup' });
     await client.call('add_workspace', { name: 'Fixture', folder: workspace });
+  }
+  // Specs that send in Auto read the reply; the confirmation card has its own spec.
+  if (!confirmAuto) {
+    const settings = (await client.call('get_settings')) as Record<string, unknown>;
+    await client.call('save_settings', { value: { ...settings, confirmAuto: false } });
   }
   const bridge = await startBridge(client, { origin, exportDir: data });
   const stopped = () => new Promise((resolve) => (daemon.exitCode !== null || daemon.signalCode !== null ? resolve(null) : daemon.once('exit', resolve)));

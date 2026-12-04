@@ -408,6 +408,66 @@ console.log(spawnSync(process.execPath,['ipc-probe.mjs','nested'],{encoding:'utf
     });
     for (let i = 0; i < 200 && !(await client.call('__status')).idle; i++) await sleep(100);
     assert.equal((await client.call('get_messages', { id: verificationChat.id })).at(-1).text, 'VERIFICATION_HANDOFF_OK');
+    // Auto shows its choice before anything is sent. "Choose another" runs the user's pick, and
+    // the next request of the same kind is proposed on that pick; both answers are remembered.
+    const confirmFolder = await mkdtemp(path.join(data, 'confirm-'));
+    const idle = async () => {
+      for (let i = 0; i < 200 && !(await client.call('__status')).idle; i++) await sleep(100);
+    };
+    const askAuto = async (text) => {
+      const chat = await client.call('create_session', { workspace: confirmFolder });
+      const plan = await client.call('send_message', { id: chat.id, text, options: { mode: 'auto', effort: '', accessMode: 'read-only' } });
+      let request;
+      for (let i = 0; i < 200 && !request; i++) {
+        request = (await client.call('get_messages', { id: chat.id }))
+          .flatMap((message) => message.activity)
+          .filter((step) => step.kind === 'interaction')
+          .map((step) => JSON.parse(step.text))
+          .find((asked) => asked.kind === 'auto-choice');
+        if (!request) await sleep(100);
+      }
+      assert(request, 'Auto asks before sending');
+      assert.equal((await client.call('pending_questions')).includes(request.id), true);
+      return { chat, plan, request };
+    };
+    const refactor = 'Refactor the session store module. CONFIRM_FIXTURE';
+    const first = await askAuto(refactor);
+    assert.deepEqual([first.request.autoChoice.accountId, first.request.autoChoice.model, first.request.autoChoice.personalized], [first.plan.accountId, first.plan.model, false]);
+    // A pick the account cannot run is refused and asked again; nothing is sent meanwhile.
+    await client.call('answer_question', { id: first.request.id, answers: { choice: ['Choose another'], route: [JSON.stringify({ accountId: claude.id, model: 'not-a-model', effort: '' })] } });
+    let refused;
+    for (let i = 0; i < 100 && !refused; i++) {
+      refused = (await client.call('get_messages', { id: first.chat.id }))
+        .flatMap((message) => message.activity)
+        .filter((step) => step.kind === 'interaction')
+        .map((step) => JSON.parse(step.text))
+        .find((asked) => asked.kind === 'auto-choice' && asked.autoChoice.problem);
+      if (!refused) await sleep(100);
+    }
+    assert.match(refused?.autoChoice.problem ?? '', /no longer in this account's official catalog/);
+    assert.equal(await client.call('auto_choices_count'), 0);
+    await client.call('answer_question', { id: refused.id, answers: { choice: ['Choose another'], route: [JSON.stringify({ accountId: claude.id, model: 'sonnet', effort: 'low' })] } });
+    await idle();
+    const ran = (await client.call('get_messages', { id: first.chat.id })).at(-1);
+    const kept = JSON.parse(ran.activity.find((step) => step.kind === 'auto-choice').text);
+    assert.deepEqual([kept.accountId, kept.model, kept.effort, kept.changed], [claude.id, 'sonnet', 'low', true]);
+    assert.ok(ran.activity.some((step) => step.kind === 'native'), 'the picked model ran the request');
+    assert.equal(await client.call('auto_choices_count'), 1);
+    const second = await askAuto(refactor);
+    assert.deepEqual([second.plan.accountId, second.plan.model, second.plan.effort], [claude.id, 'sonnet', 'low'], 'Auto proposes what the user picked');
+    assert.equal(second.request.autoChoice.personalized, true);
+    await client.call('answer_question', { id: second.request.id, answers: { choice: ['Use'], route: [] } });
+    await idle();
+    assert.equal(await client.call('auto_choices_count'), 2);
+    // A short follow-up keeps the confirmed choice without asking again.
+    await client.call('send_message', { id: second.chat.id, text: 'Prosegui.', options: { mode: 'auto', effort: '', accessMode: 'read-only' } });
+    await idle();
+    assert.equal((await client.call('get_messages', { id: second.chat.id })).at(-1).activity.filter((step) => step.kind === 'interaction').length, 0);
+    await client.call('reset_auto_choices');
+    assert.equal(await client.call('auto_choices_count'), 0);
+    // The routing checks below read the plan only: Auto runs without asking.
+    await client.call('save_settings', { value: { ...(await client.call('get_settings')), confirmAuto: false } });
+
     const folder = await mkdtemp(path.join(data, 'router-'));
     const { id } = await client.call('create_session', { workspace: folder });
     const plan = await client.call('send_message', {
@@ -1009,6 +1069,7 @@ console.log(spawnSync(process.execPath,['ipc-probe.mjs','nested'],{encoding:'utf
             'Claude and Codex deny child requests and wait for the parent result',
             'Stop terminates owned children and a follow-up preserves the existing effect',
             'Compact verification evidence survives repair, independent review and account handoff',
+            'Auto shows its choice before sending, runs the model picked instead and proposes it next time',
             'Auto selects a sufficient model from another catalog',
             'Auto resumes the same model, effort and worktree after quota and a daemon crash without replay',
             'A quota stop states the provider reset time and continues on an equivalent model elsewhere without replay',

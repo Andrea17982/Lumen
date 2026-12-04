@@ -1,5 +1,5 @@
 import type { Catalog } from '../../i18n/en';
-import type { Interaction, Provider } from '../../protocol/types';
+import type { AutoChoice, Interaction, Provider } from '../../protocol/types';
 import { providerName } from '../settings/Accounts';
 import { visibleText } from './requests';
 
@@ -81,4 +81,18 @@ export function switchText(t: Catalog, q: QuotaSwitch): string {
 /** The label of the button that continues on the proposed model. */
 export function elsewhereLabel(t: Catalog, a: QuotaAlternative): string {
   return t.recovery.elsewhere(a.effort ? `${shown(a.modelName)} · ${shown(a.effort)}` : shown(a.modelName), shown(a.account));
+}
+
+/** The `autoChoice` facts of an `auto-choice` question with every field the card names, or null. */
+export function autoChoiceOf(request: Interaction): AutoChoice | null {
+  const v = request.kind === 'auto-choice' ? record(request.autoChoice) : null;
+  if (!v || !isProvider(v.provider)) return null;
+  const { account, accountId, model, modelName, effort, personalized, weaker, problem } = v;
+  if (typeof account !== 'string' || typeof accountId !== 'string' || typeof model !== 'string' || typeof modelName !== 'string' || typeof effort !== 'string' || typeof personalized !== 'boolean' || typeof weaker !== 'boolean') return null;
+  return { provider: v.provider, account, accountId, model, modelName, effort, personalized, weaker, ...(typeof problem === 'string' && problem ? { problem } : {}) };
+}
+
+/** "Model · effort" for Auto's choice, in the user's language when the effort is the default. */
+export function autoChoiceLabel(t: Catalog, choice: Pick<AutoChoice, 'modelName' | 'effort'>): string {
+  return `${shown(choice.modelName)} · ${choice.effort ? shown(choice.effort) : t.quota.defaultEffort}`;
 }

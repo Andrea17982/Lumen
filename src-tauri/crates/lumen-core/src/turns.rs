@@ -379,6 +379,9 @@ pub(crate) async fn submit(
     let mut plan = router::route_with(verdict.task, &routing, candidates, &text)?;
     let wanted_review = plan.strategy == "review";
     let deep_research = router::deep_research(&text);
+    // Auto's own proposal when the user's earlier choices changed it: what the card's answer
+    // is learned against, so a kept preference does not fade back to Auto's proposal.
+    let mut routed: Option<crate::personal::Pick> = None;
     if options.mode == "auto" {
         if deep_research {
             plan.reason = "In-depth research with proportional reasoning".into();
@@ -436,16 +439,44 @@ pub(crate) async fn submit(
                 }
             }
         }
-        selected = balance_model_account(
-            &core,
-            &session.workspace,
-            &available,
-            &usage,
-            cross_provider,
-            &mut plan,
-            selected,
-        )
-        .await;
+        // The user's own choices for this kind of request come before quota balancing: the
+        // preferred account is already known to be available.
+        let before = candidates
+            .iter()
+            .find(|a| a.id == plan.account_id)
+            .map(|a| pick_of(a, &selected, &resolve_effort(&selected, &plan.effort)));
+        let personal = if requested.is_none() && !resumed && !options.route_chosen {
+            personalize(
+                &core,
+                &session.workspace,
+                candidates,
+                &text,
+                verdict.task,
+                &mut plan,
+                &selected,
+            )
+            .await
+        } else {
+            None
+        };
+        selected = match personal {
+            Some(model) => {
+                routed = before;
+                model
+            }
+            None => {
+                balance_model_account(
+                    &core,
+                    &session.workspace,
+                    &available,
+                    &usage,
+                    cross_provider,
+                    &mut plan,
+                    selected,
+                )
+                .await
+            }
+        };
         if resumed && plan.account_id == a.id {
             plan.reason
                 .push_str(" · same assistant as the previous reply");
@@ -558,6 +589,12 @@ pub(crate) async fn submit(
         activity: vec![],
     };
     user.activity.push(crate::classify::record(&verdict));
+    if let Some(pick) = &routed {
+        user.activity.push(Activity {
+            kind: "auto-routed".into(),
+            text: serde_json::to_string(pick).map_err(|e| e.to_string())?,
+        });
+    }
     user.activity.push(Activity {
         kind: "run-options".into(),
         text: serde_json::to_string(&options).map_err(|e| e.to_string())?,
@@ -604,7 +641,7 @@ pub(crate) async fn submit(
     let task_id = id.clone();
     let task = tokio::spawn(crate::interactions::AUTO_ANSWER.scope(auto_answer, async move {
         let mut cancelled = rx.clone();
-        let permit = tokio::select! {biased;_=cancelled.changed()=>None,p=core.slots.clone().acquire_owned()=>p.ok()};
+        let mut permit = tokio::select! {biased;_=cancelled.changed()=>None,p=core.slots.clone().acquire_owned()=>p.ok()};
         let last_id;
         let status = {
             let mid = crate::models::id();
@@ -681,7 +718,7 @@ pub(crate) async fn submit(
                     match prepared {
                         Err(e) => Err(e),
                         Ok(()) => {
-                            let r = run_plan(&app, &core, &current, &mut output, &plan, &options, rx)
+                            let r = run_plan(&app, &core, &current, &mut output, &plan, &options, rx, &mut permit)
                                 .await;
                             if r.is_ok() && options.access() != AccessMode::ReadOnly {
                                 crate::task_worktree::commit_turn(&app, &core, &id, &mut output, &text)
@@ -1064,6 +1101,317 @@ fn in_about(ms: i64) -> String {
         format!("in about {} hours", (minutes as f64 / 60.0).round() as i64)
     } else {
         format!("in about {} days", (minutes as f64 / 1440.0).round() as i64)
+    }
+}
+
+/// Marks a plan Auto adapted to the user's earlier choices.
+pub(crate) const PERSONALIZED: &str = " · personalized from your choices";
+
+/// Auto's proposal adapted to what the user chose before for this kind and difficulty of
+/// request (`personal.rs`). `None` keeps the routed model: no preference yet, or the preferred
+/// account or model is not available now.
+async fn personalize(
+    core: &Core,
+    workspace: &str,
+    candidates: &[Account],
+    text: &str,
+    task: router::TaskProfile,
+    plan: &mut Plan,
+    selected: &ModelInfo,
+) -> Option<ModelInfo> {
+    let history = match crate::personal::history(&core.store) {
+        Ok(history) => history,
+        Err(error) => {
+            eprintln!("Lumen: learned Auto choices could not be read: {error}");
+            return None;
+        }
+    };
+    if history.is_empty() {
+        return None;
+    }
+    let kind = router::task_kind(text);
+    let model = match crate::personal::preference(&history, kind, task.tier, task.effort, now())? {
+        crate::personal::Preference::Exact(pick) => {
+            let a = crate::personal::account_for(&pick, candidates)?;
+            let models = models_in(core, a, false, None, workspace).await.ok()?;
+            let model = models.iter().find(|m| m.id == pick.model)?.clone();
+            if !pick.effort.is_empty() && !model.efforts.contains(&pick.effort) {
+                return None;
+            }
+            use_writer(plan, a, candidates);
+            plan.effort = pick.effort;
+            model
+        }
+        crate::personal::Preference::Shift { tier, grade } => {
+            // OpenCode's emergency role keeps its curated model; a shift applies to the others.
+            if plan.provider == Provider::Opencode {
+                return None;
+            }
+            let model = if tier == 0 {
+                selected.clone()
+            } else {
+                let a = account(core, &plan.account_id).ok()?;
+                let models = models_in(core, &a, false, None, workspace).await.ok()?;
+                router::select_tier(&models, (router::model_tier(selected) + tier).clamp(0, 3))?
+                    .clone()
+            };
+            let base = router::effort_grade(&resolve_effort(selected, &plan.effort));
+            plan.effort = crate::personal::effort_name(base + grade).into();
+            model
+        }
+    };
+    plan.reason.push_str(PERSONALIZED);
+    Some(model)
+}
+
+/// Auto asks before running its choice, unless the user already chose the route (routines,
+/// continuations, resumes, audits), turned the question off, or confirmed this same choice for
+/// the previous reply of the conversation (a "go on" does not ask again).
+fn confirm_wanted(
+    core: &Core,
+    options: &RunOptions,
+    plan: &Plan,
+    history: &[Message],
+    current: &str,
+) -> bool {
+    if options.audit_of.is_some()
+        || options.resume_only
+        || options.route_chosen
+        || plan.strategy == "orchestra"
+        || !core.settings.lock().map(|s| s.confirm_auto).unwrap_or(true)
+    {
+        return false;
+    }
+    let previous = history
+        .iter()
+        .rev()
+        .find(|m| m.role == "assistant" && m.id != current)
+        .and_then(|m| m.activity.iter().rev().find(|a| a.kind == "auto-choice"))
+        .and_then(|a| serde_json::from_str::<serde_json::Value>(&a.text).ok());
+    !previous.is_some_and(|v| {
+        v["accountId"].as_str() == Some(plan.account_id.as_str())
+            && v["model"].as_str() == plan.model.as_deref()
+            && v["effort"].as_str() == Some(plan.effort.as_str())
+    })
+}
+
+/// Auto's choice for this request, as the confirmation card shows it.
+struct AutoChoice<'a> {
+    plan: &'a Plan,
+    writer: &'a Account,
+    models: &'a [ModelInfo],
+    weaker: bool,
+    kind: &'static str,
+    task: router::TaskProfile,
+    /// Auto's proposal before the user's earlier choices adapted it.
+    routed: Option<crate::personal::Pick>,
+}
+
+/// The model the user picked instead of Auto's choice.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RouteAnswer {
+    account_id: String,
+    model: String,
+    #[serde(default)]
+    effort: String,
+}
+
+fn pick_of(a: &Account, model: &ModelInfo, effort: &str) -> crate::personal::Pick {
+    crate::personal::Pick {
+        provider: a.provider.id(),
+        account_id: a.id.clone(),
+        model: model.id.clone(),
+        effort: effort.into(),
+        tier: router::model_tier(model),
+        grade: router::effort_grade(effort),
+    }
+}
+
+/// The plan for the model the user picked, checked like any manual choice: a signed-in
+/// account that can take the request now, a model of its catalogue and an official level.
+async fn chosen_route(
+    core: &Core,
+    s: &Session,
+    plan: &Plan,
+    options: &RunOptions,
+    route: Option<&String>,
+) -> Result<(Plan, Option<crate::personal::Pick>), String> {
+    let route: RouteAnswer =
+        serde_json::from_str(route.ok_or("Choose a model")?).map_err(|_| "Invalid model choice")?;
+    let a = account(core, &route.account_id)?;
+    let models = models_in(core, &a, false, None, &s.workspace).await?;
+    let model = models.iter().find(|m| m.id == route.model).ok_or(
+        "The selected model is no longer in this account's official catalog. Refresh models.",
+    )?;
+    crate::catalog::validate(&models, Some(&route.model), &route.effort)?;
+    if !can_take_over(core, &a, options.access(), &crate::read_usage(core)?) {
+        return Err(
+            "This account or model cannot take the request now. Choose another model.".into(),
+        );
+    }
+    let mut next = plan.clone();
+    use_writer(&mut next, &a, &core.store.accounts()?);
+    next.model = Some(model.id.clone());
+    next.effort = resolve_effort(model, &route.effort);
+    next.reason = "Model and reasoning chosen by the user".into();
+    let pick = pick_of(&a, model, &next.effort);
+    Ok((next, Some(pick)))
+}
+
+/// Shows Auto's choice and waits: the user keeps it or picks another model. Both answers are
+/// remembered (`personal.rs`), so the next proposal for this kind of request follows the user.
+async fn confirm_choice(
+    app: &crate::host::EventHub,
+    core: &Core,
+    s: &Session,
+    out: &mut Message,
+    options: &RunOptions,
+    choice: AutoChoice<'_>,
+    cancel: &mut watch::Receiver<bool>,
+) -> Result<Plan, String> {
+    let plan = choice.plan;
+    let model_id = plan.model.clone().unwrap_or_default();
+    let info = choice.models.iter().find(|m| m.id == model_id);
+    // A model missing from the catalogue has no model class to learn a shift from.
+    let shown = info.map(|model| pick_of(choice.writer, model, &plan.effort));
+    let model_name = info.map(|m| m.name.clone()).unwrap_or(model_id.clone());
+    let facts = serde_json::json!({
+        "provider": choice.writer.provider.id(),
+        "account": choice.writer.name,
+        "accountId": choice.writer.id,
+        "model": model_id,
+        "modelName": model_name,
+        "effort": plan.effort,
+        "personalized": plan.reason.contains(PERSONALIZED),
+        "weaker": choice.weaker,
+    });
+    let mut problem: Option<String> = None;
+    loop {
+        let mut facts = facts.clone();
+        if let Some(problem) = problem.take() {
+            facts["problem"] = problem.into();
+        }
+        let questions = vec![
+            crate::interactions::Question {
+                id: "choice".into(),
+                header: "Auto".into(),
+                question: format!(
+                    "Lumen chose {model_name} · {} ({}). Use it, or choose another model?",
+                    if plan.effort.is_empty() {
+                        "default effort"
+                    } else {
+                        &plan.effort
+                    },
+                    choice.writer.name
+                ),
+                options: vec![
+                    crate::interactions::OptionItem {
+                        label: "Use".into(),
+                        description: "Run the request with Auto's choice.".into(),
+                    },
+                    crate::interactions::OptionItem {
+                        label: "Choose another".into(),
+                        description: "Run it with the model and reasoning in `route`.".into(),
+                    },
+                ],
+                multi_select: false,
+                secret: false,
+                optional: false,
+            },
+            crate::interactions::Question {
+                id: "route".into(),
+                header: "Model".into(),
+                question: "The account, model and reasoning chosen instead.".into(),
+                options: vec![],
+                multi_select: false,
+                secret: false,
+                optional: true,
+            },
+        ];
+        let connection = crate::interactions::Connection::default();
+        let (activity, receive) =
+            connection.ask_auto_choice(questions, "auto-choice".into(), facts)?;
+        note(app, &s.id, out, &activity.kind, activity.text);
+        core.store.save_message(&s.id, out)?;
+        let answer = tokio::select! {biased;_=cancel.changed()=>{connection.cancel("auto-choice");None},answer=receive=>answer.ok()};
+        connection.drain(&mut |activity| note(app, &s.id, out, &activity.kind, activity.text));
+        core.store.save_message(&s.id, out)?;
+        let Some(answer) = answer else {
+            return Err("Cancelled".into());
+        };
+        let changed = match answer
+            .get("choice")
+            .and_then(|v| v.first())
+            .map(String::as_str)
+        {
+            Some("Use") => false,
+            Some("Choose another") => true,
+            _ => {
+                problem = Some("Choose Use or another model.".into());
+                continue;
+            }
+        };
+        let (next, chosen) = if changed {
+            match chosen_route(
+                core,
+                s,
+                plan,
+                options,
+                answer.get("route").and_then(|v| v.first()),
+            )
+            .await
+            {
+                Ok(route) => route,
+                Err(error) => {
+                    problem = Some(error);
+                    continue;
+                }
+            }
+        } else {
+            (plan.clone(), shown.clone())
+        };
+        let recommended = choice.routed.clone().or_else(|| shown.clone());
+        if let (Some(recommended), Some(chosen)) = (recommended, chosen) {
+            let learned = crate::personal::Choice {
+                at: now(),
+                kind: choice.kind.into(),
+                tier: choice.task.tier,
+                effort: choice.task.effort,
+                recommended,
+                chosen,
+            };
+            if let Err(error) = crate::personal::record(&core.store, &learned) {
+                eprintln!("Lumen: the Auto choice could not be remembered: {error}");
+            }
+        }
+        note(
+            app,
+            &s.id,
+            out,
+            "auto-choice",
+            serde_json::json!({
+                "accountId": next.account_id,
+                "model": next.model,
+                "effort": next.effort,
+                "changed": changed,
+            })
+            .to_string(),
+        );
+        if changed {
+            note(
+                app,
+                &s.id,
+                out,
+                "plan",
+                format!(
+                    "{} · {} reasoning · {}",
+                    next.strategy, next.effort, next.reason
+                ),
+            );
+        }
+        core.store.save_message(&s.id, out)?;
+        return Ok(next);
     }
 }
 
@@ -2483,32 +2831,56 @@ async fn run_plan(
     plan: &Plan,
     options: &RunOptions,
     mut cancel: watch::Receiver<bool>,
+    slot: &mut Option<tokio::sync::OwnedSemaphorePermit>,
 ) -> Result<(), String> {
     if options.mode == "auto" {
         note(app, &s.id, out, "auto-assignment", "auto".into());
     }
+    let mut confirmed = None;
     let writer = account(core, &plan.account_id)?;
     if options.mode == "auto" {
         let history = core.store.messages(&s.id)?;
-        let request = history
-            .iter()
-            .rev()
-            .find(|m| m.role == "user")
-            .map(|m| m.text.as_str())
-            .unwrap_or_default();
+        let request_message = history.iter().rev().find(|m| m.role == "user");
+        let request = request_message.map(|m| m.text.as_str()).unwrap_or_default();
         let explicit = router::requested_provider(request).is_some();
         // The difficulty retained across this conversation, starting from the current request.
         let target = crate::classify::previous(&history)
             .map(|v| v.task.tier)
             .unwrap_or(0);
         let models = models_in(core, &writer, false, Some(cancel.clone()), &s.workspace).await?;
-        if !explicit
+        let weaker = !explicit
             && plan
                 .model
                 .as_ref()
                 .and_then(|id| models.iter().find(|m| &m.id == id))
-                .is_some_and(|m| router::model_tier(m) < target)
-        {
+                .is_some_and(|m| router::model_tier(m) < target);
+        if !explicit && confirm_wanted(core, options, plan, &history, &out.id) {
+            // The user keeps Auto's choice or picks another before anything is sent; a weaker
+            // model is named on the same card, so it needs no second question.
+            let verdict = request_message
+                .map(crate::classify::of_request)
+                .unwrap_or_else(|| crate::classify::heuristic(request));
+            let choice = AutoChoice {
+                plan,
+                writer: &writer,
+                models: &models,
+                weaker,
+                kind: router::task_kind(request),
+                task: verdict.task,
+                routed: request_message
+                    .and_then(|m| m.activity.iter().find(|a| a.kind == "auto-routed"))
+                    .and_then(|a| serde_json::from_str(&a.text).ok()),
+            };
+            // An unanswered card must not hold one of the shared run slots.
+            drop(slot.take());
+            let answered = confirm_choice(app, core, s, out, options, choice, &mut cancel).await?;
+            // Back in line for a slot, like any turn; Stop still ends the wait.
+            *slot = tokio::select! {biased;_=cancel.changed()=>None,p=core.slots.clone().acquire_owned()=>p.ok()};
+            if slot.is_none() {
+                return Err("Cancelled".into());
+            }
+            confirmed = Some(answered);
+        } else if weaker {
             // D1: when the weaker model is a quota trade, say which account is blocked and
             // when its quota resets, so waiting and resending is an informed alternative.
             let hint = if options.audit_of.is_none() {
@@ -2553,6 +2925,8 @@ async fn run_plan(
             }
         }
     }
+    let plan = confirmed.as_ref().unwrap_or(plan);
+    let writer = account(core, &plan.account_id)?;
 
     crate::execution::phase(app, &s.id, out, "workspace");
     let lock = workspace_lock(core, s).await?;

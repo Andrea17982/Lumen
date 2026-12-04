@@ -17,6 +17,7 @@ The local daemon owns storage, accounts, process and API execution, permissions,
 | Module | Responsibility |
 | --- | --- |
 | `turns.rs`, `router.rs`, `classify.rs` | Direct/Auto/review lifecycle, routing, classification |
+| `personal.rs` | The user's Auto choices by kind and difficulty of request, recency-weighted preferences, global across projects |
 | `native_claude.rs`, `approvals_codex.rs` | Native Claude stream; Codex app-server |
 | `opencode.rs`, `opencode_acp.rs`, `cursor.rs`, `droid.rs` | OpenCode catalogs and ACP; Cursor and Factory Droid headless runners |
 | `api.rs`, `api_wire.rs`, `api_tools.rs` | Keychain and reservations; three wire formats; cache usage and pricing; host file/command tools |
