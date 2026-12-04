@@ -26,7 +26,7 @@ A plugin whose files change on disk to ask for more than you approved stops work
   "name": "Word count",
   "version": "1.0.0",
   "description": "Counts words in text.",
-  "lumen": ">=0.15.0 <1.0.0",
+  "lumen": ">=0.21.0 <1.0.0",
   "contributes": {
     "themes": [{ "id": "dusk", "name": "Dusk", "file": "dusk.css" }],
     "slashCommands": [{ "name": "review", "description": "Review changes", "prompt": "Review…" }],
@@ -44,7 +44,7 @@ A plugin whose files change on disk to ask for more than you approved stops work
 ```
 
 - `id` is 2–64 lowercase letters, digits or dashes. `version` looks like `1.2.3`.
-- `lumen` is a list of comparators that all must match the running Lumen version, for example `>=0.15.0 <0.16.0`.
+- `lumen` is a list of comparators that all must match the running Lumen version, for example `>=0.22.0 <0.23.0`.
 - Unknown fields are rejected. Every path must stay inside the plugin folder, and symbolic links are refused.
 
 ### Permissions

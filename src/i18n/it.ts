@@ -484,6 +484,8 @@ export const it: Catalog = {
     orchestra: 'Orchestra',
     orchestraHelp: 'Per i lavori grandi con più parti, Lumen pianifica, affida ogni parte a uno dei tuoi agenti in una copia separata del progetto e mette insieme i risultati. Approvi il piano prima che parta qualcosa.',
     saved: 'Salvato',
+    leanReplies: 'Risposte essenziali',
+    leanRepliesHelp: 'Gli agenti rispondono senza giri di parole, scrivono la modifica più piccola che funziona e leggono solo ciò che serve. Nulla di decisivo viene omesso, e chiedere più dettagli funziona sempre.',
     confirmAuto: 'Conferma la scelta di Auto',
     confirmAutoHelp: 'Prima che una richiesta parta, Auto mostra il modello scelto: puoi tenerlo o sceglierne un altro. Auto impara dalle tue scelte, in tutti i progetti.',
     learned: (n) => plural(n, 'it', { one: 'Auto ricorda 1 scelta.', other: `Auto ricorda ${n} scelte.` }),

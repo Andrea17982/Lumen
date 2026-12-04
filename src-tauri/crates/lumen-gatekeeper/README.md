@@ -1,4 +1,4 @@
-# Native approvals and lifecycle — 0.7
+# Native approvals and lifecycle
 
 This crate owns immutable native approval requests and decision delivery. The host wires Claude through `native_claude.rs`/`approvals.rs` and Codex through `approvals_codex.rs`. Codex app-server is also used outside Ask-first mode; native questions are handled separately by `interactions.rs`.
 
@@ -26,6 +26,6 @@ Bridge loss or cancellation retires requests and interrupts the native turn. Dis
 
 ## Verification
 
-Controlled crate/native tests cover concurrent callbacks, approve/reject/cancel, timeouts, invalid/stale previews and recovery. Windows native fixture tests exercise the panel and question flows. Earlier real Claude/Codex approved-write probes are historical observations; latest Claude live inference remains deferred by the owner. Clean Windows installed-helper and cross-platform build checks are part of the 0.7 pipeline. See the canonical [validation record](../../../docs/validation.md) for exact coverage.
+Controlled crate/native tests cover concurrent callbacks, approve/reject/cancel, timeouts, invalid/stale previews and recovery. Windows native fixture tests exercise the panel and question flows. Installed-helper and cross-platform build checks run in the release pipeline. See the canonical [validation record](../../../docs/validation.md) for exact coverage.
 
 The reduced schema fixtures are synthetic/generated protocol excerpts without personal account data. Regenerate evidence from the actual installed CLI when changing an adapter. Preserve official authentication and the applicable native permission policy.

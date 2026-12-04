@@ -102,7 +102,7 @@ function help() {
   --stage a|b         screening (a) or confirmation (b)
   --provider <id>     claude | opencode | antigravity | codex | ollama
   --task <id>         one task id
-  --arm <id>          N | L0 | L0-G
+  --arm <id>          N | L0 | L0-G | L1
   --rep <n>           one repetition
   --limit <n>         stop after n cells
   --resume            accepted for clarity; done cells are always skipped, pauses respected
@@ -149,6 +149,9 @@ function effortsFor(stage, provider) {
   return stage === 'b' ? ['low', 'high'] : MODELS[provider]?.efforts ?? ['low'];
 }
 
+// Opt-in arms: never added to a campaign unless named with --arm or --arms.
+const OPT_IN_ARMS = ['L1'];
+
 function buildCells({ state, repos, tasks, stage, provider, taskId, taskIds, arm, arms, rep, retryFailed }) {
   const categories = stage === 'b' ? STAGE_B : STAGE_A;
   const providers = !provider || provider === 'all' ? Object.keys(DEFAULT_BUDGET) : [provider];
@@ -166,7 +169,8 @@ function buildCells({ state, repos, tasks, stage, provider, taskId, taskIds, arm
       if (!taskId && !taskFilter && !categories.has(task.category)) continue;
       if (taskId && task.id !== taskId) continue;
       if (taskFilter && !taskFilter.has(task.id)) continue;
-      for (const a of armsFor(p)) {
+      for (const a of [...armsFor(p), ...OPT_IN_ARMS]) {
+        if (OPT_IN_ARMS.includes(a) && a !== arm && !armFilter?.has(a)) continue;
         if (task.lumenOnly && a === 'N') continue;
         if (arm && a !== arm) continue;
         if (armFilter && !armFilter.has(a)) continue;
@@ -365,6 +369,7 @@ async function runLumenArm(cell, { worktree }) {
     arm: cell.arm,
     repoContext: cell.arm !== 'L0-G',
     verifyChanges: cell.arm === 'V',
+    leanReplies: cell.arm === 'L1',
     logDir: cell.artifacts,
   });
 }
@@ -515,6 +520,7 @@ async function main() {
         success: checks.ok,
         tokens: tokenRow(result),
         context_used: result.contextUsed ?? null,
+        answer_chars: result.answerChars ?? null,
         tool_calls: result.toolCalls ?? 0,
         tool_result_bytes: null,
         round_trips: result.assistantMessages ?? 0,

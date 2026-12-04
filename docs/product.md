@@ -78,6 +78,10 @@ Publish needs an `origin` remote and a signed-in GitHub CLI.
 
 Press **Ctrl+Enter** to queue a message while a turn is active. Lumen starts queued messages in order after a successful turn. After Stop or an interruption, use **Return to composer** to recover a queued message.
 
+## Lean replies
+
+On by default. Every request's agent gets the same short set of rules, condensed from [Chisle](https://github.com/JayPokale/Chisle): answer without filler but keep every decisive fact, write the smallest change that works and reuse what exists, and read only the code and output needed. Security, input validation, error handling and accessibility are never trimmed, and asking for detail always gets it. In live runs on OpenCode and Antigravity, replies were 36% shorter with every answer still correct, and agents made fewer tool calls ([measurements](validation.md#measured-changes)). Project instructions, Lumen's own formats and the reasoning effort you chose still take precedence. Orchestra workers do not get the rules, and a change applies from the next new conversation, since a continued native session keeps its first instructions. Turn it off in **Settings → Lean replies**.
+
 ## Memory, recipes, recurring tasks
 
 - **Project memory.** An agent writes `<lumen-remember>fact</lumen-remember>`, and Lumen appends the fact, dated and with its source chat, to `## Lumen memory` in the project's `LUMEN.md`. Every agent reads that file. Limits: 5 facts per turn, 300 characters each, no duplicates, nothing that looks like a credential.

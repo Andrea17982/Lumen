@@ -2480,6 +2480,7 @@ pub(crate) async fn build_prompt(
         &context,
         &attached,
         &audit,
+        lean_replies(core),
     );
     Ok((prompt, format!("{state}\n{history}")))
 }
@@ -2633,6 +2634,10 @@ fn without(prompt: &str, open: &str, close: &str) -> String {
     }
 }
 
+fn lean_replies(core: &Core) -> bool {
+    core.settings.lock().map(|s| s.lean_replies).unwrap_or(true)
+}
+
 fn assemble_prompt(
     shared: &str,
     notes: &str,
@@ -2640,6 +2645,7 @@ fn assemble_prompt(
     context_text: &str,
     attached: &str,
     audit: &str,
+    lean: bool,
 ) -> String {
     let shared = if shared.trim().is_empty() {
         String::new()
@@ -2647,9 +2653,10 @@ fn assemble_prompt(
         format!("{SKILLS_OPEN}{shared}{SKILLS_CLOSE}")
     };
     format!(
-        "{shared}{notes}\nYou are working in Lumen. Keep your native tools, agent behavior and project instructions. Complete the user's requested work within the current permission profile; preserve approvals and decisions already given. Use a native structured question only when missing information changes the result. Only claim checks that actually ran. {} {} {permission}\n\n{context_text}{attached}{audit}",
+        "{shared}{notes}\nYou are working in Lumen. Keep your native tools, agent behavior and project instructions. Complete the user's requested work within the current permission profile; preserve approvals and decisions already given. Use a native structured question only when missing information changes the result. Only claim checks that actually ran. {} {} {permission}\n{}\n{context_text}{attached}{audit}",
         context::MEMORY_HINT,
-        crate::routines::HINT
+        crate::routines::HINT,
+        if lean { context::LEAN_RULES } else { "" }
     )
 }
 
@@ -2671,6 +2678,7 @@ pub(crate) fn prompt_tokens(core: &Core, s: &Session) -> Result<usize, String> {
         &tail_chars(&history, 100_000),
         "",
         "",
+        lean_replies(core),
     );
     let state = core
         .store
@@ -3710,6 +3718,33 @@ mod resume_tests {
     }
 
     use super::*;
+
+    #[tokio::test]
+    async fn lean_rules_reach_every_full_prompt_only_when_on() {
+        let f = crate::test_support::Fixture::new();
+        let root = f.directory("lean");
+        let s = f
+            .core
+            .store
+            .create(root.to_string_lossy().into_owned())
+            .unwrap();
+        f.core
+            .store
+            .save_message(&s.id, &msg("lean-request", "user", vec![]))
+            .unwrap();
+        let options = crate::test_support::Fixture::options(AccessMode::Autopilot);
+        let (on, _) = build_prompt(&f.core, &s, &[], &options).await.unwrap();
+        assert_eq!(on.matches("<lumen-lean>").count(), 1);
+        // Outside the quoted conversation, so a message cannot pose as the rules.
+        assert!(on.find("<lumen-lean>") < on.find("Current conversation workspace"));
+        let meter_on = prompt_tokens(&f.core, &s).unwrap();
+        f.core.settings.lock().unwrap().lean_replies = false;
+        assert!(prompt_tokens(&f.core, &s).unwrap() < meter_on);
+        let (off, _) = build_prompt(&f.core, &s, &[], &options).await.unwrap();
+        assert!(!off.contains("<lumen-lean>"));
+        assert!(off.contains("text lean-request") && on.contains("text lean-request"));
+        assert_eq!(on.len() - off.len(), context::LEAN_RULES.len());
+    }
 
     #[tokio::test]
     async fn context_budget_actual_prompt_corpus() {

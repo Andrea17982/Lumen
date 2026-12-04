@@ -144,6 +144,7 @@ export async function runLumen({
   arm,
   repoContext,
   verifyChanges = false,
+  leanReplies = false,
   logDir,
 }) {
   const data = await prepareDataDir({ campaign, provider, arm, repoContext });
@@ -151,6 +152,7 @@ export async function runLumen({
     const settingsPath = path.join(data, 'settings.json');
     const settings = JSON.parse(await readFile(settingsPath, 'utf8'));
     settings.verifyChanges = verifyChanges;
+    settings.leanReplies = leanReplies;
     await writeFile(settingsPath, `${JSON.stringify(settings, null, 2)}\n`, 'utf8');
   }
   const client = await daemonClient(data, undefined, { useFixtures: false, cleanEnv: true });
@@ -283,6 +285,14 @@ export async function runLumen({
     if (provider === 'opencode' && (result.contextUsed ?? 0) > 0) {
       result.usage = { input: 0, cacheRead: 0, cacheWrite: 0, output: 0, costUsd: null };
     }
+    // Every assistant reply of the session, so multi-turn tasks count each answer once.
+    // A turn that timed out or failed was never read: its size is unknown, not zero.
+    result.answerChars =
+      result.timedOut || result.errors.length
+        ? null
+        : lastMessages
+            .filter((m) => m.role === 'assistant')
+            .reduce((sum, m) => sum + (m.text ?? '').length, 0);
     result.quotaSnapshot = result.quota;
     result.quota = { before: quotaBefore, after: await readQuota() };
     result.stdout = JSON.stringify(lastMessages);

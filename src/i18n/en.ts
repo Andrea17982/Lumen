@@ -484,6 +484,8 @@ export const en = {
     orchestra: 'Orchestra',
     orchestraHelp: 'For big tasks with several parts, Lumen plans the work, gives each part to one of your agents in its own copy of the project and puts the results together. You approve the plan before anything starts.',
     saved: 'Saved',
+    leanReplies: 'Lean replies',
+    leanRepliesHelp: 'Agents answer without filler, write the smallest change that works and read only what they need. Nothing decisive is left out, and asking for detail always works.',
     confirmAuto: 'Confirm Auto’s choice',
     confirmAutoHelp: 'Before a request runs, Auto shows the model it chose so you can keep it or pick another. Auto learns from your choices, in every project.',
     learned: (n: number) => plural(n, 'en', { one: 'Auto remembers 1 choice.', other: `Auto remembers ${n} choices.` }),
