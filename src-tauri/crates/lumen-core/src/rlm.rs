@@ -327,7 +327,17 @@ impl Turn {
                 continue;
             };
             let mut preview = text.to_owned();
-            if let Some(head) = head {
+            let projected = head.and_then(|_| crate::mcp_projection::project(text));
+            if let Some(projected) = projected {
+                // A JSON result shows its structure and error fields instead of its first bytes.
+                preview = format!(
+                    "{}\n{projected}",
+                    crate::mcp_projection::header(
+                        text.len(),
+                        &format!("context document {id} (context.get({id}) in lumen_code)")
+                    )
+                );
+            } else if let Some(head) = head {
                 let mut cut = head.min(text.len());
                 while !text.is_char_boundary(cut) {
                     cut -= 1;

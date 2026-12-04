@@ -162,7 +162,8 @@ function buildCells({ state, repos, tasks, stage, provider, taskId, taskIds, arm
     if (!budget) continue;
     let used = 0;
     for (const task of tasks) {
-      if (!categories.has(task.category)) continue;
+      // Tasks named explicitly run regardless of the stage's default categories.
+      if (!taskId && !taskFilter && !categories.has(task.category)) continue;
       if (taskId && task.id !== taskId) continue;
       if (taskFilter && !taskFilter.has(task.id)) continue;
       for (const a of armsFor(p)) {

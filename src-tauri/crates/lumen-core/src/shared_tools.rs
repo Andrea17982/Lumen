@@ -424,6 +424,8 @@ pub struct Hub {
     skills: BTreeMap<PathBuf, String>,
     /// Readable server names (the key in .mcp.json or the CLI config) by integration id.
     labels: BTreeMap<String, String>,
+    /// The turn's project, where large projected results are kept in full.
+    workspace: Option<PathBuf>,
 }
 impl Hub {
     fn remove_tools(&mut self, server: &str) {
@@ -547,6 +549,7 @@ impl Hub {
             .parent()
             .and_then(Path::parent)
             .ok_or("Invalid account directory")?;
+        self.workspace = Some(input.workspace.to_path_buf());
         let catalog = crate::capability_catalog::discover(data, Some(input.workspace));
         self.labels.extend(
             catalog
@@ -739,7 +742,14 @@ impl Hub {
             // Code Mode keeps large results in turn-local documents for explicit reads;
             // bounding here would destroy that path before the model can use it.
             Ok(result) if browser.code_only() => result,
-            Ok(result) => bound_result(result),
+            Ok(mut result) => {
+                if let Some(workspace) = &self.workspace {
+                    crate::mcp_projection::project_result(&mut result, |text| {
+                        crate::context::store_spill(workspace, text)
+                    });
+                }
+                bound_result(result)
+            }
             Err(reason) => {
                 if let Some(session) = self.sessions.remove(&server) {
                     let _ = session.close().await;

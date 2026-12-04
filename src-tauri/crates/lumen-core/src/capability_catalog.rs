@@ -572,7 +572,7 @@ pub async fn serve_stdio(data: PathBuf, workspace: PathBuf, id: &str) -> Result<
                 workspace.join(p)
             }
         })
-        .unwrap_or(workspace);
+        .unwrap_or_else(|| workspace.clone());
     process
         .current_dir(cwd)
         .stdin(std::process::Stdio::piped())
@@ -582,12 +582,44 @@ pub async fn serve_stdio(data: PathBuf, workspace: PathBuf, id: &str) -> Result<
     let mut child = crate::proc::ServiceChild::spawn(process)
         .map_err(|_| "Could not start imported MCP server")?;
     let mut input = child.stdin.take().ok_or("MCP input unavailable")?;
-    let mut output = child.stdout.take().ok_or("MCP output unavailable")?;
-    let mut stdin = tokio::io::stdin();
+    let output = child.stdout.take().ok_or("MCP output unavailable")?;
+    use tokio::io::AsyncBufReadExt;
+    let mut stdin = tokio::io::BufReader::new(tokio::io::stdin());
+    let mut output = tokio::io::BufReader::new(output);
     let mut stdout = tokio::io::stdout();
+    // Frames are newline-delimited JSON-RPC and pass through byte for byte, except answers
+    // to `tools/call` whose large JSON text is projected (full text in the project spill).
+    let pending = std::sync::Mutex::new(std::collections::HashSet::new());
+    let keep = |text: &str| crate::context::store_spill(&workspace, text);
     let result = tokio::select! {
-        result=tokio::io::copy(&mut stdin,&mut input)=>result.map(|_|()),
-        result=async {let mut block=[0u8;8192];use tokio::io::AsyncReadExt;loop {let n=output.read(&mut block).await?;if n==0 {return Ok::<(),std::io::Error>(());}stdout.write_all(&block[..n]).await?;stdout.flush().await?;}}=>result,
+        result = async {
+            let mut line = vec![];
+            loop {
+                line.clear();
+                if stdin.read_until(b'\n', &mut line).await? == 0 {
+                    return Ok::<(), std::io::Error>(());
+                }
+                crate::mcp_projection::note_request(&line, &mut pending.lock().unwrap());
+                input.write_all(&line).await?;
+                input.flush().await?;
+            }
+        } => result,
+        result = async {
+            let mut line = vec![];
+            loop {
+                line.clear();
+                if output.read_until(b'\n', &mut line).await? == 0 {
+                    return Ok::<(), std::io::Error>(());
+                }
+                let projected = crate::mcp_projection::project_frame(
+                    &line,
+                    &mut pending.lock().unwrap(),
+                    keep,
+                );
+                stdout.write_all(projected.as_deref().unwrap_or(&line)).await?;
+                stdout.flush().await?;
+            }
+        } => result,
     };
     drop(input);
     child.finish(result.is_ok()).await?;
