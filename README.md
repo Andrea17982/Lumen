@@ -32,7 +32,7 @@ Lumen is free, MIT licensed and still in alpha. Try it, fork it, open an issue o
 - **Keeps work running in the background.** You can choose whether Lumen stays in the notification area after you close the window.
 - **Keeps tool output readable.** Long successful build and test logs are compacted to their signal; failures, machine formats and the full log in `.lumen/spill/` are untouched.
 
-Orchestra and **Code Mode** are available in Settings. Code Mode groups tool calls into one script to save tokens and draws on Anthropic's experimental approach. **Lean replies**, on by default, gives every agent the same rules for short answers and small changes, condensed from [Chisle](https://github.com/JayPokale/Chisle). Lumen also uses the Moli browser to reduce the amount of web content agents need to process.
+Orchestra and **Code Mode** are available in Settings. Code Mode groups tool calls into one script to save tokens and draws on Anthropic's experimental approach. **Lean replies**, on by default, gives every agent except Codex the same rules for short answers and small changes, condensed from [Chisle](https://github.com/JayPokale/Chisle). Lumen also uses the Moli browser to reduce the amount of web content agents need to process.
 
 <img src="docs/images/settings.png" alt="Lumen settings with Orchestra and Code Mode">
 
@@ -40,7 +40,7 @@ Orchestra and **Code Mode** are available in Settings. Code Mode groups tool cal
 
 ## Download
 
-See the [0.22.0 release](https://github.com/Andrea17982/Lumen/releases/tag/v0.22.0) for available packages and SHA-256 checksums. The release targets Windows x64 setup and portable, macOS universal, and Linux x64 (Debian and Ubuntu). Windows may warn about unsigned packages.
+See the [0.23.0 release](https://github.com/Andrea17982/Lumen/releases/tag/v0.23.0) for available packages and SHA-256 checksums. The release targets Windows x64 setup and portable, macOS universal, and Linux x64 (Debian and Ubuntu). Windows may warn about unsigned packages.
 
 ## Build from source
 

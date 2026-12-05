@@ -28,7 +28,7 @@ Automated checks, live observations and open limits. Evidence for earlier versio
 
 ## Current release evidence
 
-- **0.22.0 checks.** Workspace tests, Clippy, formatting, the daemon smoke test (including Auto's confirmation and learning), documentation and version checks, 130 Vitest tests, 86 Playwright tests and the real-app WebDriver checks passed before the tag. CI was green and the release workflow built Windows, macOS and Linux packages.
+- **0.23.0 checks.** Workspace tests (lumen-core 416 passed, including the real Moli end-to-end test), Clippy, formatting, the daemon smoke test, documentation and version checks, 130 Vitest tests and 86 Playwright tests passed before the tag. On the owner's loaded machine the first full Playwright run timed out in 9 tests; all of them passed with one worker, and the 5,000-message budget passed alone. Lean replies and the Moli change were measured live on Claude Code, Codex and Antigravity (OpenCode for lean replies only) before merging.
 - **Antigravity read-only.** A live read-only turn answered after the graph server and its prompt hint were removed; the same task failed before the change. One repetition, so the result is descriptive.
 - **Context bounds.** The 12,000-character shared-MCP bound and the cache-hit snapshot are covered by deterministic tests. Code Mode keeps full results in turn-local documents.
 
@@ -44,7 +44,7 @@ Each efficiency change is measured live before and after on the same tasks, with
 | Code Mode, Automatic, Claude Code (Haiku), 18 paired runs | 14 → 16 correct. Uncached tokens −56% overall, −81% on large reads. [Results](https://github.com/Andrea17982/Lumen/blob/v0.13.0/reports/bench/2026-11-23/summary.md#t3--cli-in-automatico) |
 | Code Mode, Always, Claude Code, large results | Uncached tokens −90%, answers 1/3 → 2/3. [Results](https://github.com/Andrea17982/Lumen/blob/v0.13.0/reports/bench/2026-11-22/summary.md) |
 | Compact verification output for Codex corrections, 2 paired tasks | Input tokens outside cache −79.7%, 11/11 acceptance checks in both arms. [Method](https://github.com/Andrea17982/Lumen/releases/tag/v0.13.0) |
-| Lean replies (rules condensed from Chisle), 6 pairs on three tasks | 6/6 → 6/6 correct. Reply text −36% (OpenCode −39%, Antigravity −34%), fewer tool calls and shorter wall time in all 6 pairs. The final wording, which leaves depth to the chosen reasoning effort, rerun on OpenCode: 3/3 correct, reply text −43%, tool calls 93 → 81. One repetition per cell. Claude (sign-in expired) and Codex (no credit) not measured here; Chisle publishes −39% to −49% billed output tokens on Claude Code. |
+| Lean replies (rules condensed from Chisle), 9 pairs on three tasks | 9/9 → 9/9 correct. OpenCode and Antigravity: reply text −36% (−39%, −34%), fewer tool calls and shorter wall time in all 6 pairs; the final wording rerun on OpenCode gave 3/3 correct, reply text −43%, tool calls 93 → 81. Claude Code (Sonnet): reply text −22%, output tokens −23%, tool calls 7 → 6, wall time −22%. One repetition per cell. |
 | Incremental Moli observations and click diagnostics, 12 paired runs on a multi-step browser task | 2/6 → 6/6 correct (Antigravity 0/2 → 2/2, Claude Code 0/2 → 2/2, Codex 2/2 → 2/2). Observation bytes −49% on Antigravity, −85% on Claude Code, −65% on Codex; tool calls −22% and wall time −54% on Antigravity. Claude weighted tokens +3.6%. Two repetitions per cell; OpenCode not measured (its catalogue does not load in the isolated bench profile). |
 | Structured MCP results shown as a projection (0.21) | Bytes reaching the model −99.7% on a 376 KB result; 7/7 → 7/7 correct with the error signal kept. Claude weighted tokens −43%, OpenCode context −55%, Antigravity input −22%. Codex not measured (no credit). |
 
@@ -53,6 +53,7 @@ Each efficiency change is measured live before and after on the same tasks, with
 | Candidate | Why it did not ship |
 | --- | --- |
 | Code Mode for Codex | 18/18 → 14/18 correct with more tokens: Codex keeps direct tools. |
+| Lean replies for Codex | 6/6 → 6/6 correct over two repetitions, but input tokens −1.9%, tool calls 32 → 41 and wall time +8%; reply text −13% came mostly from one cell. Codex turns leave the rules out. |
 | Code Mode always on | No configuration passed the gate; Automatic stays the default. Qwen3-Coder 30B gained on repeated edits, lost on log filtering and never called `llm()`. |
 | Line-range reads with a read ledger | 0 calls to the new read tool in 18 live cells: the CLIs kept their own readers, so no saving could be attributed. |
 | Main-content extraction for Moli pages | Page bytes −98.7% to −99.0%, but correct answers 2/2 → 2/2: the required quality gain was not observed. |

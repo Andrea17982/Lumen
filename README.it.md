@@ -29,7 +29,7 @@ Non voglio stare a cambiare settaggi su settaggi, e non voglio andare a dover sc
 - **Continua a lavorare.** Chiudi la finestra e il lavoro va avanti in background. O magari preferite che l'applicazione venga chiusa e non finisca nella Notification Tray, a voi la scelta.
 - **Mantiene leggibile l'output dei tool.** I log lunghi di build e test vengono compattati mantenendo il segnale; i fallimenti, i formati macchina e il log completo in `.lumen/spill/` restano intatti.
 
-Orchestra e **Code Mode** si attivano nelle Impostazioni. Code Mode raggruppa le chiamate ai tool in uno script per risparmiare token. Le **risposte essenziali**, attive di default, danno a ogni agente le stesse regole per risposte brevi e modifiche minime, condensate da [Chisle](https://github.com/JayPokale/Chisle). Il browser Moli riduce il contenuto web che gli agenti devono elaborare.
+Orchestra e **Code Mode** si attivano nelle Impostazioni. Code Mode raggruppa le chiamate ai tool in uno script per risparmiare token. Le **risposte essenziali**, attive di default, danno a ogni agente tranne Codex le stesse regole per risposte brevi e modifiche minime, condensate da [Chisle](https://github.com/JayPokale/Chisle). Il browser Moli riduce il contenuto web che gli agenti devono elaborare.
 
 <img src="docs/images/settings.png" alt="Impostazioni di Lumen con Orchestra e Code Mode">
 
@@ -37,7 +37,7 @@ Orchestra e **Code Mode** si attivano nelle Impostazioni. Code Mode raggruppa le
 
 ## Download
 
-Consulta la [release 0.22.0](https://github.com/Andrea17982/Lumen/releases/tag/v0.22.0) per i pacchetti disponibili e i checksum SHA-256. La distribuzione prevede Windows x64 (setup e portable), macOS universale e Linux x64 (Debian e Ubuntu). Windows può mostrare un avviso perché i pacchetti non sono firmati.
+Consulta la [release 0.23.0](https://github.com/Andrea17982/Lumen/releases/tag/v0.23.0) per i pacchetti disponibili e i checksum SHA-256. La distribuzione prevede Windows x64 (setup e portable), macOS universale e Linux x64 (Debian e Ubuntu). Windows può mostrare un avviso perché i pacchetti non sono firmati.
 
 Per compilare Lumen dai sorgenti, segui la [guida di sviluppo](docs/development.md).
 
