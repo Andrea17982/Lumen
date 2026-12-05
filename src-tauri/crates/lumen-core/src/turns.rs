@@ -1663,6 +1663,12 @@ async fn stage_observed(
     } else {
         without(&stripped, GRAPH_OPEN, GRAPH_CLOSE)
     };
+    // Measured on Codex: no shorter replies or fewer tokens, more tool calls. It keeps its own style.
+    let stripped = if a.provider == Provider::Gpt {
+        without(&stripped, LEAN_OPEN, LEAN_CLOSE)
+    } else {
+        stripped
+    };
     let prompt = stripped.as_str();
     let full_prompt = prompt;
     let prompt = resume.map(|r| r.prompt.as_str()).unwrap_or(prompt);
@@ -2509,6 +2515,8 @@ async fn repo_references(
 
 const GRAPH_OPEN: &str = "<lumen-graph>\n";
 const GRAPH_CLOSE: &str = "</lumen-graph>\n";
+const LEAN_OPEN: &str = "<lumen-lean>\n";
+const LEAN_CLOSE: &str = "</lumen-lean>\n";
 
 /// Chat history as the CLI receives it. Estimates pass `write` false: long pasted logs are shown
 /// as excerpts without saving the full copy to the project.
@@ -3744,6 +3752,8 @@ mod resume_tests {
         assert!(!off.contains("<lumen-lean>"));
         assert!(off.contains("text lean-request") && on.contains("text lean-request"));
         assert_eq!(on.len() - off.len(), context::LEAN_RULES.len());
+        // Codex turns drop exactly the block (see `stage_observed`).
+        assert_eq!(without(&on, LEAN_OPEN, LEAN_CLOSE), off);
     }
 
     #[tokio::test]
