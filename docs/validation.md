@@ -45,6 +45,7 @@ Each efficiency change is measured live before and after on the same tasks, with
 | Code Mode, Always, Claude Code, large results | Uncached tokens −90%, answers 1/3 → 2/3. [Results](https://github.com/Andrea17982/Lumen/blob/v0.13.0/reports/bench/2026-11-22/summary.md) |
 | Compact verification output for Codex corrections, 2 paired tasks | Input tokens outside cache −79.7%, 11/11 acceptance checks in both arms. [Method](https://github.com/Andrea17982/Lumen/releases/tag/v0.13.0) |
 | Lean replies (rules condensed from Chisle), 6 pairs on three tasks | 6/6 → 6/6 correct. Reply text −36% (OpenCode −39%, Antigravity −34%), fewer tool calls and shorter wall time in all 6 pairs. The final wording, which leaves depth to the chosen reasoning effort, rerun on OpenCode: 3/3 correct, reply text −43%, tool calls 93 → 81. One repetition per cell. Claude (sign-in expired) and Codex (no credit) not measured here; Chisle publishes −39% to −49% billed output tokens on Claude Code. |
+| Incremental Moli observations and click diagnostics, 12 paired runs on a multi-step browser task | 2/6 → 6/6 correct (Antigravity 0/2 → 2/2, Claude Code 0/2 → 2/2, Codex 2/2 → 2/2). Observation bytes −49% on Antigravity, −85% on Claude Code, −65% on Codex; tool calls −22% and wall time −54% on Antigravity. Claude weighted tokens +3.6%. Two repetitions per cell; OpenCode not measured (its catalogue does not load in the isolated bench profile). |
 | Structured MCP results shown as a projection (0.21) | Bytes reaching the model −99.7% on a 376 KB result; 7/7 → 7/7 correct with the error signal kept. Claude weighted tokens −43%, OpenCode context −55%, Antigravity input −22%. Codex not measured (no credit). |
 
 ### Rejected or not proven
@@ -55,7 +56,6 @@ Each efficiency change is measured live before and after on the same tasks, with
 | Code Mode always on | No configuration passed the gate; Automatic stays the default. Qwen3-Coder 30B gained on repeated edits, lost on log filtering and never called `llm()`. |
 | Line-range reads with a read ledger | 0 calls to the new read tool in 18 live cells: the CLIs kept their own readers, so no saving could be attributed. |
 | Main-content extraction for Moli pages | Page bytes −98.7% to −99.0%, but correct answers 2/2 → 2/2: the required quality gain was not observed. |
-| Incremental Moli observations | Antigravity 0/1 → 1/1 and bytes −39.6%; the Codex comparison could not run (quota). Not verifiable. |
 | Dedicated review package | 2/2 → 2/2 and 6/6 → 6/6 defects found, wall time +14.5%, reviewer input −4.3%. Not enough to adopt. |
 | Context compiler (deduplicated history) | Antigravity input +3.0%, wall time +33.0%; the handoff cell could not run (quota). |
 | Memory ranked by relevance and age | Prompt −87.1% in a local estimate, but a live retry quoted an outdated fact: quality gate failed. |

@@ -146,6 +146,8 @@ Moli is the browser bundled with Lumen: pinned v1.1.23, verified by SHA-256. All
 
 - It offers 8 tools: fetch, search (DuckDuckGo, then Brave), navigate, extract, click, fill, evaluate and screenshot.
 - Each conversation or worker gets its own browsing context.
+- After a click or a fill, the agent sees only the page text that changed, plus the visible buttons and fields it can use next, by CSS selector. `browser_extract` still returns the whole page; `incremental=true` asks for the changes only.
+- With `diagnostics=true`, a click also reports the console errors and failed requests it caused (path and HTTP status, no query string; secrets redacted; at most 16). `browser_extract` with `diagnostics=true` collects the ones that arrive later.
 - Native browsing in Claude, Codex and Antigravity is disabled in favor of Moli.
 - The broker enforces the access profile itself: Read only denies web egress (fetch, search, navigate) and page mutations, and can still read or capture a page already open; File edits denies page mutations; Ask first asks for each egress and each mutation.
 - Page content is untrusted data.
