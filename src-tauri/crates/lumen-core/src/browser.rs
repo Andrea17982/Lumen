@@ -92,9 +92,9 @@ pub fn tools() -> Value {
         tool("web_fetch","Read a URL as Markdown with Moli. Executes page JavaScript; does not load images or layout. Results are bounded and marked if truncated.",json!({"url":string}),json!(["url"]),true),
         tool("web_search","Search the public web through Moli (no search API key). Returns search-page text and source links. A challenge or empty page is not a successful search.",json!({"query":string}),json!(["query"]),true),
         tool("browser_navigate","Open an HTTP(S) page in this conversation's persistent Moli tab. Returns visible text and links.",json!({"url":string}),json!(["url"]),true),
-        tool("browser_extract","Read the current Moli page: URL, title, text and links.",json!({}),json!([]),true),
-        tool("browser_click","Click one element using a CSS selector. May submit forms or modify remote state.",json!({"selector":string}),json!(["selector"]),false),
-        tool("browser_fill","Fill an input using a CSS selector and dispatch input/change events. May modify remote state.",json!({"selector":string,"value":string}),json!(["selector","value"]),false),
+        tool("browser_extract","Read the current Moli page and interactive selectors. Set incremental=true for changes, and diagnostics=true for late errors after a diagnostic click.",json!({"incremental":{"type":"boolean"},"diagnostics":{"type":"boolean"}}),json!([]),true),
+        tool("browser_click","Click a CSS selector and return page changes and interactive selectors. Set diagnostics=true to collect console errors and failed requests for this click. May submit forms or modify remote state.",json!({"selector":string,"diagnostics":{"type":"boolean"}}),json!(["selector"]),false),
+        tool("browser_fill","Fill an input and dispatch input/change events. Returns page changes and interactive selectors. May modify remote state.",json!({"selector":string,"value":string}),json!(["selector","value"]),false),
         tool("browser_evaluate","Evaluate JavaScript in the current page. Use for page interaction when selectors are insufficient. May modify remote state.",json!({"expression":string}),json!(["expression"]),false),
         tool("browser_screenshot","Capture the current page as PNG. Moli rendering is not Chromium pixel parity; Canvas/WebGL may be unsupported.",json!({}),json!([]),true)
     ])
@@ -640,6 +640,16 @@ async fn result(scope: Arc<Scope>, name: &str, args: &Value) -> Value {
             };
             return Ok(json!({"content":[{"type":"text","text":content}]}));
         }
+        let option = |key| {
+            args.get(key)
+                .filter(|value| !value.is_null())
+                .map(|value| value.as_bool().ok_or("Browser options must be booleans"))
+                .transpose()
+                .map(|value| value.unwrap_or(false))
+        };
+        let incremental = name == "browser_extract" && option("incremental")?;
+        let diagnostics =
+            matches!(name, "browser_click" | "browser_extract") && option("diagnostics")?;
         let mut slot = scope.context.engine.lock().await;
         // Move the engine out while using it. Cancellation drops it, closing the process
         // and discarding outstanding CDP replies before another request can reuse the slot.
@@ -648,7 +658,14 @@ async fn result(scope: Arc<Scope>, name: &str, args: &Value) -> Value {
             None => Engine::start(&scope.context.profile).await?,
         };
         let response = engine
-            .call(name, args, &scope.workspace, &scope.events)
+            .call(
+                name,
+                args,
+                incremental,
+                diagnostics,
+                &scope.workspace,
+                &scope.events,
+            )
             .await;
         if response.is_ok() {
             *slot = Some(engine);
@@ -767,7 +784,124 @@ struct Engine {
     socket: Socket,
     session: String,
     next: u64,
+    previous: Option<Value>,
+    diagnostics: Vec<Value>,
+    diagnostics_unavailable: Vec<&'static str>,
+    capture_diagnostics: bool,
+    /// Console and network events stream only while a diagnostic click is observed, so an
+    /// ordinary page cannot flood or reset the session with events nobody asked for.
+    diagnostic_domains: bool,
+    dropped_diagnostics: usize,
 }
+
+fn changed_text<'a>(before: &str, after: &'a str) -> (&'a str, usize, usize) {
+    let prefix = before
+        .chars()
+        .zip(after.chars())
+        .take_while(|(a, b)| a == b)
+        .map(|(_, c)| c.len_utf8())
+        .sum::<usize>();
+    let suffix = before[prefix..]
+        .chars()
+        .rev()
+        .zip(after[prefix..].chars().rev())
+        .take_while(|(a, b)| a == b)
+        .map(|(_, c)| c.len_utf8())
+        .sum::<usize>();
+    (
+        &after[prefix..after.len() - suffix],
+        prefix,
+        before.len() - prefix - suffix,
+    )
+}
+
+fn diagnostic_text(text: &str) -> String {
+    static SECRET: OnceLock<regex::Regex> = OnceLock::new();
+    let lower = text.to_ascii_lowercase();
+    if SECRET.get_or_init(crate::context::secret).is_match(text)
+        || [
+            "authorization",
+            "password",
+            "bearer ",
+            "basic ",
+            "cookie:",
+            "secret",
+        ]
+        .iter()
+        .any(|marker| lower.contains(marker))
+    {
+        "[redacted]".into()
+    } else {
+        text.chars().take(240).collect()
+    }
+}
+
+fn diagnostic(event: &Value) -> Option<Value> {
+    let data = &event["params"];
+    match event["method"].as_str()? {
+        "Runtime.consoleAPICalled" if data["type"].as_str() == Some("error") => {
+            // `console.error(error)` passes an object whose text is its description.
+            let text = data["args"]
+                .as_array()?
+                .iter()
+                .find_map(|arg| arg["value"].as_str().or(arg["description"].as_str()))?;
+            Some(json!({"kind":"consoleError","message":diagnostic_text(text)}))
+        }
+        "Runtime.exceptionThrown" => {
+            let details = &data["exceptionDetails"];
+            let text = details["exception"]["description"]
+                .as_str()
+                .or(details["text"].as_str())?;
+            Some(json!({"kind":"uncaughtError","message":diagnostic_text(text)}))
+        }
+        "Network.responseReceived" => {
+            let response = &data["response"];
+            let status = response["status"].as_f64()?;
+            if !(400.0..600.0).contains(&status) {
+                return None;
+            }
+            let address = reqwest::Url::parse(response["url"].as_str()?).ok()?;
+            Some(
+                json!({"kind":"httpError","path":diagnostic_text(address.path()),"status":status as u16}),
+            )
+        }
+        "Network.loadingFailed" if data["canceled"] != true => {
+            Some(json!({"kind":"networkFailure"}))
+        }
+        _ => None,
+    }
+}
+fn observation_fits(value: &Value) -> bool {
+    let text = value.to_string();
+    text.len() <= LIMIT
+        && json!({"content":[{"type":"text","text":text}]})
+            .to_string()
+            .len()
+            <= 48 * 1024
+}
+
+fn bound_observation(value: &mut Value) -> bool {
+    let mut shortened = false;
+    while !observation_fits(value) {
+        shortened = true;
+        if let Some(links) = value["links"]
+            .as_array_mut()
+            .filter(|links| !links.is_empty())
+        {
+            links.truncate(links.len() / 2);
+        } else if let Some(text) = value["text"].as_str().filter(|text| !text.is_empty()) {
+            value["text"] = json!(text
+                .chars()
+                .take(text.chars().count() / 2)
+                .collect::<String>());
+        } else {
+            break;
+        }
+        value["truncated"] = json!(true);
+    }
+    shortened
+}
+
 impl Engine {
     async fn start(profile: &Path) -> Result<Self, String> {
         std::fs::create_dir_all(profile).map_err(|e| e.to_string())?;
@@ -832,6 +966,12 @@ impl Engine {
             socket,
             session: String::new(),
             next: 0,
+            previous: None,
+            diagnostics: Vec::new(),
+            diagnostics_unavailable: Vec::new(),
+            capture_diagnostics: false,
+            diagnostic_domains: false,
+            dropped_diagnostics: 0,
         };
         let target = e
             .command("Target.createTarget", json!({"url":"about:blank"}))
@@ -847,6 +987,22 @@ impl Engine {
             .ok_or("Moli target session unavailable")?
             .into();
         Ok(e)
+    }
+    /// Turns the console and network event streams on or off for diagnostics.
+    async fn diagnostic_domains(&mut self, on: bool) {
+        if self.diagnostic_domains == on {
+            return;
+        }
+        self.diagnostic_domains = on;
+        if on {
+            self.diagnostics_unavailable.clear();
+        }
+        for (domain, name) in [("console", "Runtime"), ("network", "Network")] {
+            let method = format!("{name}.{}", if on { "enable" } else { "disable" });
+            if self.command(&method, json!({})).await.is_err() && on {
+                self.diagnostics_unavailable.push(domain);
+            }
+        }
     }
     async fn command(&mut self, method: &str, params: Value) -> Result<Value, String> {
         self.next += 1;
@@ -875,6 +1031,19 @@ impl Engine {
                         }
                         return Ok(v["result"].clone());
                     }
+                    if self.capture_diagnostics
+                        && v["sessionId"].as_str() == Some(self.session.as_str())
+                    {
+                        if let Some(record) = diagnostic(&v) {
+                            if !self.diagnostics.contains(&record) {
+                                if self.diagnostics.len() == 16 {
+                                    self.diagnostics.remove(0);
+                                    self.dropped_diagnostics += 1;
+                                }
+                                self.diagnostics.push(record);
+                            }
+                        }
+                    }
                 }
             }
             Err("Moli closed the browser connection".into())
@@ -897,19 +1066,85 @@ impl Engine {
         }
         Ok(v["result"]["value"].clone())
     }
-    async fn extract(&mut self) -> Result<Value, String> {
-        self.evaluate("(()=>{const body=document.body?.cloneNode(true);body?.querySelectorAll('script,style,noscript,template').forEach(e=>e.remove());return JSON.stringify({url:location.href,title:document.title,text:(body?.textContent||'').slice(0,48000),links:Array.from(document.querySelectorAll('a[href]')).slice(0,100).map(a=>({text:(a.textContent||'').slice(0,200),url:a.href}))})})()").await
+    async fn extract(&mut self, incremental: bool, diagnostics: bool) -> Result<Value, String> {
+        let snapshot = self.evaluate(r#"(()=>{
+            const body=document.body?.cloneNode(true);
+            body?.querySelectorAll('script,style,noscript,template').forEach(e=>e.remove());
+            const controls=Array.from(document.querySelectorAll('button[id],input[id],select[id],textarea[id],[role="button"][id]'))
+              .filter(e=>e.id.length<=120 && /^[A-Za-z_][\w-]*$/.test(e.id) && !e.disabled && !e.closest('[hidden],[inert],[aria-hidden="true"],[aria-disabled="true"]') && e.getClientRects().length && getComputedStyle(e).visibility!=='hidden')
+              .slice(0,24).map(e=>({selector:'#'+e.id,label:(e.getAttribute('aria-label')||e.textContent||e.getAttribute('placeholder')||'').trim().slice(0,120)}));
+            return {url:location.href,title:document.title.slice(0,500),text:(body?.textContent||'').slice(0,48000),
+              links:Array.from(document.querySelectorAll('a[href]')).slice(0,100).map(a=>({text:(a.textContent||'').slice(0,200),url:a.href})),
+              controls};
+        })()"#).await?;
+        if snapshot["url"].as_str().is_none() || snapshot["text"].as_str().is_none() {
+            return Err("Moli returned an invalid observation".into());
+        }
+        let mut full = snapshot.clone();
+        if diagnostics {
+            if !self.diagnostics.is_empty() {
+                full["diagnostics"] = json!(std::mem::take(&mut self.diagnostics));
+            }
+            if self.dropped_diagnostics > 0 {
+                full["diagnosticsDropped"] = json!(std::mem::take(&mut self.dropped_diagnostics));
+            }
+            if !self.diagnostics_unavailable.is_empty() {
+                full["diagnosticsUnavailable"] = json!(self.diagnostics_unavailable);
+            }
+        }
+        let mut current = full.clone();
+        let previous = self.previous.take();
+        if let Some(previous) =
+            previous.filter(|previous| incremental && previous["url"] == current["url"])
+        {
+            let (changed, start, removed) = changed_text(
+                previous["text"].as_str().unwrap_or_default(),
+                current["text"].as_str().unwrap_or_default(),
+            );
+            current["text"] = json!(changed);
+            current["change"] = json!({"startByte":start,"removedBytes":removed});
+            if previous["links"] == current["links"] {
+                if let Some(fields) = current.as_object_mut() {
+                    fields.remove("links");
+                }
+            }
+        }
+        if !observation_fits(&current) {
+            current = full;
+        }
+        if !bound_observation(&mut current) {
+            self.previous = Some(snapshot);
+        }
+        Ok(current)
     }
     async fn call(
         &mut self,
         name: &str,
         args: &Value,
+        incremental: bool,
+        diagnostics: bool,
         workspace: &Path,
         events: &mpsc::UnboundedSender<Activity>,
     ) -> Result<Value, String> {
+        if name != "browser_extract" || !diagnostics {
+            self.capture_diagnostics = false;
+            self.diagnostics.clear();
+            self.dropped_diagnostics = 0;
+            if !(name == "browser_click" && diagnostics) {
+                self.diagnostic_domains(false).await;
+            }
+        }
+        if name == "browser_click" && diagnostics {
+            self.diagnostic_domains(true).await;
+            // Enabling replays earlier console messages; drain them before capturing.
+            self.evaluate("void 0").await?;
+            self.capture_diagnostics = true;
+        }
         let response = match name {
             "browser_navigate" => {
                 let address = url(text(args, "url")?)?;
+                self.previous = None;
+                self.diagnostics.clear();
                 let result = self
                     .command("Page.navigate", json!({"url":address}))
                     .await?;
@@ -932,19 +1167,19 @@ impl Engine {
                 })
                 .await
                 .map_err(|_| "Moli page did not finish loading")?;
-                self.extract().await?
+                self.extract(false, false).await?
             }
-            "browser_extract" => self.extract().await?,
+            "browser_extract" => self.extract(incremental, diagnostics).await?,
             "browser_click" => {
                 let selector = json!(text(args, "selector")?);
                 self.evaluate(&format!("(()=>{{let e=document.querySelector({selector});if(!e)throw Error('Selector not found');e.click();return true}})()")).await?;
-                self.extract().await?
+                self.extract(true, diagnostics).await?
             }
             "browser_fill" => {
                 let selector = json!(text(args, "selector")?);
                 let value = json!(args["value"].as_str().ok_or("value is required")?);
                 self.evaluate(&format!("(()=>{{let e=document.querySelector({selector});if(!e)throw Error('Selector not found');e.value={value};e.dispatchEvent(new Event('input',{{bubbles:true}}));e.dispatchEvent(new Event('change',{{bubbles:true}}));return true}})()")).await?;
-                self.extract().await?
+                self.extract(true, false).await?
             }
             "browser_evaluate" => self.evaluate(text(args, "expression")?).await?,
             "browser_screenshot" => {
@@ -1654,6 +1889,21 @@ pub(crate) mod tests {
         .unwrap()
     }
     #[tokio::test]
+    async fn browser_options_must_be_booleans_before_moli_starts() {
+        let f = crate::test_support::Fixture::new();
+        let (tx, _) = mpsc::unbounded_channel();
+        let r = fixture_registration(&f, AccessMode::Autopilot, None, tx).await;
+        for (name, args) in [
+            ("browser_extract", json!({"incremental":"yes"})),
+            ("browser_click", json!({"selector":"#x","diagnostics":1})),
+        ] {
+            let result = r.call(name, &args).await;
+            assert_eq!(result["isError"], true, "{result}");
+            assert!(result.to_string().contains("must be booleans"), "{result}");
+        }
+        assert!(r.scope.context.engine.lock().await.is_none());
+    }
+    #[tokio::test]
     async fn adapters_always_include_moli_and_preserve_other_tools() {
         let f = crate::test_support::Fixture::new();
         let (tx, _) = mpsc::unbounded_channel();
@@ -1838,6 +2088,94 @@ pub(crate) mod tests {
         );
         assert!(crate::interactions::answer_question(id, HashMap::new()).is_err());
     }
+    #[test]
+    fn observation_delta_keeps_unicode_boundaries_and_reports_deletions() {
+        assert_eq!(changed_text("caffè", "caffé"), ("é", 4, 2));
+        assert_eq!(changed_text("abc", "ac"), ("", 1, 1));
+        assert_eq!(changed_text("stesso", "stesso"), ("", 6, 0));
+    }
+
+    #[test]
+    fn observation_wire_budget_preserves_diagnostics_and_marks_truncation() {
+        let mut observation = json!({
+            "url":"https://example.test/",
+            "text":"\\".repeat(45_000),
+            "links":[],
+            "diagnostics":[{"kind":"httpError","path":"/relay-health","status":503}]
+        });
+        assert!(bound_observation(&mut observation));
+        assert!(observation_fits(&observation));
+        assert_eq!(observation["truncated"], true);
+        assert_eq!(observation["diagnostics"][0]["status"], 503);
+    }
+
+    #[test]
+    fn observation_diagnostics_omit_query_and_redact_secrets() {
+        let response = json!({"method":"Network.responseReceived","params":{"response":{
+            "status":503,"url":"https://example.test/relay-health?api_key=ignored#private"
+        }}});
+        assert_eq!(
+            diagnostic(&response),
+            Some(json!({"kind":"httpError","path":"/relay-health","status":503}))
+        );
+        let console = json!({"method":"Runtime.consoleAPICalled","params":{"type":"error","args":[{"value":"api_key=secret-value"}]}});
+        assert_eq!(
+            diagnostic(&console),
+            Some(json!({"kind":"consoleError","message":"[redacted]"}))
+        );
+    }
+
+    #[test]
+    fn observation_diagnostics_cover_errors_statuses_and_markers() {
+        let event = |method: &str, params: Value| json!({"method":method,"params":params});
+        let status = |code: u16| {
+            diagnostic(&event(
+                "Network.responseReceived",
+                json!({"response":{"status":code,"url":"https://example.test/a"}}),
+            ))
+        };
+        assert!(status(399).is_none() && status(600).is_none());
+        assert!(status(400).is_some() && status(599).is_some());
+        // `console.error(error)` and uncaught exceptions carry only a description.
+        let object = event(
+            "Runtime.consoleAPICalled",
+            json!({"type":"error","args":[{"type":"object","description":"TypeError: x is null"}]}),
+        );
+        assert_eq!(
+            diagnostic(&object).unwrap()["message"],
+            "TypeError: x is null"
+        );
+        let thrown = event(
+            "Runtime.exceptionThrown",
+            json!({"exceptionDetails":{"text":"Uncaught","exception":{"description":"Error: boom"}}}),
+        );
+        assert_eq!(
+            diagnostic(&thrown),
+            Some(json!({"kind":"uncaughtError","message":"Error: boom"}))
+        );
+        let warning = event(
+            "Runtime.consoleAPICalled",
+            json!({"type":"warning","args":[{"value":"w"}]}),
+        );
+        assert!(diagnostic(&warning).is_none());
+        assert!(diagnostic(&event("Network.loadingFailed", json!({"canceled":true}))).is_none());
+        for secret in [
+            "Authorization: x",
+            "Bearer abc",
+            "cookie: a=b",
+            "my password",
+            "client secret",
+        ] {
+            assert_eq!(diagnostic_text(secret), "[redacted]", "{secret}");
+        }
+        // The check runs on the whole text, not on the shortened one.
+        assert_eq!(
+            diagnostic_text(&format!("{} password", "a".repeat(300))),
+            "[redacted]"
+        );
+        assert_eq!(diagnostic_text(&"word ".repeat(100)).len(), 240);
+    }
+
     #[tokio::test]
     async fn real_moli_fetch_dom_images_persistence_and_worker_isolation() {
         if executable().is_err() {
@@ -1846,7 +2184,16 @@ pub(crate) mod tests {
         let f = std::mem::ManuallyDrop::new(crate::test_support::Fixture::new());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = format!("http://{}/", listener.local_addr().unwrap());
-        let fixture=Router::new().route("/",axum::routing::get(||async{axum::response::Html("<html><head><title>Moli fixture</title></head><body><h1>Real browser fixture</h1><input id='field'><button id='go' onclick=\"document.getElementById('out').textContent=document.getElementById('field').value\">Apply</button><p id='out'>before</p><a href='/next'>Next</a><script>document.body.setAttribute('data-js','executed')</script></body></html>")}));
+        let fixture = Router::new()
+            .route("/", axum::routing::get(|| async {
+                axum::response::Html(r#"<html><head><title>Moli fixture</title></head><body>
+                <h1>Real browser fixture</h1><input id="field">
+                <button id="go" onclick="document.getElementById('out').textContent=document.getElementById('field').value">Apply</button>
+                <button id="probe" onclick="fetch('/broken').then(()=>console.error('fixture diagnostic'))">Probe</button>
+                <p id="out">before</p><a href="/next">Next</a>
+                <script>document.body.setAttribute('data-js','executed')</script></body></html>"#)
+            }))
+            .route("/broken", axum::routing::get(|| async { StatusCode::SERVICE_UNAVAILABLE }));
         let server = tokio::spawn(async move { axum::serve(listener, fixture).await.unwrap() });
         let (tx, mut rx) = mpsc::unbounded_channel();
         let r = fixture_registration(&f, AccessMode::Autopilot, None, tx.clone()).await;
@@ -1865,6 +2212,48 @@ pub(crate) mod tests {
         assert_ne!(filled["isError"], true, "{filled}");
         let clicked = r.call("browser_click", &json!({"selector":"#go"})).await;
         assert!(clicked.to_string().contains("roundtrip"), "{clicked}");
+        let delta: Value =
+            serde_json::from_str(clicked["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert!(delta.get("change").is_some());
+        assert!(delta.get("links").is_none());
+        assert!(delta["controls"].to_string().contains("#probe"));
+        let probe = r
+            .call(
+                "browser_click",
+                &json!({"selector":"#probe","diagnostics":true}),
+            )
+            .await;
+        let mut console_seen = probe.to_string().contains("fixture diagnostic");
+        let mut network_seen = probe.to_string().contains("httpError");
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while std::time::Instant::now() < deadline {
+            if console_seen && network_seen {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(40)).await;
+            let observation = r
+                .call(
+                    "browser_extract",
+                    &json!({"incremental":true,"diagnostics":true}),
+                )
+                .await;
+            console_seen |= observation.to_string().contains("fixture diagnostic");
+            network_seen |= observation.to_string().contains("httpError");
+        }
+        assert!(
+            console_seen && network_seen,
+            "Moli did not surface both diagnostics: console={console_seen}, network={network_seen}"
+        );
+        // A plain click ends the capture: nothing from the diagnostic click leaks into it or
+        // into a later diagnostic read.
+        let plain = r.call("browser_click", &json!({"selector":"#go"})).await;
+        assert!(!plain.to_string().contains("diagnostics"), "{plain}");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let later = r
+            .call("browser_extract", &json!({"diagnostics":true}))
+            .await;
+        assert!(!later.to_string().contains("fixture diagnostic"), "{later}");
+        assert!(!later.to_string().contains("httpError"), "{later}");
         let js = r
             .call(
                 "browser_evaluate",
