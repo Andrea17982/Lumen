@@ -43,6 +43,7 @@ pub async fn serve_shared_stdio(data: PathBuf, workspace: PathBuf, id: &str) -> 
 }
 mod autonomy;
 mod classify;
+mod claude_token;
 mod code_mcp;
 mod code_mode;
 #[cfg(test)]
