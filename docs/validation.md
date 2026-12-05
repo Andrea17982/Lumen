@@ -28,7 +28,7 @@ Automated checks, live observations and open limits. Evidence for earlier versio
 
 ## Current release evidence
 
-- **0.22.0 checks.** Workspace tests, Clippy, formatting, the daemon smoke test (including Auto's confirmation and learning), documentation and version checks, 130 Vitest tests, 86 Playwright tests and the real-app WebDriver checks passed before the tag. CI was green and the release workflow built Windows, macOS and Linux packages.
+- **0.23.0 checks.** Workspace tests (lumen-core 416 passed, including the real Moli end-to-end test), Clippy, formatting, the daemon smoke test, documentation and version checks, 130 Vitest tests and 86 Playwright tests passed before the tag. On the owner's loaded machine the first full Playwright run timed out in 9 tests; all of them passed with one worker, and the 5,000-message budget passed alone. Lean replies and the Moli change were measured live on Claude Code, Codex and Antigravity (OpenCode for lean replies only) before merging.
 - **Antigravity read-only.** A live read-only turn answered after the graph server and its prompt hint were removed; the same task failed before the change. One repetition, so the result is descriptive.
 - **Context bounds.** The 12,000-character shared-MCP bound and the cache-hit snapshot are covered by deterministic tests. Code Mode keeps full results in turn-local documents.
 
