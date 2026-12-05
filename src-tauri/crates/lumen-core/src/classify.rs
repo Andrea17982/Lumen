@@ -280,9 +280,8 @@ pub async fn classify(data: &Path, accounts: &[Account], request: &str, context:
     let Some(account) = accounts.iter().find(|a| a.provider == Provider::Claude) else {
         return fallback;
     };
-    let config = data.join("accounts").join(&account.id);
-    match tokio::time::timeout(TIMEOUT, claude(&config, &ask)).await {
-        Ok(Some(text)) => match parse(&text) {
+    match claude(data, account, &ask).await {
+        Some(text) => match parse(&text) {
             Some((mut task, complex)) => {
                 task.audit = crate::router::audit_intent(request);
                 Verdict {
@@ -300,17 +299,19 @@ pub async fn classify(data: &Path, accounts: &[Account], request: &str, context:
 /// A short Haiku answer from the first Claude login, or None within `TIMEOUT`.
 pub(crate) async fn quick(data: &Path, accounts: &[Account], ask: &str) -> Option<String> {
     let account = accounts.iter().find(|a| a.provider == Provider::Claude)?;
-    let config = data.join("accounts").join(&account.id);
-    tokio::time::timeout(TIMEOUT, claude(&config, ask))
-        .await
-        .ok()
-        .flatten()
+    claude(data, account, ask).await
 }
 
-/// One tool-less, unsaved Haiku answer at low effort.
-async fn claude(config: &Path, ask: &str) -> Option<String> {
+/// One tool-less, unsaved Haiku answer at low effort. Skipped (None) while another short call
+/// for the account is still running: two CLIs renewing one rotating token can revoke it.
+async fn claude(data: &Path, account: &Account, ask: &str) -> Option<String> {
+    let flight = crate::login_check::begin(&account.id)?;
     let mut c = crate::providers::command(&Provider::Claude).ok()?;
-    crate::providers::isolate(&mut c, &Provider::Claude, config);
+    crate::providers::isolate(
+        &mut c,
+        &Provider::Claude,
+        &crate::config_dir_at(data, account),
+    );
     c.args([
         "--print",
         "--output-format",
@@ -332,12 +333,28 @@ async fn claude(config: &Path, ask: &str) -> Option<String> {
     .stderr(std::process::Stdio::null())
     .kill_on_drop(true);
     let mut child = c.spawn().ok()?;
-    {
+    let started = std::time::Instant::now();
+    let wrote = {
         use tokio::io::AsyncWriteExt;
-        let mut stdin = child.stdin.take()?;
-        stdin.write_all(ask.as_bytes()).await.ok()?;
+        match child.stdin.take() {
+            Some(mut stdin) => tokio::time::timeout(TIMEOUT, stdin.write_all(ask.as_bytes()))
+                .await
+                .is_ok_and(|w| w.is_ok()),
+            None => false,
+        }
+    };
+    // One deadline for the whole call. Abandoned, not killed, after it, even when the prompt
+    // could not be written: the CLI may be renewing the account's token at startup.
+    let wait = if wrote {
+        TIMEOUT.saturating_sub(started.elapsed())
+    } else {
+        std::time::Duration::ZERO
+    };
+    let out = crate::proc::output_unkilled(child, wait, crate::proc::LINGER, move |_| drop(flight))
+        .await?;
+    if !wrote {
+        return None;
     }
-    let out = child.wait_with_output().await.ok()?;
     out.status
         .success()
         .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
@@ -346,6 +363,21 @@ async fn claude(config: &Path, ask: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn the_classifier_waits_its_turn_on_the_account() {
+        let account = Account {
+            id: "classify-flight".into(),
+            name: "Claude".into(),
+            provider: Provider::Claude,
+        };
+        let held = crate::login_check::begin(&account.id).unwrap();
+        let started = std::time::Instant::now();
+        // No CLI starts while another short call holds the account: an immediate None.
+        assert!(quick(Path::new("."), &[account], "hi").await.is_none());
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+        drop(held);
+    }
 
     #[test]
     fn quality_unrelated_short_requests_do_not_inherit_old_complexity() {

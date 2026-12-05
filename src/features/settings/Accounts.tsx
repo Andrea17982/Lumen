@@ -124,7 +124,8 @@ function AccountCard({ account, signInNow, usage, health, contract, onError, ope
   const t = useT();
   const locale = useLocale();
   const sync = useSyncClient();
-  const [status, setStatus] = useState<boolean | null>(null);
+  // 'unknown': the check itself failed (network, a busy app); never shown as a sign-out.
+  const [status, setStatus] = useState<boolean | 'unknown' | null>(null);
   const [checking, setChecking] = useState(false);
   const [dialog, setDialog] = useState<'rename' | 'remove' | null>(null);
   const [name, setName] = useState(account.name);
@@ -132,14 +133,32 @@ function AccountCard({ account, signInNow, usage, health, contract, onError, ope
   const [signing, setSigning] = useState(false);
   const [terminal, setTerminal] = useState(false);
   const [terminalTimedOut, setTerminalTimedOut] = useState(false);
+  // Why the last check could not tell, in the daemon's own words.
+  const [unverified, setUnverified] = useState<string | null>(null);
+  // Only the newest status request may set the badge: a slow, older one must not overwrite it.
+  const statusRequest = useRef(0);
   const checkedModels = useRef(false);
   const api = isApi(account.provider);
   const cliAgent = signsIn(account.provider);
 
+  async function askStatus() {
+    const request = ++statusRequest.current;
+    try {
+      const signedIn = await sync.call<boolean>('account_status', { id: account.id });
+      if (request !== statusRequest.current) return;
+      setStatus(signedIn);
+      setUnverified(null);
+    } catch (e) {
+      if (request !== statusRequest.current) return;
+      setStatus('unknown');
+      setUnverified(String(e));
+    }
+  }
+
   async function check() {
     setChecking(true);
     try {
-      setStatus(await sync.call<boolean>('account_status', { id: account.id }));
+      await askStatus();
       if (!api && account.provider !== 'ollama') await sync.call('refresh_usage', { id: account.id }).catch(() => {});
       await sync.loadAccounts();
     } catch (e) {
@@ -149,7 +168,14 @@ function AccountCard({ account, signInNow, usage, health, contract, onError, ope
     }
   }
   useEffect(() => {
-    sync.call<boolean>('account_status', { id: account.id }).then(setStatus, () => setStatus(false));
+    void askStatus();
+    // A reply for a previous account must not land on this one.
+    return () => {
+      statusRequest.current++;
+    };
+    // askStatus reads only sync and account.id.
+  }, [sync, account.id]);
+  useEffect(() => {
     if (!cliAgent) return;
     sync.call<CliInfo>('account_cli', { id: account.id }).then(setCli, () => {});
     // A sign-in started earlier (before leaving Settings) is shown again.
@@ -201,7 +227,7 @@ function AccountCard({ account, signInNow, usage, health, contract, onError, ope
     if (signInNow) void signIn();
   }, [signInNow]);
   useEffect(() => {
-    if (account.provider !== 'claude' || !status || checking || signing || checkedModels.current) return;
+    if (account.provider !== 'claude' || status !== true || checking || signing || checkedModels.current) return;
     checkedModels.current = true;
     void openClaudeModels(account, false).then((ok) => { checkedModels.current = ok; });
   }, [account, status, checking, signing, openClaudeModels]);
@@ -214,7 +240,15 @@ function AccountCard({ account, signInNow, usage, health, contract, onError, ope
           <strong>{account.name}</strong>
           <span>{cli?.version ? `${providerName[account.provider]} · ${cli.version}` : providerName[account.provider]}</span>
         </div>
-        {status === null || checking ? <Badge>{t.accounts.checking}</Badge> : status ? <Badge tone="success">{t.accounts.connected}</Badge> : <Badge tone="warning">{t.accounts.notConnected}</Badge>}
+        {status === null || checking ? (
+          <Badge>{t.accounts.checking}</Badge>
+        ) : status === 'unknown' ? (
+          <Badge>{t.accounts.unverified}</Badge>
+        ) : status ? (
+          <Badge tone="success">{t.accounts.connected}</Badge>
+        ) : (
+          <Badge tone="warning">{t.accounts.notConnected}</Badge>
+        )}
         <Menu
           label={t.moreActions}
           items={[
@@ -236,6 +270,12 @@ function AccountCard({ account, signInNow, usage, health, contract, onError, ope
         />
       </div>
       {cli && !cli.installed && <p className={s.help}>{t.accounts.cliMissing(providerName[account.provider])}</p>}
+      {status === 'unknown' && !checking && (
+        <p className={s.help}>
+          {t.accounts.unverifiedHelp}
+          {unverified && <span className={s.quiet}> {unverified}</span>}
+        </p>
+      )}
       {resting && <p className={s.quiet}>{t.accounts.resting(formatTime(locale, resting))}</p>}
       {!api && account.provider !== 'ollama' && <Quota usage={usage} />}
       {account.provider === 'opencode' && <EmergencyModel account={account} onError={onError} />}
@@ -250,7 +290,7 @@ function AccountCard({ account, signInNow, usage, health, contract, onError, ope
       )}
       {!signing && (
         <div className={s.actions}>
-          {cliAgent && !status && cli?.installed !== false && (
+          {cliAgent && status !== true && status !== null && cli?.installed !== false && (
             <Button variant="primary" isDisabled={terminal} onPress={() => void signIn()}>
               {t.accounts.signIn}
             </Button>

@@ -4,9 +4,10 @@ Opt-in, never in CI. It measures Lumen against the native CLI on the same task, 
 
 ## Safety rules
 
-- The **live Lumen data dir is never opened**. The Lumen arm copies `lumen.db`, `usage.json` and only the tested provider's auth files into a private directory under the OS temp root (`%TEMP%\lumen-bench-work\<campaign>\data\`) and runs the daemon there.
-- The **live Claude home is never used** for the native arm. `~/.claude/settings.json` on this machine routes `ANTHROPIC_BASE_URL` and `apiKeyHelper` to OpenCode; the benchmark copies Lumen's isolated Claude Pro home (auth only, no settings, no plugins, no history) and runs with `CLAUDE_CONFIG_DIR`.
-- Native Codex and Antigravity arms use copies of Lumen's isolated homes with Lumen's MCP entries stripped.
+- The **live Lumen data dir is never opened**. The Lumen arm copies `lumen.db` and `usage.json` into a private directory under the OS temp root (`%TEMP%\lumen-bench-work\<campaign>\data\`) and runs the daemon there.
+- **Credentials are never copied.** Claude Code and Codex rotate their refresh token on renewal, so a copy that renews revokes the original and signs the owner out of Lumen. Each of them uses a dedicated bench home (`%LOCALAPPDATA%\lumen-bench\homes\<claude|codex>`, or `LUMEN_BENCH_HOMES`, `LUMEN_BENCH_CLAUDE_HOME`, `LUMEN_BENCH_CODEX_HOME`), signed in once by the owner with the official CLI. A live Lumen account folder is refused. Native arms run in that home; the Lumen arm links its account folder to it with a junction. Claude Code writes no session transcript through a junction, so `--resume` follow-ups start a new session in Lumen-arm cells.
+- The **live Claude home (`~/.claude`) is never used**: on this machine its `settings.json` routes `ANTHROPIC_BASE_URL` and `apiKeyHelper` to OpenCode.
+- Antigravity keeps its sign-in in the OS keychain, shared by every folder; its arms copy only the `.gemini` settings, with Lumen's MCP entries stripped in the native arm.
 - Task definitions and hidden checks live in `notes/bench-tasks/` (private, gitignored). The agent's worktree is checked out at the pinned base SHA and does not contain them; worktrees, copied homes and artifacts are under the OS temp root, not inside the product repository. This is not a cryptographic sandbox: the agent runs under the user's OS account and could locate the repository from the linked worktree. Run only agents you trust, as with any Autopilot turn.
 - A quota error pauses only that provider. `PAUSE.md` and `RESUME.md` are written under `notes/bench-results/<campaign>/`.
 

@@ -61,6 +61,7 @@ mod interactions;
 mod latency_probe;
 mod layers;
 mod limits;
+mod login_check;
 mod mcp_projection;
 mod media;
 #[cfg(windows)]
@@ -423,7 +424,10 @@ fn account(core: &Core, id: &str) -> Result<Account, String> {
         .ok_or("Account not found".into())
 }
 fn config_dir(core: &Core, a: &Account) -> PathBuf {
-    core.root.join("accounts").join(&a.id)
+    config_dir_at(&core.root, a)
+}
+pub(crate) fn config_dir_at(root: &std::path::Path, a: &Account) -> PathBuf {
+    root.join("accounts").join(&a.id)
 }
 fn event(app: &crate::host::EventHub, s: &str, m: &str, kind: &str, text: &str) {
     let _ = app.emit(
@@ -636,36 +640,8 @@ pub(crate) async fn signed_in(core: &Core, a: &Account) -> Result<bool, String> 
     if a.provider == Provider::Droid {
         return Ok(crate::droid::signed_in());
     }
-    if a.provider == Provider::Opencode {
-        return Ok(!crate::opencode::models(None, None).await?.is_empty());
-    }
-    let mut c = providers::command(&a.provider)?;
-    providers::isolate(&mut c, &a.provider, &config_dir(core, a));
-    c.kill_on_drop(true);
-    match a.provider {
-        Provider::Claude => {
-            c.args(["auth", "status"]);
-        }
-        Provider::Gpt => {
-            c.args(["login", "status"]);
-        }
-
-        Provider::Antigravity => {
-            c.args(["models"]);
-        }
-        Provider::Ollama
-        | Provider::Opencode
-        | Provider::Cursor
-        | Provider::Droid
-        | Provider::Openaiapi
-        | Provider::Anthropicapi
-        | Provider::Googleapi => unreachable!(),
-    }
-    let out = tokio::time::timeout(std::time::Duration::from_secs(15), c.output())
-        .await
-        .map_err(|_| "Status check timed out")?
-        .map_err(|e| e.to_string())?;
-    Ok(out.status.success())
+    // Err means "could not tell", never "signed out": see `login_check`.
+    login_check::cli_status(&core.root, a, std::time::Duration::from_secs(15)).await
 }
 
 #[derive(serde::Serialize)]

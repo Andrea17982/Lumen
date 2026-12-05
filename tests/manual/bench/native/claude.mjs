@@ -1,8 +1,10 @@
-// Native Claude Code arm. It runs the installed CLI with a clean account home,
-// never the user's ~/.claude (which may route to a different billing path).
-import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+// Native Claude Code arm. It runs the installed CLI with the dedicated bench home
+// (lib/homes.mjs), never the user's ~/.claude (which may route to a different billing
+// path) and never a copy of a Lumen account.
+import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
-import { baseEnv, copyTree, pathExists, runCommand } from '../lib/exec.mjs';
+import { baseEnv, runCommand } from '../lib/exec.mjs';
+import { benchHome, removeLegacyCopies } from '../lib/homes.mjs';
 import { campaignResults } from '../lib/state.mjs';
 
 function claudeCommand() {
@@ -11,12 +13,6 @@ function claudeCommand() {
 
 function cleanEnv(extra = {}) {
   return baseEnv(extra);
-}
-
-async function accountsRoot() {
-  const appData = process.env.APPDATA;
-  if (!appData) throw new Error('APPDATA is unavailable; cannot locate Lumen accounts');
-  return path.join(appData, 'io.github.andrea17982.lumen', 'accounts');
 }
 
 async function authStatus(configDir) {
@@ -34,54 +30,23 @@ async function authStatus(configDir) {
 }
 
 export async function findProHome() {
-  const explicit = process.env.LUMEN_BENCH_CLAUDE_HOME;
-  if (explicit) return explicit;
-  const root = await accountsRoot();
-  const entries = await readdir(root, { withFileTypes: true }).catch(() => []);
-  for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
-    const dir = path.join(root, entry.name);
-    const credentialPath = path.join(dir, '.credentials.json');
-    if (!(await pathExists(credentialPath))) continue;
-    try {
-      const credential = JSON.parse(await readFile(credentialPath, 'utf8'));
-      // The subscription blob is present only on a Claude.ai login; an apiKeyHelper home
-      // has no claudeAiOauth. Read the key names, never print the token.
-      if (credential.claudeAiOauth) return dir;
-    } catch {
-      // A malformed credential file is not a candidate.
-    }
-  }
-  throw new Error(
-    'No isolated Claude Pro home found. Open Lumen and sign in to Claude Code, or set LUMEN_BENCH_CLAUDE_HOME.',
-  );
+  return benchHome('claude');
 }
 
 export async function prepareClaudeHome(campaign) {
-  const source = await findProHome();
-  const target = path.join(campaignResults(campaign), 'homes', 'claude-native');
+  // The bench home is used in place: a copy of an OAuth credential would rotate its refresh
+  // token and revoke the original.
+  const home = await findProHome();
+  await removeLegacyCopies(campaignResults(campaign));
   const user = path.join(campaignResults(campaign), 'homes', 'claude-user');
   await mkdir(user, { recursive: true });
-  // Only the subscription credential: no settings.json (which could route elsewhere), no
-  // .claude.json (account/profile PII), no plugins, skills, projects or sessions.
-  await copyTree(source, target, {
-    filter: (from) => {
-      const name = path.basename(from);
-      return name === '.credentials.json' || from === source;
-    },
-  });
-  const status = await authStatus(target);
+  const status = await authStatus(home);
   if (status?.authMethod !== 'claude.ai') {
     throw new Error(
-      `The copied Claude home is not on the Claude subscription (auth=${status?.authMethod ?? 'unknown'}); refusing to run.`,
+      `The Claude bench home is not on the Claude subscription (auth=${status?.authMethod ?? 'unknown'}); refusing to run.`,
     );
   }
-  await writeFile(
-    path.join(target, 'lumen-bench-home.json'),
-    `${JSON.stringify({ provider: 'claude', authMethod: status.authMethod, planTier: status.planTier ?? null, sourceAccount: path.basename(source) }, null, 2)}\n`,
-    'utf8',
-  );
-  return { home: target, user, status };
+  return { home, user, status };
 }
 
 export function parseClaude(lines) {
@@ -175,8 +140,4 @@ export async function runNative({ campaign, task, worktree, model, effort, logDi
     stdout: r.stdout,
     home,
   };
-}
-
-export async function readHomeMarker(campaign) {
-  return readFile(path.join(campaignResults(campaign), 'homes', 'claude-native', 'lumen-bench-home.json'), 'utf8').catch(() => null);
 }

@@ -266,7 +266,9 @@ async fn watch(
         f.stdin = None;
         f.cancel = None;
     });
-    // The CLI's own status is the only proof of a sign-in; its exit code alone is not.
+    // The CLI's own status is the only proof of a sign-in; its exit code alone is not. A check
+    // abandoned earlier may still hold the account: wait for it instead of reporting a failure.
+    crate::login_check::settle(&a.id).await;
     let checked = crate::signed_in(&core, &a).await;
     let signed_in = checked.as_ref().is_ok_and(|&ok| ok);
     core.catalogs.lock().map(|mut c| c.remove(&id)).ok();
