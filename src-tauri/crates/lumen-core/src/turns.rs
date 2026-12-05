@@ -247,36 +247,17 @@ pub(crate) async fn submit(
                 }
                 continue;
             }
-            let mut command = match providers::command(&a.provider) {
-                Ok(command) => command,
-                Err(_) => continue,
-            };
-            providers::isolate(&mut command, &a.provider, &config_dir(&core, a));
-            command.kill_on_drop(true);
-            match a.provider {
-                Provider::Claude => {
-                    command.args(["auth", "status"]);
-                }
-                Provider::Gpt => {
-                    command.args(["login", "status"]);
-                }
-                _ => unreachable!(),
-            }
-            let provider = a.provider.clone();
-            let id = a.id.clone();
+            let root = core.root.clone();
+            let account = a.clone();
             checks.spawn(async move {
-                let output =
-                    tokio::time::timeout(std::time::Duration::from_secs(5), command.output())
-                        .await
-                        .ok()?
-                        .ok()?;
-                let out = confirmed_logout(
-                    &provider,
-                    output.status.success(),
-                    &output.stdout,
-                    &output.stderr,
-                );
-                Some((id, out))
+                let signed_in = crate::login_check::cli_status(
+                    &root,
+                    &account,
+                    std::time::Duration::from_secs(5),
+                )
+                .await
+                .ok()?;
+                Some((account.id, !signed_in))
             });
         }
         while let Some(result) = checks.join_next().await {
@@ -1006,21 +987,6 @@ async fn balance_model_account(
         }
     }
     selected
-}
-
-fn confirmed_logout(provider: &Provider, success: bool, stdout: &[u8], stderr: &[u8]) -> bool {
-    if success {
-        return false;
-    }
-    match provider {
-        Provider::Claude => serde_json::from_slice::<serde_json::Value>(stdout)
-            .ok()
-            .is_some_and(|v| v["loggedIn"] == false && v["authMethod"] == "none"),
-        Provider::Gpt => [stdout, stderr]
-            .iter()
-            .any(|s| std::str::from_utf8(s).is_ok_and(|s| s.trim() == "Not logged in")),
-        _ => false,
-    }
 }
 
 /// No Claude or ChatGPT account could run a turn right now: none configured, in cooldown, or
@@ -4211,46 +4177,6 @@ mod resume_tests {
             text: r#"{"kind":"question"}"#.into(),
         });
         assert!(progress.advanced);
-    }
-
-    #[test]
-    fn logout_requires_unambiguous_provider_evidence() {
-        assert!(confirmed_logout(
-            &Provider::Claude,
-            false,
-            br#"{"loggedIn":false,"authMethod":"none"}"#,
-            b""
-        ));
-        assert!(confirmed_logout(
-            &Provider::Gpt,
-            false,
-            b"",
-            b"Not logged in\n"
-        ));
-        assert!(!confirmed_logout(
-            &Provider::Claude,
-            false,
-            b"network error",
-            b""
-        ));
-        assert!(!confirmed_logout(
-            &Provider::Claude,
-            false,
-            br#"{"loggedIn":false}"#,
-            b""
-        ));
-        assert!(!confirmed_logout(
-            &Provider::Gpt,
-            false,
-            b"",
-            b"Not logged in: network error"
-        ));
-        assert!(!confirmed_logout(
-            &Provider::Gpt,
-            true,
-            b"Not logged in",
-            b""
-        ));
     }
 
     #[test]

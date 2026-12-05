@@ -413,6 +413,8 @@ export const it: Catalog = {
     check: 'Verifica',
     connected: 'Collegato',
     notConnected: 'Accesso non effettuato',
+    unverified: 'Verifica non riuscita',
+    unverifiedHelp: 'L’app non ha risposto al controllo dell’accesso. Di solito è la rete o un’app occupata, non una disconnessione. Premi Verifica per riprovare, o rifai l’accesso se continua a non riuscire.',
     checking: 'Verifica…',
     resting: (time) => `In pausa fino alle ${time}`,
     usage: 'Utilizzo',
