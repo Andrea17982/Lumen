@@ -1,8 +1,9 @@
 // Native Codex arm. Codex is paused on quota at the time of writing; the runner
 // exists so the cells can resume from state without new code.
-import { mkdir, readdir, writeFile } from 'node:fs/promises';
+import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
-import { baseEnv, copyTree, pathExists, runCommand } from '../lib/exec.mjs';
+import { baseEnv, runCommand } from '../lib/exec.mjs';
+import { benchHome, removeLegacyCopies } from '../lib/homes.mjs';
 import { campaignResults } from '../lib/state.mjs';
 
 function command() {
@@ -13,39 +14,17 @@ function cleanEnv(extra = {}) {
   return baseEnv(extra);
 }
 
-async function accountsRoot() {
-  const appData = process.env.APPDATA;
-  if (!appData) throw new Error('APPDATA is unavailable; cannot locate Lumen accounts');
-  return path.join(appData, 'io.github.andrea17982.lumen', 'accounts');
-}
-
 export async function findCodexHome() {
-  const explicit = process.env.LUMEN_BENCH_CODEX_HOME;
-  if (explicit) return explicit;
-  const root = await accountsRoot();
-  const entries = await readdir(root, { withFileTypes: true }).catch(() => []);
-  for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
-    const dir = path.join(root, entry.name);
-    if (await pathExists(path.join(dir, 'auth.json'))) return dir;
-  }
-  throw new Error('No isolated Codex home found. Sign in to Codex in Lumen first.');
+  return benchHome('codex');
 }
 
 export async function prepareCodexHome(campaign) {
-  const source = await findCodexHome();
-  const target = path.join(campaignResults(campaign), 'homes', 'codex-native');
+  // Used in place: Codex rotates its refresh token, so a copy would revoke the original.
+  const home = await findCodexHome();
+  await removeLegacyCopies(campaignResults(campaign));
   const user = path.join(campaignResults(campaign), 'homes', 'codex-user');
   await mkdir(user, { recursive: true });
-  await copyTree(source, target, {
-    filter: (from) => from === source || path.basename(from) === 'auth.json',
-  });
-  await writeFile(
-    path.join(target, 'lumen-bench-home.json'),
-    `${JSON.stringify({ provider: 'codex', sourceAccount: path.basename(source) }, null, 2)}\n`,
-    'utf8',
-  );
-  return { home: target, user };
+  return { home, user };
 }
 
 export function parseCodex(text) {

@@ -413,6 +413,8 @@ export const en = {
     check: 'Check',
     connected: 'Connected',
     notConnected: 'Not signed in',
+    unverified: 'Could not check',
+    unverifiedHelp: 'The app did not answer the sign-in check. This is usually the network or a busy app, not a sign-out. Press Check to try again, or sign in again if it keeps failing.',
     checking: 'Checking…',
     resting: (time: string) => `Resting until ${time}`,
     usage: 'Usage',

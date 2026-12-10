@@ -1,12 +1,13 @@
 // Lumen arm: a daemon started on a copy of the owner's data dir. The live data
 // dir is never opened. Each provider/arm pair keeps its own copy so sessions,
 // quota and repoContext flags cannot leak between cells.
-import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync, backup } from 'node:sqlite';
 import { daemonClient, sleep } from '../../../daemon-harness.mjs';
 import { copyTree, pathExists, runCommand } from '../lib/exec.mjs';
 import { campaignResults } from '../lib/state.mjs';
+import { benchHome, rotatesCredentials } from '../lib/homes.mjs';
 
 function sourceRoot() {
   const appData = process.env.APPDATA;
@@ -20,16 +21,37 @@ async function copyFile(source, target) {
   await copyTree(source, target);
 }
 
-async function copyAuthFiles(sourceAccount, targetAccount) {
-  await mkdir(targetAccount, { recursive: true });
-  for (const name of ['.credentials.json', '.claude.json', 'auth.json']) {
-    await copyFile(path.join(sourceAccount, name), path.join(targetAccount, name));
+async function linkAccount(sourceAccount, targetAccount, provider) {
+  await mkdir(path.dirname(targetAccount), { recursive: true });
+  if (rotatesCredentials(provider)) {
+    // Never a copy: the junction makes the cell use the bench sign-in in place, so a renewal
+    // rotates only the bench token. Claude Code writes no session transcript through a
+    // junction, so --resume follow-ups start a new session in these cells.
+    await rm(targetAccount, { force: true, recursive: true });
+    await symlink(await benchHome(provider), targetAccount, 'junction');
+    return;
   }
+  // Antigravity keeps its token in the OS keychain: its folder holds no credential.
   const gemini = path.join(sourceAccount, '.gemini');
   if (await pathExists(gemini)) {
     await copyTree(gemini, path.join(targetAccount, '.gemini'), {
       filter: (from) => !/conversation_summaries\.db(?:-wal|-shm)?$|cli\.log$/.test(from),
     });
+  }
+}
+
+// A data dir made before bench homes may hold copied OAuth credentials: it is rebuilt
+// unless its account folder is the junction to the current bench home.
+async function linkedInPlace(target, current, provider) {
+  if (!current.accountId) return false;
+  if (!rotatesCredentials(provider)) return true;
+  const folder = path.join(target, 'accounts', current.accountId);
+  try {
+    if (!(await lstat(folder)).isSymbolicLink()) return false;
+    const [linked, home] = await Promise.all([realpath(folder), realpath(await benchHome(provider))]);
+    return linked.toLowerCase() === home.toLowerCase();
+  } catch {
+    return false;
   }
 }
 
@@ -39,7 +61,9 @@ export async function prepareDataDir({ campaign, provider, arm, repoContext }) {
   const marker = path.join(target, 'lumen-bench-data.json');
   if (await pathExists(marker)) {
     const current = JSON.parse(await readFile(marker, 'utf8'));
-    if (current.repoContext === repoContext && current.provider === provider) return target;
+    if (current.repoContext === repoContext && current.provider === provider && (await linkedInPlace(target, current, provider))) {
+      return target;
+    }
   }
   await rm(target, { force: true, recursive: true });
   await mkdir(target, { recursive: true });
@@ -69,17 +93,16 @@ export async function prepareDataDir({ campaign, provider, arm, repoContext }) {
     throw new Error(`Cannot read the copied account table: ${error.message ?? error}`);
   }
   if (!allowed.length) throw new Error(`No ${providerId} account in the copied Lumen data dir`);
-  for (const entry of accounts) {
-    if (entry.isDirectory() && allowed.includes(entry.name)) {
-      await copyAuthFiles(
-        path.join(source, 'accounts', entry.name),
-        path.join(target, 'accounts', entry.name),
-      );
-    }
-  }
+  // One account per cell: the first of the provider that has a folder.
+  const accountId = accounts.find((entry) => entry.isDirectory() && allowed.includes(entry.name))?.name ?? allowed[0];
+  await linkAccount(
+    path.join(source, 'accounts', accountId),
+    path.join(target, 'accounts', accountId),
+    provider,
+  );
   await writeFile(
     marker,
-    `${JSON.stringify({ campaign, provider, arm, repoContext, copiedAt: new Date().toISOString() }, null, 2)}\n`,
+    `${JSON.stringify({ campaign, provider, arm, repoContext, accountId, copiedAt: new Date().toISOString() }, null, 2)}\n`,
     'utf8',
   );
   return target;
@@ -191,24 +214,10 @@ export async function runLumen({
     result.daemonBuild = client.build;
     const accounts = await call('list_accounts');
     const wanted = provider === 'codex' ? 'gpt' : provider;
-    let account = accounts.find((a) => a.provider === wanted);
-    if (wanted === 'claude') {
-      // A database can keep several Claude slots, including a signed-out one.
-      // The benchmark must use the slot whose copied OAuth token is still valid.
-      for (const candidate of accounts.filter((a) => a.provider === 'claude')) {
-        const credential = path.join(data, 'accounts', candidate.id, '.credentials.json');
-        try {
-          const value = JSON.parse(await readFile(credential, 'utf8'));
-          if (
-            value.claudeAiOauth &&
-            Number(value.claudeAiOauth.expiresAt) > Date.now()
-          ) {
-            account = candidate;
-            break;
-          }
-        } catch {}
-      }
-    }
+    // The cell uses the one account linked to the bench sign-in.
+    const linked = JSON.parse(await readFile(path.join(data, 'lumen-bench-data.json'), 'utf8')).accountId;
+    // Never another account of the provider: only the linked one uses the bench sign-in.
+    const account = accounts.find((a) => a.id === linked && a.provider === wanted);
     if (!account) throw new Error(`No ${wanted} account in the copied Lumen data dir`);
     const readQuota = async () => {
       const rows = await call('get_usage', {}, 15_000).catch(() => []);

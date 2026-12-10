@@ -415,6 +415,51 @@ pub fn shell(cmd: &str, cwd: &Path) -> tokio::process::Command {
     c
 }
 
+/// How long a short official-CLI call may keep running after its caller stopped waiting.
+pub const LINGER: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// The output of a short official-CLI call (status, classifier, quota), or None after `wait`.
+///
+/// On timeout the call is abandoned, not killed: the CLI may be rotating the account's OAuth
+/// token, and killing it between the provider's answer and the write of the new token leaves
+/// only a revoked one, so the user is signed out. The process is killed only after `linger`.
+/// The last resort stops the whole tree (an npm `.cmd` shim has the real CLI as a grandchild);
+/// `child` must also be spawned with `kill_on_drop(true)`.
+///
+/// `finished` runs when the call really ends, whether or not the caller still waits: with the
+/// output, or None when it failed or was killed after `linger`. Whatever it owns (an in-flight
+/// marker, for example) lives until then.
+pub async fn output_unkilled(
+    child: tokio::process::Child,
+    wait: std::time::Duration,
+    linger: std::time::Duration,
+    finished: impl FnOnce(Option<&std::process::Output>) + Send + 'static,
+) -> Option<std::process::Output> {
+    #[cfg(windows)]
+    let pid = child.id();
+    let running = tokio::spawn(async move {
+        // Boxed so it can be dropped (killing the direct child) before `finished` runs.
+        let mut output = Box::pin(child.wait_with_output());
+        let out = tokio::select! {
+            out = &mut output => out.ok(),
+            _ = tokio::time::sleep(linger) => {
+                // The tree first, while the direct child (often a `.cmd` shim) still exists:
+                // dropping `output` kills only that child.
+                #[cfg(windows)]
+                if let Some(pid) = pid {
+                    taskkill(pid).await;
+                }
+                None
+            }
+        };
+        drop(output);
+        finished(out.as_ref());
+        out
+    });
+    // Dropping the handle detaches the task: the child keeps running until it ends or `linger`.
+    tokio::time::timeout(wait, running).await.ok()?.ok()?
+}
+
 /// Force-stops a process and its children (Windows `taskkill /T /F`).
 #[cfg(windows)]
 pub async fn taskkill(pid: u32) {
@@ -422,6 +467,135 @@ pub async fn taskkill(pid: u32) {
         .args(["/PID", &pid.to_string(), "/T", "/F"])
         .output()
         .await;
+}
+
+#[cfg(test)]
+mod unkilled_tests {
+    use super::{output_unkilled, shell};
+    use std::time::Duration;
+
+    /// Writes `marker` after about `seconds`.
+    fn slow_writer(dir: &std::path::Path, seconds: u32) -> tokio::process::Command {
+        #[cfg(windows)]
+        let script = format!(
+            "ping -n {} 127.0.0.1 > NUL && echo done> marker",
+            seconds + 1
+        );
+        #[cfg(not(windows))]
+        let script = format!("sleep {seconds} && echo done > marker");
+        let mut c = shell(&script, dir);
+        c.stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true);
+        c
+    }
+
+    #[tokio::test]
+    async fn an_abandoned_call_still_finishes_its_write() {
+        let dir = crate::test_support::TempDir::new("lumen-unkilled");
+        let child = slow_writer(&dir, 2).spawn().unwrap();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let out = output_unkilled(
+            child,
+            Duration::from_millis(200),
+            Duration::from_secs(30),
+            move |out| {
+                let _ = tx.send(out.is_some_and(|o| o.status.success()));
+            },
+        )
+        .await;
+        assert!(out.is_none(), "the caller stops waiting");
+        assert!(
+            rx.await.unwrap(),
+            "the late result still reaches `finished`"
+        );
+        let marker = dir.join("marker");
+        for _ in 0..100 {
+            if marker.exists() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert!(marker.exists(), "the process was not killed");
+    }
+
+    #[tokio::test]
+    async fn a_call_past_its_linger_is_killed() {
+        let dir = crate::test_support::TempDir::new("lumen-unkilled");
+        let child = slow_writer(&dir, 6).spawn().unwrap();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let out = output_unkilled(
+            child,
+            Duration::from_millis(100),
+            Duration::from_millis(300),
+            move |out| {
+                let _ = tx.send(out.is_none());
+            },
+        )
+        .await;
+        assert!(out.is_none());
+        assert!(rx.await.unwrap(), "a killed call reports no output");
+        // Six seconds leave the tree kill ample time on a loaded machine.
+        tokio::time::sleep(Duration::from_secs(9)).await;
+        assert!(!dir.join("marker").exists(), "the last resort kill applies");
+    }
+
+    /// An npm `.cmd` shim runs the real CLI as a grandchild: the last resort must stop it too.
+    #[cfg(windows)]
+    async fn grandchild_writes_marker(linger: Duration) -> bool {
+        let dir = crate::test_support::TempDir::new("lumen-unkilled-tree");
+        let mut c = super::command("cmd.exe");
+        c.args([
+            "/D",
+            "/C",
+            "powershell",
+            "-NoProfile",
+            "-Command",
+            "Start-Sleep -Seconds 3; Set-Content -Path marker -Value done",
+        ])
+        .current_dir(&*dir)
+        .stdout(std::process::Stdio::piped())
+        .kill_on_drop(true);
+        let out = output_unkilled(
+            c.spawn().unwrap(),
+            Duration::from_millis(100),
+            linger,
+            |_| {},
+        )
+        .await;
+        assert!(out.is_none());
+        tokio::time::sleep(Duration::from_secs(8)).await;
+        dir.join("marker").exists()
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn the_last_resort_stops_the_grandchild() {
+        assert!(
+            grandchild_writes_marker(Duration::from_secs(30)).await,
+            "the fixture's grandchild writes the marker when left alone"
+        );
+        assert!(
+            !grandchild_writes_marker(Duration::from_millis(500)).await,
+            "the grandchild survived the kill"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_quick_call_returns_its_output() {
+        let dir = crate::test_support::TempDir::new("lumen-unkilled");
+        let mut c = shell("echo ready", &dir);
+        c.stdout(std::process::Stdio::piped()).kill_on_drop(true);
+        let out = output_unkilled(
+            c.spawn().unwrap(),
+            Duration::from_secs(10),
+            Duration::from_secs(20),
+            |_| {},
+        )
+        .await
+        .unwrap();
+        assert!(String::from_utf8_lossy(&out.stdout).contains("ready"));
+    }
 }
 
 #[cfg(test)]

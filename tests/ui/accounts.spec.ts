@@ -3,7 +3,7 @@
 // write-only: it reaches the OS keychain and never the page or the store.
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
-import { readdir, readFile } from 'node:fs/promises';
+import { readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { startDaemon } from './daemon-fixture';
 
@@ -50,6 +50,8 @@ test('an unavailable emergency pin can be replaced with Auto', async ({ page }) 
   await open(page);
   await add(page, 'OpenCode');
   const card = settings(page).getByRole('listitem', { name: 'OpenCode, OpenCode' });
+  // `opencode auth list` names a saved sign-in: connected without asking the model catalogue.
+  await expect(card.getByText('Connected')).toBeVisible();
   await expect(card.getByRole('alert')).toContainText('selected emergency model is unavailable');
   await card.getByRole('button', { name: /Emergency model/ }).click();
   await page.getByRole('option', { name: 'Auto', exact: true }).click();
@@ -163,5 +165,24 @@ test('the Claude models question is asked once, even when it is closed', async (
   const card = settings(page).getByRole('listitem', { name: 'Asked once, Claude Code' });
   await expect(card.getByText('Connected')).toBeVisible();
   await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  await daemon.client.call('remove_account', { id: account.id });
+});
+
+test('a failed sign-in check reads as "Could not check", never as signed out', async ({ page }) => {
+  const account = (await daemon.client.call('add_account', { name: 'Flaky', provider: 'claude' })) as { id: string };
+  const flag = path.join(daemon.data, 'accounts', account.id, 'status-error-fixture');
+  await writeFile(flag, '');
+  await open(page);
+  const card = settings(page).getByRole('listitem', { name: 'Flaky, Claude Code' });
+  await expect(card.getByText('Could not check')).toBeVisible();
+  await expect(card).not.toContainText('Not signed in');
+  await expect(card).toContainText('Claude Code did not confirm the sign-in');
+  await expect(card.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
+  await rm(flag);
+  await card.getByRole('button', { name: 'Check' }).click();
+  await expect(card.getByText('Connected')).toBeVisible();
+  await expect(card).not.toContainText('Could not check');
+  // The first confirmed sign-in asks for the plan's models once.
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Cancel' }).click().catch(() => {});
   await daemon.client.call('remove_account', { id: account.id });
 });
