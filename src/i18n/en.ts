@@ -416,6 +416,7 @@ export const en = {
     unverified: 'Could not check',
     signedInUntil: (date: string) => `Signed in until ${date}`,
     signInEnding: (date: string) => `The sign-in ends on ${date}. Sign in again to renew it for a year.`,
+    signInEnded: 'The one-year sign-in has ended. Sign in again to renew it.',
     longSignInHint: 'Sign in again once from Lumen to stay signed in for a year.',
     unverifiedHelp: 'The app did not answer the sign-in check. This is usually the network or a busy app, not a sign-out. Press Check to try again, or sign in again if it keeps failing.',
     checking: 'Checking…',

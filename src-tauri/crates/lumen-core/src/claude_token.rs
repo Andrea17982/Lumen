@@ -57,7 +57,16 @@ struct Marker {
     expires_at: i64,
 }
 
-/// Stores the token in the keychain and the dates in the account folder.
+/// Overwrites a string that held the token before freeing it (best effort: earlier copies made
+/// while reading the CLI's output are not reachable).
+pub(crate) fn wipe(text: String) {
+    let mut bytes = text.into_bytes();
+    bytes.fill(0);
+    std::hint::black_box(&bytes);
+}
+
+/// Stores the token in the keychain and the dates in the account folder; neither is left
+/// without the other.
 pub(crate) fn save(dir: &Path, token: &str) -> Result<i64, String> {
     let id = id_of(dir).ok_or("Invalid Claude account folder")?;
     entry(id)?
@@ -68,13 +77,21 @@ pub(crate) fn save(dir: &Path, token: &str) -> Result<i64, String> {
         created_at: now,
         expires_at: now + LIFETIME_MS,
     };
-    let text = serde_json::to_string(&marker).map_err(|e| e.to_string())?;
-    std::fs::write(dir.join(MARKER), text).map_err(|e| e.to_string())?;
+    let written = serde_json::to_string(&marker)
+        .map_err(|e| e.to_string())
+        .and_then(|text| std::fs::write(dir.join(MARKER), text).map_err(|e| e.to_string()));
+    if let Err(e) = written {
+        let _ = entry(id).map(|e| e.delete_credential());
+        return Err(format!("Cannot save the Claude sign-in: {e}"));
+    }
     Ok(marker.expires_at)
 }
 
 /// When the long sign-in of the account folder ends, if it has one.
 pub(crate) fn expires(dir: &Path) -> Option<i64> {
+    if dir.as_os_str().is_empty() {
+        return None;
+    }
     let text = std::fs::read_to_string(dir.join(MARKER)).ok()?;
     serde_json::from_str::<Marker>(&text)
         .ok()
@@ -89,15 +106,21 @@ pub(crate) fn token_for(dir: &Path) -> Option<String> {
 }
 
 /// Removes the token and its dates (account removed, or replaced by a new sign-in).
+/// The keychain entry goes first, so a failure never leaves a token without its marker. An
+/// account that never had a long sign-in does not need the keychain at all.
 pub(crate) fn forget(dir: &Path) -> Result<(), String> {
-    let _ = std::fs::remove_file(dir.join(MARKER));
-    let Some(id) = id_of(dir) else {
-        return Ok(());
-    };
-    match entry(id)?.delete_credential() {
-        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-        Err(_) => Err("Cannot remove the Claude sign-in from the OS keychain".into()),
+    let had = expires(dir).is_some();
+    if let Some(id) = id_of(dir) {
+        let removed = entry(id).and_then(|e| match e.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(_) => Err("Cannot remove the Claude sign-in from the OS keychain".into()),
+        });
+        if had {
+            removed?;
+        }
     }
+    let _ = std::fs::remove_file(dir.join(MARKER));
+    Ok(())
 }
 
 #[cfg(test)]

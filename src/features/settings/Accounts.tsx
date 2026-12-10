@@ -161,9 +161,11 @@ function AccountCard({ account, signInNow, usage, health, contract, onError, ope
     setChecking(true);
     try {
       await askStatus();
-      // A sign-in may have changed how long the account stays signed in.
-      if (cliAgent) await sync.call<CliInfo>('account_cli', { id: account.id }).then(setCli, () => {});
-      if (!api && account.provider !== 'ollama') await sync.call('refresh_usage', { id: account.id }).catch(() => {});
+      await Promise.all([
+        // A sign-in may have changed the CLI's version or how long the account stays signed in.
+        cliAgent ? sync.call<CliInfo>('account_cli', { id: account.id }).then(setCli, () => {}) : null,
+        !api && account.provider !== 'ollama' ? sync.call('refresh_usage', { id: account.id }).catch(() => {}) : null,
+      ]);
       await sync.loadAccounts();
     } catch (e) {
       onError(String(e));
@@ -281,17 +283,7 @@ function AccountCard({ account, signInNow, usage, health, contract, onError, ope
         </p>
       )}
       {resting && <p className={s.quiet}>{t.accounts.resting(formatTime(locale, resting))}</p>}
-      {account.provider === 'claude' && status === true && cli && (
-        cli.signedInUntil ? (
-          cli.signedInUntil - Date.now() < SIGN_IN_NOTICE ? (
-            <p className={s.help}>{t.accounts.signInEnding(formatDate(locale, cli.signedInUntil))}</p>
-          ) : (
-            <p className={s.quiet}>{t.accounts.signedInUntil(formatDate(locale, cli.signedInUntil))}</p>
-          )
-        ) : (
-          <p className={s.help}>{t.accounts.longSignInHint}</p>
-        )
-      )}
+      {account.provider === 'claude' && status === true && cli && <ClaudeSignInTerm until={cli.signedInUntil ?? null} />}
       {!api && account.provider !== 'ollama' && <Quota usage={usage} />}
       {account.provider === 'opencode' && <EmergencyModel account={account} onError={onError} />}
       {account.provider === 'ollama' && <OllamaState />}
@@ -413,6 +405,17 @@ function ClaudeModelDialog({ request, onClose }: { request: ClaudeModelsRequest;
 }
 
 const TERMINAL_WAIT = 10 * 60_000;
+
+/** How long Claude Code stays signed in: Lumen's one-year sign-in, or a quiet hint to make one. */
+function ClaudeSignInTerm({ until }: { until: number | null }) {
+  const t = useT();
+  const locale = useLocale();
+  if (until === null) return <p className={s.quiet}>{t.accounts.longSignInHint}</p>;
+  const remaining = until - Date.now();
+  if (remaining <= 0) return <p className={s.help}>{t.accounts.signInEnded}</p>;
+  if (remaining < SIGN_IN_NOTICE) return <p className={s.help}>{t.accounts.signInEnding(formatDate(locale, until))}</p>;
+  return <p className={s.quiet}>{t.accounts.signedInUntil(formatDate(locale, until))}</p>;
+}
 /** Polls in a row with no answer or no flow before the sign-in counts as lost. */
 const LOST_AFTER = 5;
 

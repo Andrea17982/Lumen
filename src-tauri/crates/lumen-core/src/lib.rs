@@ -733,6 +733,10 @@ fn login_account(core: crate::CoreRef<'_>, id: String) -> Result<PathBuf, String
     if a.provider.is_api() {
         return Err("Use API settings to save a key in the OS keychain".into());
     }
+    // A terminal sign-in replaces the one-year one: the token would otherwise keep overriding it.
+    if a.provider == Provider::Claude {
+        crate::claude_token::forget(&config_dir(&core, &a))?;
+    }
     let exe = providers::executable(&a.provider)?;
     let dir = config_dir(&core, &a);
     #[cfg(windows)]

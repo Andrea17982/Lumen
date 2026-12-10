@@ -107,7 +107,7 @@ fn reason(output: &str) -> Option<String> {
         .find(|l| {
             !l.is_empty()
                 && !l.ends_with('>')
-                && !["http", "code=", "state=", "token"]
+                && !["http", "code=", "state=", "token", "sk-ant-"]
                     .iter()
                     .any(|secret| l.to_ascii_lowercase().contains(secret))
         })
@@ -269,14 +269,27 @@ async fn watch(
         f.cancel = None;
     });
     // Claude Code printed its one-year token: into the keychain, out of everything Lumen keeps.
+    // Whatever the outcome: a CLI that printed its token and then failed must not hand it to
+    // the failure reason the UI shows.
     let mut saved = None;
-    if a.provider == Provider::Claude && outcome == Some(true) {
-        let dir = config_dir(&core, &a);
-        saved = Some(match crate::claude_token::extract(&output) {
-            Some(token) => crate::claude_token::save(&dir, &token).map(|_| ()),
-            None => Err("Claude Code did not print its long-lived sign-in. Try again.".into()),
-        });
-        output.clear();
+    if a.provider == Provider::Claude {
+        let token = crate::claude_token::extract(&output);
+        if output.contains("sk-ant-") {
+            crate::claude_token::wipe(std::mem::take(&mut output));
+        }
+        if outcome == Some(true) {
+            let dir = config_dir(&core, &a);
+            saved = Some(match token {
+                Some(token) => {
+                    let result = crate::claude_token::save(&dir, &token).map(|_| ());
+                    crate::claude_token::wipe(token);
+                    result
+                }
+                None => Err("Claude Code did not print its long-lived sign-in. Try again.".into()),
+            });
+        } else if let Some(token) = token {
+            crate::claude_token::wipe(token);
+        }
     }
     if let Some(Err(e)) = saved {
         core.sign_ins.update(&id, |f| {
@@ -367,6 +380,18 @@ pub fn login_cancel(core: crate::CoreRef<'_>, id: String) -> Result<(), String> 
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_failure_reason_never_carries_a_claude_token() {
+        let out = "Your OAuth token (valid for 1 year):
+
+sk-ant-oat01-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789AbCdEfGhIjKl
+
+Store this token securely.
+";
+        assert!(reason(out).is_none_or(|r| !r.contains("sk-ant-")));
+    }
+
     use super::*;
 
     #[test]
