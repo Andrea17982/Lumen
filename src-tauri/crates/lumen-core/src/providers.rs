@@ -69,6 +69,13 @@ pub fn isolate(c: &mut Command, p: &Provider, dir: &Path) {
     ] {
         c.env_remove(key);
     }
+    // The account's own one-year sign-in, when Lumen made one (`claude setup-token`). It never
+    // rotates, so nothing that copies or interrupts Claude Code can revoke it.
+    if *p == Provider::Claude {
+        if let Some(token) = crate::claude_token::token_for(dir) {
+            c.env(crate::claude_token::ENV, token);
+        }
+    }
 }
 pub async fn terminate(child: &mut tokio::process::Child) {
     if let Some(pid) = child.id() {

@@ -43,6 +43,7 @@ pub async fn serve_shared_stdio(data: PathBuf, workspace: PathBuf, id: &str) -> 
 }
 mod autonomy;
 mod classify;
+mod claude_token;
 mod code_mcp;
 mod code_mode;
 #[cfg(test)]
@@ -592,6 +593,9 @@ fn remove_account(core: crate::CoreRef<'_>, id: String) -> Result<(), String> {
     if a.provider.is_api() {
         crate::api::forget_key(&a.id)?;
     }
+    if a.provider == Provider::Claude {
+        crate::claude_token::forget(&dir)?;
+    }
     // Only UUID-owned directories under the application data root can be removed.
     uuid::Uuid::parse_str(&a.id).map_err(|_| "Invalid account ID")?;
     if dir.exists() {
@@ -651,12 +655,19 @@ pub(crate) struct CliInfo {
     pub version: Option<String>,
     /// Lumen can sign in without a terminal.
     pub in_app_sign_in: bool,
+    /// Claude Code: when the account's one-year sign-in ends (ms), if Lumen made one.
+    pub signed_in_until: Option<i64>,
 }
 
 /// The official app behind an account: whether it is installed and which version answers.
 #[crate::command]
 async fn account_cli(core: crate::CoreRef<'_>, id: String) -> Result<CliInfo, String> {
-    Ok(cli_info(&account(&core, &id)?).await)
+    let a = account(&core, &id)?;
+    let mut info = cli_info(&a).await;
+    if a.provider == Provider::Claude {
+        info.signed_in_until = crate::claude_token::active_until(&config_dir(&core, &a));
+    }
+    Ok(info)
 }
 
 pub(crate) async fn cli_info(a: &Account) -> CliInfo {
@@ -670,6 +681,7 @@ async fn provider_cli(provider: &Provider) -> CliInfo {
             installed: true,
             version: None,
             in_app_sign_in,
+            signed_in_until: None,
         };
     }
     let Ok(mut c) = providers::command(provider) else {
@@ -677,6 +689,7 @@ async fn provider_cli(provider: &Provider) -> CliInfo {
             installed: false,
             version: None,
             in_app_sign_in,
+            signed_in_until: None,
         };
     };
     c.arg("--version").kill_on_drop(true);
@@ -690,6 +703,7 @@ async fn provider_cli(provider: &Provider) -> CliInfo {
         installed: true,
         version,
         in_app_sign_in,
+        signed_in_until: None,
     }
 }
 /// The version number in a CLI's `--version` line ("codex-cli 0.167.0", "opencode v2.3.0").

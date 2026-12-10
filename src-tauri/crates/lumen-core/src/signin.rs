@@ -1,7 +1,10 @@
 //! Sign-in without a terminal. Lumen runs the official CLI's own login command with no console
 //! window, shows the sign-in link it prints, and passes on the one-time code the user copies from
-//! the provider's page. The CLI does the OAuth and keeps the credentials: Lumen never reads,
-//! stores or logs them, and the code is written once to the CLI's input and dropped.
+//! the provider's page. The CLI does the OAuth. The code is written once to the CLI's input and
+//! dropped. Codex keeps its own credentials. For Claude Code Lumen runs `claude setup-token`,
+//! the official long-lived sign-in: the one-year token it prints goes straight to the OS
+//! keychain (`claude_token`), is overwritten in the buffers Lumen keeps (best effort), and is
+//! never logged or shown.
 //!
 //! Claude Code and Codex support this. OpenCode reads its key only from an interactive terminal,
 //! and Antigravity signs in through its own app, so they keep the terminal sign-in.
@@ -105,7 +108,7 @@ fn reason(output: &str) -> Option<String> {
         .find(|l| {
             !l.is_empty()
                 && !l.ends_with('>')
-                && !["http", "code=", "state=", "token"]
+                && !["http", "code=", "state=", "token", "sk-ant-"]
                     .iter()
                     .any(|secret| l.to_ascii_lowercase().contains(secret))
         })
@@ -124,7 +127,7 @@ pub async fn login_start(core: crate::CoreRef<'_>, id: String) -> Result<SignIn,
         c.env_remove(key);
     }
     match a.provider {
-        Provider::Claude => c.args(["auth", "login", "--claudeai"]),
+        Provider::Claude => c.arg("setup-token"),
         _ => c.arg("login"),
     };
     c.stdin(std::process::Stdio::piped())
@@ -266,6 +269,38 @@ async fn watch(
         f.stdin = None;
         f.cancel = None;
     });
+    // Claude Code printed its one-year token: into the keychain, out of everything Lumen keeps.
+    // Whatever the outcome: a CLI that printed its token and then failed must not hand it to
+    // the failure reason the UI shows.
+    let mut saved = None;
+    if a.provider == Provider::Claude {
+        let token = crate::claude_token::extract(&output);
+        if output.contains("sk-ant-") {
+            crate::claude_token::wipe(std::mem::take(&mut output));
+        }
+        if outcome == Some(true) {
+            let dir = config_dir(&core, &a);
+            saved = Some(match token {
+                Some(token) => {
+                    let result = crate::claude_token::save(&dir, &token).map(|_| ());
+                    crate::claude_token::wipe(token);
+                    result
+                }
+                None => Err("Claude Code did not print its long-lived sign-in. Try again.".into()),
+            });
+        } else if let Some(token) = token {
+            crate::claude_token::wipe(token);
+        }
+    }
+    if let Some(Err(e)) = saved {
+        core.sign_ins.update(&id, |f| {
+            f.url = None;
+            f.state.has_link = false;
+            f.state.phase = "failed".into();
+            f.state.message = Some(e);
+        });
+        return;
+    }
     // The CLI's own status is the only proof of a sign-in; its exit code alone is not. A check
     // abandoned earlier may still hold the account: wait for it instead of reporting a failure.
     crate::login_check::settle(&a.id).await;
@@ -346,6 +381,18 @@ pub fn login_cancel(core: crate::CoreRef<'_>, id: String) -> Result<(), String> 
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_failure_reason_never_carries_a_claude_token() {
+        let out = "Your OAuth token (valid for 1 year):
+
+sk-ant-oat01-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789AbCdEfGhIjKl
+
+Store this token securely.
+";
+        assert!(reason(out).is_none_or(|r| !r.contains("sk-ant-")));
+    }
+
     use super::*;
 
     #[test]

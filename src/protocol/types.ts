@@ -177,6 +177,8 @@ export interface CliInfo {
   installed: boolean;
   version: string | null;
   inAppSignIn: boolean;
+  /** Claude Code: when the account's one-year sign-in ends (ms), if Lumen made one. */
+  signedInUntil?: number | null;
 }
 
 export interface OnboardingState {

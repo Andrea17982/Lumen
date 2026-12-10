@@ -14,7 +14,12 @@ test.beforeAll(async ({ baseURL }) => {
   daemon = await startDaemon(new URL(baseURL!).origin);
   await daemon.client.call('add_account', { name: 'Claude fixture', provider: 'claude' });
 });
-test.afterAll(async () => daemon?.close());
+test.afterAll(async () => {
+  // Removing the account also removes its one-year sign-in from the OS keychain.
+  const accounts = (await daemon?.client.call('list_accounts').catch(() => [])) as { id: string }[];
+  for (const a of accounts ?? []) await daemon.client.call('remove_account', { id: a.id }).catch(() => {});
+  await daemon?.close();
+});
 
 const settings = (page: Page) => page.getByRole('region', { name: 'Settings' });
 async function openSettings(page: Page, section: string) {
@@ -31,13 +36,18 @@ async function accessible(page: Page) {
 test('an account signs in without a terminal and shows its CLI', async ({ page }) => {
   await openSettings(page, 'Accounts');
   const card = settings(page).getByRole('listitem', { name: /Claude fixture/ });
-  await page.getByRole('alertdialog', { name: 'Models included in Claude fixture' }).getByRole('button', { name: 'Save' }).click();
+  // The plan question opens once the account is connected. Opening the Accounts section can
+  // remount it and close the question first (closing counts as an answer), so answer it if shown.
+  const plans = page.getByRole('alertdialog', { name: 'Models included in Claude fixture' });
+  if (await plans.waitFor({ timeout: 5_000 }).then(() => true, () => false)) await plans.getByRole('button', { name: 'Save' }).click();
   await expect(card).toContainText('Claude Code');
   await card.getByRole('button', { name: 'More actions' }).click();
   await page.getByRole('menuitem', { name: 'Sign in again' }).click();
   // The offline CLI signs in at once; Lumen confirms it with the CLI's own status and closes the flow.
   await expect(card.getByRole('button', { name: 'Check' })).toBeVisible({ timeout: 20_000 });
   await expect(card).toContainText('Connected');
+  // Claude Code signs in with its one-year token: the card says until when.
+  await expect(card).toContainText(/Signed in until /);
   await accessible(page);
   await page.screenshot({ path: test.info().outputPath('accounts.png'), fullPage: true });
 });

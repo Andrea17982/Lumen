@@ -5,6 +5,7 @@ if "%~1"=="auth" if exist "%CLAUDE_CONFIG_DIR%\slow-status-fixture" ping -n 4 12
 if "%~1"=="auth" if exist "%CLAUDE_CONFIG_DIR%\status-error-fixture" (echo network error& exit /b 1)
 if "%~1"=="auth" if exist "%CLAUDE_CONFIG_DIR%\signed-out-fixture" (echo {"loggedIn":false,"authMethod":"none"}& exit /b 1)
 if "%~1"=="auth" exit /b 0
+if "%~1"=="setup-token" (echo Your OAuth token, valid for 1 year:& echo sk-ant-oat01-offlineFixtureToken0123456789abcdefghijklmnopqrstuvwxyz_-ABCDEFGHIJ& echo Store this token securely.& exit /b 0)
 if "%~1"=="--version" (echo claude 2.1.0 offline-fixture& exit /b 0)
 set LUMEN_FIXTURE_SESSION=
 set LUMEN_FIXTURE_RESUME=false

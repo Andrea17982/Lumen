@@ -1,6 +1,6 @@
 # Providers, permissions and integrations
 
-Lumen uses each provider only through its official interface. Subscription logins stay in each official CLI, and API keys stay in the OS keychain. Lumen never extracts tokens, implements provider OAuth or runs an inference proxy.
+Lumen uses each provider only through its official interface. Subscription logins stay in each official CLI, and API keys stay in the OS keychain. The one exception is Claude Code's official long-lived sign-in, described below. Lumen never extracts tokens from a CLI's files, implements provider OAuth or runs an inference proxy.
 
 ## Accounts
 
@@ -26,7 +26,8 @@ Lumen uses each provider only through its official interface. Subscription login
 
 ### Sign-in
 
-- **Claude Code and Codex sign in without a terminal.** Settings › Accounts runs the official `claude auth login` or `codex login` with no window. The CLI opens the provider's page in your browser, and Lumen shows **Open the page again** in case it did not. Codex completes by itself. Claude Code's page shows a code: paste it into Lumen, which passes it once to the CLI's input and keeps nothing. Lumen then checks the CLI's own status; only that counts as signed in. The sign-in stops after 10 minutes.
+- **Claude Code and Codex sign in without a terminal.** Settings › Accounts runs the official `claude setup-token` or `codex login` with no window. The CLI opens the provider's page in your browser, and Lumen shows **Open the page again** in case it did not. Codex completes by itself. Claude Code's page shows a code: paste it into Lumen, which passes it once to the CLI's input and keeps nothing. Lumen then checks the CLI's own status; only that counts as signed in. The sign-in stops after 10 minutes.
+- **Claude Code stays signed in for a year.** `claude setup-token` is Claude Code's official long-lived sign-in. It prints a token valid for one year, which Lumen saves in the OS keychain and gives only to that account's Claude Code (`CLAUDE_CODE_OAUTH_TOKEN`). Lumen never shows or logs it, and removing the account removes it. While it lasts, Lumen uses it even if that account also signs in from a terminal; **Sign in again** from Lumen replaces it. Like any sign-in Claude Code uses, it is visible to the commands Claude Code runs for you (its Bash tool, hooks, the MCP servers it starts), as the `.credentials.json` file of a normal sign-in is. Windows Credential Manager may roam it with a domain profile. Unlike the usual sign-in, this token is never renewed, so nothing can revoke it by renewing it in parallel. The account shows until when it is signed in, and reminds you two weeks before the end. An account signed in another way suggests signing in once from Lumen.
 - **OpenCode, Antigravity, Cursor and Droid keep the terminal sign-in.** OpenCode reads its key only from an interactive terminal. Antigravity uses the sign-in of the Antigravity app, so the same Google account serves every Antigravity slot. On Windows that sign-in is one entry in Credential Manager, shared with `agy` in your terminal: signing out or switching account there does the same in Lumen. While the terminal is open, Lumen checks every few seconds and shows the account as connected when the CLI reports it.
 - Each account shows its CLI version, whether it is signed in, its quota windows with when they reset, and when the quota was last reported. **Sign in again** is in the account's menu.
 - A sign-in check asks the CLI's own status command: `claude auth status`, `codex login status`, `agy models`, and `opencode auth list` (it names the saved sign-ins, never their keys, and needs no network). An account shows **Not signed in** only when the CLI says so, or, for OpenCode, when it lists no saved sign-in at all. When the check fails (no network, a busy or slow CLI), it shows **Could not check** instead. A check that runs too long is abandoned but not stopped for up to two minutes, because the CLI may be renewing its token at that moment. Auto's request classifier follows the same rule, and only one such call runs per account at a time, so two of them never renew the same token at once. When the check fails, the account card says why and keeps **Sign in** available. Each change of sign-in state is written to `logins.log` in Lumen's data folder, with the time the CLI last wrote its credential file. Lumen never reads that file's contents.
@@ -38,6 +39,8 @@ Manual login into a slot:
 CLAUDE_CONFIG_DIR='/path/to/lumen/accounts/<uuid>' claude auth login
 CODEX_HOME='/path/to/lumen/accounts/<uuid>' codex login
 ```
+
+A Claude Code login from the terminal renews itself like any CLI sign-in and counts only for an account without a one-year sign-in, which comes from Lumen's own **Sign in**.
 
 ## Permission profiles
 
