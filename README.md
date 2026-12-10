@@ -48,7 +48,7 @@ See the [development guide](docs/development.md) for prerequisites, builds and t
 
 ## Good to know
 
-Autopilot gives agents broad access to your machine and is not a sandbox. Lumen never touches your provider credentials: each CLI signs in on its own, and API keys go to the system keychain. [Validation](docs/validation.md) · [Security](SECURITY.md)
+Autopilot gives agents broad access to your machine and is not a sandbox. Each CLI signs in on its own; Lumen keeps only API keys and Claude Code's one-year sign-in, in the system keychain. [Validation](docs/validation.md) · [Security](SECURITY.md)
 
 ## How it's made
 

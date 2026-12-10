@@ -1,5 +1,5 @@
 {
-  "scope": "Dependencies added for Lumen 0.8 MCP HTTP and 0.9 official API/keychain adapters; original upstream notices, not a full-stack license audit.",
+  "scope": "Dependencies added for Lumen 0.8 MCP HTTP and 0.9 official API/keychain adapters, and the hidden sign-in terminal (portable-pty); original upstream notices, not a full-stack license audit.",
   "adaptations": [
     {
       "name": "T3 Code command receipts",
@@ -302,6 +302,20 @@
           "original": "LICENSE-MIT",
           "path": "openssl-probe-0.2.2/LICENSE-MIT.txt",
           "sha256": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397"
+        }
+      ]
+    },
+    {
+      "crate": "portable-pty",
+      "version": "0.9.0",
+      "license": "MIT",
+      "source": "https://crates.io/crates/portable-pty/0.9.0",
+      "archiveSha256": "b4a596a2b3d2752d94f51fac2d4a96737b8705dddd311a32b9af47211f08671e",
+      "files": [
+        {
+          "original": "LICENSE.md",
+          "path": "portable-pty-0.9.0/LICENSE.md.txt",
+          "sha256": "191c46fcf52061382b1c51a70311eb9081381cc158e5899f3739473a9432185b"
         }
       ]
     },

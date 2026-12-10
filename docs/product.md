@@ -8,7 +8,7 @@ On a new installation Lumen opens a guided setup. Every step can be skipped.
 
 1. **Welcome.**
 2. **Appearance.** Language, Ink or Satin, and light, dark or system theme. A live preview shows the result.
-3. **Agents.** Lumen finds the installed CLIs and shows each account as ready, not connected or missing. Claude Code and Codex sign in without a terminal; the other CLIs open their own sign-in.
+3. **Agents.** Lumen finds the installed CLIs and shows each account as ready, not connected or missing. Claude Code and Codex sign in without a terminal; the other CLIs open their own sign-in. Claude Code stays signed in for a year, and the account shows until when. A failed check reads as "Could not check", never as signed out. See [Providers](providers.md).
 4. **Project.** Choose the folder you want to work in.
 5. **Summary.** It lists what is ready and what is still missing. Auto stays the default.
 
