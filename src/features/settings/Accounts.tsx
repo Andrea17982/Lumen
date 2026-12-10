@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Badge, Button, ConfirmDialog, Menu, Select, Switch, TextField } from '../../design/components';
 import { useLocale, useT } from '../../i18n';
-import { formatPercent, formatRelative, formatTime, languageTag } from '../../i18n/format';
+import { formatDate, formatPercent, formatRelative, formatTime, languageTag } from '../../i18n/format';
 import type { Account, AccountUsage, CliInfo, ModelInfo, Provider, SignIn } from '../../protocol/types';
 import { useSyncClient, useSyncState } from '../../sync/react';
 import s from './Settings.module.css';
@@ -31,6 +31,8 @@ const isApi = (p: Provider) => p.endsWith('api');
 /** CLI agents that sign in through their official app; Ollama runs locally and APIs use a key. */
 const signsIn = (p: Provider) => !isApi(p) && p !== 'ollama';
 const ACTIVE = ['starting', 'browser', 'code', 'checking'];
+/** A one-year Claude sign-in is flagged this long before it ends. */
+const SIGN_IN_NOTICE = 14 * 24 * 60 * 60_000;
 const SHOWN_CAPABILITIES = ['nativeResume', 'askFirst', 'cancellation', 'inputImages', 'subagents', 'fallback', 'projectConfiguration'] as const;
 
 interface Health {
@@ -159,6 +161,8 @@ function AccountCard({ account, signInNow, usage, health, contract, onError, ope
     setChecking(true);
     try {
       await askStatus();
+      // A sign-in may have changed how long the account stays signed in.
+      if (cliAgent) await sync.call<CliInfo>('account_cli', { id: account.id }).then(setCli, () => {});
       if (!api && account.provider !== 'ollama') await sync.call('refresh_usage', { id: account.id }).catch(() => {});
       await sync.loadAccounts();
     } catch (e) {
@@ -277,6 +281,17 @@ function AccountCard({ account, signInNow, usage, health, contract, onError, ope
         </p>
       )}
       {resting && <p className={s.quiet}>{t.accounts.resting(formatTime(locale, resting))}</p>}
+      {account.provider === 'claude' && status === true && cli && (
+        cli.signedInUntil ? (
+          cli.signedInUntil - Date.now() < SIGN_IN_NOTICE ? (
+            <p className={s.help}>{t.accounts.signInEnding(formatDate(locale, cli.signedInUntil))}</p>
+          ) : (
+            <p className={s.quiet}>{t.accounts.signedInUntil(formatDate(locale, cli.signedInUntil))}</p>
+          )
+        ) : (
+          <p className={s.help}>{t.accounts.longSignInHint}</p>
+        )
+      )}
       {!api && account.provider !== 'ollama' && <Quota usage={usage} />}
       {account.provider === 'opencode' && <EmergencyModel account={account} onError={onError} />}
       {account.provider === 'ollama' && <OllamaState />}

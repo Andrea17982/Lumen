@@ -3,8 +3,6 @@
 //! the OS keychain and reaches only that account's Claude Code, as `CLAUDE_CODE_OAUTH_TOKEN`.
 //! Unlike the rotating sign-in in `.credentials.json`, it is never renewed, so no copy, crash or
 //! concurrent renewal can revoke it. The account folder keeps only the dates, never the token.
-// Not wired yet (sign-in, isolate, Settings): remove this once they use it.
-#![allow(dead_code)]
 use std::path::Path;
 
 const SERVICE: &str = "io.github.andrea17982.lumen.claude-token";

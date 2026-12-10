@@ -45,7 +45,7 @@ Run the relevant [development checks](docs/development.md#checks) from the repo 
 ## Rules
 
 - **Daemon is the source of truth.** Clients render state and send commands through `lumen-ipc`. They never own execution, approvals or protocol decisions.
-- **Official interfaces only.** No inference proxy, no token extraction, no provider OAuth. Authentication stays in each official CLI; API keys go in the OS keychain.
+- **Official interfaces only.** No inference proxy, no token extraction, no provider OAuth. Authentication stays in each official CLI; API keys go in the OS keychain. One exception, decided by the owner: the one-year token printed by the official `claude setup-token` goes to the OS keychain and only to that account's Claude Code (`claude_token.rs`).
 - **Never replay observed work.** After quota, Stop, crash or handoff, keep partial output and effects. If state is uncertain, stop or offer an explicit recovery.
 - **No fake success.** A build or test counts as passed only with a tool result or artifact. State verification that was not run.
 - **Declared capabilities.** Each adapter states what it supports. Never claim parity that the official interface does not provide.

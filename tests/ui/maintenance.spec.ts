@@ -14,7 +14,12 @@ test.beforeAll(async ({ baseURL }) => {
   daemon = await startDaemon(new URL(baseURL!).origin);
   await daemon.client.call('add_account', { name: 'Claude fixture', provider: 'claude' });
 });
-test.afterAll(async () => daemon?.close());
+test.afterAll(async () => {
+  // Removing the account also removes its one-year sign-in from the OS keychain.
+  const accounts = (await daemon?.client.call('list_accounts').catch(() => [])) as { id: string }[];
+  for (const a of accounts ?? []) await daemon.client.call('remove_account', { id: a.id }).catch(() => {});
+  await daemon?.close();
+});
 
 const settings = (page: Page) => page.getByRole('region', { name: 'Settings' });
 async function openSettings(page: Page, section: string) {
@@ -38,6 +43,8 @@ test('an account signs in without a terminal and shows its CLI', async ({ page }
   // The offline CLI signs in at once; Lumen confirms it with the CLI's own status and closes the flow.
   await expect(card.getByRole('button', { name: 'Check' })).toBeVisible({ timeout: 20_000 });
   await expect(card).toContainText('Connected');
+  // Claude Code signs in with its one-year token: the card says until when.
+  await expect(card).toContainText(/Signed in until /);
   await accessible(page);
   await page.screenshot({ path: test.info().outputPath('accounts.png'), fullPage: true });
 });
