@@ -8,6 +8,9 @@ use std::path::Path;
 const SERVICE: &str = "io.github.andrea17982.lumen.claude-token";
 const MARKER: &str = "long-sign-in.json";
 const PREFIX: &str = "sk-ant-oat01-";
+/// Tokens of `claude setup-token` 2.1.x are about 108 characters. A wrapped token is joined only
+/// up to this length, so a word printed right under an unwrapped one is never glued to it.
+const WRAPPED_BELOW: usize = 100;
 /// What `claude setup-token` promises; Lumen shows the date and asks again before it.
 const LIFETIME_MS: i64 = 365 * 24 * 60 * 60 * 1000;
 pub(crate) const ENV: &str = "CLAUDE_CODE_OAUTH_TOKEN";
@@ -41,7 +44,7 @@ pub(crate) fn extract(output: &str) -> Option<String> {
     if token.len() == first.trim_end().len() {
         for line in lines {
             let line = line.trim();
-            if line.is_empty() || !line.chars().all(token_char) {
+            if token.len() >= WRAPPED_BELOW || line.is_empty() || !line.chars().all(token_char) {
                 break;
             }
             token.push_str(line);
@@ -81,7 +84,9 @@ pub(crate) fn save(dir: &Path, token: &str) -> Result<i64, String> {
         .map_err(|e| e.to_string())
         .and_then(|text| std::fs::write(dir.join(MARKER), text).map_err(|e| e.to_string()));
     if let Err(e) = written {
+        // set_password already replaced any earlier token: drop both, never one without the other.
         let _ = entry(id).map(|e| e.delete_credential());
+        let _ = std::fs::remove_file(dir.join(MARKER));
         return Err(format!("Cannot save the Claude sign-in: {e}"));
     }
     Ok(marker.expires_at)
@@ -100,9 +105,31 @@ pub(crate) fn expires(dir: &Path) -> Option<i64> {
 
 /// The token for a Claude Code process of this account folder. The keychain is asked only when
 /// the folder has a long sign-in, so other folders (tests, temporary ones) never reach it.
+///
+/// An ended sign-in gives nothing: an expired token would hide any other sign-in of the folder.
+/// The date is Lumen's own (one year from the sign-in); the CLI does not report it.
+/// Keychain calls are local and fast with Windows Credential Manager.
 pub(crate) fn token_for(dir: &Path) -> Option<String> {
-    expires(dir)?;
-    entry(id_of(dir)?).ok()?.get_password().ok()
+    if expires(dir)? <= chrono::Utc::now().timestamp_millis() {
+        return None;
+    }
+    match entry(id_of(dir)?).ok()?.get_password() {
+        Ok(token) => Some(token),
+        Err(e) => {
+            eprintln!(
+                "lumen: the one-year Claude sign-in of {} is not in the OS keychain: {e}",
+                dir.display()
+            );
+            None
+        }
+    }
+}
+
+/// Until when the folder's one-year sign-in works: both its dates and its keychain entry exist.
+pub(crate) fn active_until(dir: &Path) -> Option<i64> {
+    let until = expires(dir)?;
+    let present = entry(id_of(dir)?).ok()?.get_password().map(wipe).is_ok();
+    present.then_some(until)
 }
 
 /// Removes the token and its dates (account removed, or replaced by a new sign-in).
@@ -128,7 +155,9 @@ mod tests {
     use super::*;
 
     const TOKEN: &str =
-        "sk-ant-oat01-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789";
+        "sk-ant-oat01-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-abcdefghijklmnopqrs";
+    /// Real tokens are about this long.
+    const _: () = assert!(TOKEN.len() == 108);
 
     #[test]
     fn the_printed_token_is_found() {
@@ -154,6 +183,29 @@ mod tests {
         // Text after the token on the same line ends it there: nothing from the next line joins.
         let out = format!("token: {TOKEN} (keep it)\nnext\n");
         assert_eq!(extract(&out).as_deref(), Some(TOKEN));
+    }
+
+    #[test]
+    fn a_word_under_an_unwrapped_token_is_not_glued_to_it() {
+        let out = format!("{TOKEN}\nDone\n");
+        assert_eq!(extract(&out).as_deref(), Some(TOKEN));
+        let crlf = format!("Your token:\r\n{TOKEN}\r\n\r\nStore it.\r\n");
+        assert_eq!(extract(&crlf).as_deref(), Some(TOKEN));
+    }
+
+    #[test]
+    fn an_ended_or_broken_sign_in_gives_no_token() {
+        let dir = crate::test_support::TempDir::new("lumen-claude-token-ended");
+        let ended = Marker {
+            created_at: 0,
+            expires_at: chrono::Utc::now().timestamp_millis() - 1,
+        };
+        std::fs::write(dir.join(MARKER), serde_json::to_string(&ended).unwrap()).unwrap();
+        // Expired: no keychain read at all, so no token to hide another sign-in.
+        assert_eq!(token_for(&dir), None);
+        std::fs::write(dir.join(MARKER), "not json").unwrap();
+        assert_eq!(expires(&dir), None);
+        assert_eq!(token_for(&dir), None);
     }
 
     #[test]

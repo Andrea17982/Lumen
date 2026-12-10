@@ -3,7 +3,8 @@
 //! the provider's page. The CLI does the OAuth. The code is written once to the CLI's input and
 //! dropped. Codex keeps its own credentials. For Claude Code Lumen runs `claude setup-token`,
 //! the official long-lived sign-in: the one-year token it prints goes straight to the OS
-//! keychain (`claude_token`), is cleared from what Lumen read, and is never logged or shown.
+//! keychain (`claude_token`), is overwritten in the buffers Lumen keeps (best effort), and is
+//! never logged or shown.
 //!
 //! Claude Code and Codex support this. OpenCode reads its key only from an interactive terminal,
 //! and Antigravity signs in through its own app, so they keep the terminal sign-in.

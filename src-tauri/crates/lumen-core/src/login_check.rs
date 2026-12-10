@@ -127,13 +127,23 @@ pub(crate) async fn settle(account: &str) {
 
 /// Runs the CLI's own status command for a Claude Code, Codex, Antigravity or OpenCode account.
 pub(crate) async fn cli_status(root: &Path, a: &Account, wait: Duration) -> Result<bool, String> {
-    let Some(flight) = begin(&a.id) else {
-        // Not logged: the running call records its own answer when it ends.
-        return Err(format!(
-            "{} is still answering an earlier check. Lumen will check again.",
-            name(&a.provider)
-        ));
+    // Two screens often ask at once (Welcome and the account card): the later one waits its turn
+    // within its own time, then asks the CLI itself.
+    let deadline = std::time::Instant::now() + wait;
+    let flight = loop {
+        if let Some(flight) = begin(&a.id) {
+            break flight;
+        }
+        if std::time::Instant::now() >= deadline {
+            // Not logged: the running call records its own answer when it ends.
+            return Err(format!(
+                "{} is still answering an earlier check. Lumen will check again.",
+                name(&a.provider)
+            ));
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
     };
+    let wait = deadline.saturating_duration_since(std::time::Instant::now());
     let child = match spawn(root, a) {
         Ok(child) => child,
         Err(e) => {
@@ -308,6 +318,16 @@ mod tests {
         assert!(verdict(&claude, false, b"network error", b"").is_err());
         assert!(verdict(&claude, false, br#"{"loggedIn":false}"#, b"").is_err());
         assert_eq!(verdict(&claude, true, b"", b""), Ok(true));
+        // Claude Code 2.1.327 with the one-year sign-in in CLAUDE_CODE_OAUTH_TOKEN (checked live).
+        assert_eq!(
+            verdict(
+                &claude,
+                true,
+                br#"{"loggedIn":true,"authMethod":"oauth_token","apiProvider":"firstParty"}"#,
+                b""
+            ),
+            Ok(true)
+        );
 
         let codex = Provider::Gpt;
         assert_eq!(verdict(&codex, false, b"", b"Not logged in\n"), Ok(false));
@@ -424,6 +444,30 @@ mod tests {
         drop(first);
         assert!(!busy("flight-a"));
         assert!(begin("flight-a").is_some(), "free again once it ended");
+    }
+
+    #[tokio::test]
+    async fn a_second_check_waits_its_turn_within_its_own_time() {
+        let root = crate::test_support::TempDir::new("lumen-logins-turn");
+        let a = Account {
+            id: "turn-a".into(),
+            name: "Test".into(),
+            provider: Provider::Claude,
+        };
+        let held = begin(&a.id).unwrap();
+        let started = std::time::Instant::now();
+        let result = cli_status(&root, &a, Duration::from_millis(300)).await;
+        let waited = started.elapsed();
+        assert!(result.unwrap_err().contains("still answering"));
+        assert!(
+            waited >= Duration::from_millis(300),
+            "it waited for the running call"
+        );
+        assert!(
+            waited < Duration::from_secs(2),
+            "but no longer than its own time"
+        );
+        drop(held);
     }
 
     #[test]

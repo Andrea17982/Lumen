@@ -36,7 +36,10 @@ async function accessible(page: Page) {
 test('an account signs in without a terminal and shows its CLI', async ({ page }) => {
   await openSettings(page, 'Accounts');
   const card = settings(page).getByRole('listitem', { name: /Claude fixture/ });
-  await page.getByRole('alertdialog', { name: 'Models included in Claude fixture' }).getByRole('button', { name: 'Save' }).click();
+  // The plan question opens once the account is connected. Opening the Accounts section can
+  // remount it and close the question first (closing counts as an answer), so answer it if shown.
+  const plans = page.getByRole('alertdialog', { name: 'Models included in Claude fixture' });
+  if (await plans.waitFor({ timeout: 5_000 }).then(() => true, () => false)) await plans.getByRole('button', { name: 'Save' }).click();
   await expect(card).toContainText('Claude Code');
   await card.getByRole('button', { name: 'More actions' }).click();
   await page.getByRole('menuitem', { name: 'Sign in again' }).click();

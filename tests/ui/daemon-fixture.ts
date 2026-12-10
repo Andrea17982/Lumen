@@ -49,6 +49,10 @@ export async function startDaemon(origin: string, { welcome = false, confirmAuto
       await client.ready();
     },
     async close() {
+      // The data folder is temporary, but the OS keychain is not: removing each account also
+      // removes its keychain entries (API keys, Claude's one-year sign-in from the fixture).
+      const accounts = (await client.call('list_accounts').catch(() => [])) as { id: string }[];
+      for (const a of accounts) await client.call('remove_account', { id: a.id }).catch(() => {});
       await bridge.close();
       await client.call('__shutdown').catch(() => {});
       if (daemon.exitCode === null) daemon.kill();
