@@ -662,6 +662,269 @@ Store this token securely.
         assert!(valid_code(&"x".repeat(3000)).is_err());
     }
 
+    /// An offline `claude setup-token` for macOS and Linux, drawn as Ink draws on a Unix
+    /// terminal: plain spaces and line feeds, spinner frames erased and redrawn, a link ending in
+    /// BEL, the pasted code shown after the prompt. `LUMEN_FIXTURE_MODE` picks the ending:
+    /// `token` (default), `no-token` (success without a token) or `stubborn` (a child that
+    /// survives the hangup, to check Cancel ends the whole group). A wrong code fails as the real
+    /// CLI does. It refuses a sign-in key it must not inherit.
+    #[cfg(unix)]
+    const SETUP_TOKEN_SH: &str = r#"[ "$1" = "setup-token" ] || exit 64
+[ -t 0 ] && [ -t 1 ] || exit 65
+[ -z "${ANTHROPIC_API_KEY+x}" ] || exit 66
+[ -n "$CLAUDE_CONFIG_DIR" ] || exit 67
+if [ "$LUMEN_FIXTURE_MODE" = "stubborn" ]; then
+  (trap '' HUP TERM; exec sleep 300) &
+  echo $! > child.pid
+fi
+printf '\033[?25l\033[32mWelcome to Claude Code\033[39m\n\n'
+printf '\033[2K\033[G\342\240\213 Opening browser\n'
+printf '\033[2K\033[1A\033[2K\033[G\342\240\231 Opening browser\n'
+printf "Browser didn't open? Use the url below to sign in (c to copy)\n\n"
+printf '\033]8;;https://claude.com/cai/oauth/authorize?code=true&client_id=offline\007https://claude.com/cai/oauth/authorize?code=true&client_id=offline\033]8;;\007\n\n'
+printf 'Paste code here if prompted > '
+read CODE
+if [ "$CODE" != "good#code" ]; then
+  printf '\n\033[31mOAuth error: Invalid code\033[39m\n'
+  exit 1
+fi
+[ "$LUMEN_FIXTURE_MODE" = "no-token" ] && exit 0
+printf '\n\033[32m\342\234\223 Long-lived authentication token created successfully!\033[39m\n\n'
+printf 'Your OAuth token (valid for 1 year):\n\n'
+printf '\033[33msk-ant-oat01-unixFixtureToken0123456789abcdefghijklmnopqrstuvwxyz_-ABCDEFGHIJKLMN\033[39m\n\n'
+printf 'Store this token securely. You will not be able to see it again.\n\033[?25h'
+"#;
+
+    #[cfg(unix)]
+    const FIXTURE_TOKEN: &str =
+        "sk-ant-oat01-unixFixtureToken0123456789abcdefghijklmnopqrstuvwxyz_-ABCDEFGHIJKLMN";
+
+    /// The command `login_start` builds for the fixture: the account's config folder, a sign-in
+    /// key to withhold, then the terminal spec. The script runs as `/bin/sh <script>`, since
+    /// executing a file just written can fail with "Text file busy" while other tests fork.
+    #[cfg(unix)]
+    fn setup_token_spec(dir: &std::path::Path, mode: &str) -> crate::pty::Spec {
+        let script = dir.join("claude.sh");
+        std::fs::write(&script, SETUP_TOKEN_SH).unwrap();
+        let mut c = crate::proc::command("/bin/sh");
+        c.current_dir(dir)
+            .env("CLAUDE_CONFIG_DIR", dir)
+            .env("LUMEN_FIXTURE_MODE", mode)
+            .env("ANTHROPIC_API_KEY", "must-not-reach-the-cli");
+        for key in providers::SIGN_IN_SECRETS {
+            c.env_remove(key);
+        }
+        crate::pty::Spec::from(
+            std::path::PathBuf::from("/bin/sh"),
+            &[script.to_str().unwrap(), "setup-token"],
+            &c,
+        )
+    }
+
+    /// Runs the fixture in Lumen's terminal and reads it as `watch` does, typing `code` once the
+    /// link and the prompt show. Returns the final screen, the link and the exit.
+    #[cfg(unix)]
+    async fn run_setup_token(code: &str) -> (String, Option<String>, Option<bool>) {
+        let dir = crate::test_support::TempDir::new("lumen-signin");
+        let mut session = crate::pty::spawn(setup_token_spec(&dir, "token")).unwrap();
+        let mut printed = Printed {
+            screen: true,
+            ..Default::default()
+        };
+        let mut url = None;
+        let read = async {
+            let mut typed = false;
+            while let Some(chunk) = session.output.recv().await {
+                printed.push(&chunk);
+                let screen = printed.text();
+                url = url.take().or_else(|| link(&screen, false));
+                if !typed && url.is_some() && screen.contains("Paste code") {
+                    typed = true;
+                    crate::pty::type_line(session.input.clone(), code.into())
+                        .await
+                        .unwrap();
+                }
+            }
+        };
+        let _ = tokio::time::timeout(Duration::from_secs(20), read).await;
+        let exited = tokio::time::timeout(Duration::from_secs(10), session.exited)
+            .await
+            .ok()
+            .and_then(|r| r.ok())
+            .flatten();
+        (printed.text(), url, exited)
+    }
+
+    /// The screen, link, token and failure reason read through a real Unix terminal.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_unix_terminal_screen_gives_the_link_and_the_token() {
+        let (screen, url, exited) = run_setup_token("good#code").await;
+        assert_eq!(
+            url.as_deref(),
+            Some("https://claude.com/cai/oauth/authorize?code=true&client_id=offline")
+        );
+        assert_eq!(exited, Some(true), "screen: {screen:?}");
+        assert_eq!(
+            crate::claude_token::extract(&screen).as_deref(),
+            Some(FIXTURE_TOKEN)
+        );
+        assert!(reason(&screen).is_none_or(|r| !r.contains("sk-ant-") && !r.contains("good#")));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_wrong_code_in_a_unix_terminal_fails_with_the_cli_reason_only() {
+        let (screen, url, exited) = run_setup_token("bad#code").await;
+        assert!(url.is_some());
+        assert_eq!(exited, Some(false), "screen: {screen:?}");
+        // The terminal shows the pasted code after the prompt, as the real CLI does.
+        assert!(screen.contains("bad#code"));
+        assert_eq!(crate::claude_token::extract(&screen), None);
+        assert_eq!(
+            reason(&screen).as_deref(),
+            Some("OAuth error: Invalid code")
+        );
+    }
+
+    /// The real `watch`, `login_code` and `login_cancel` on a Unix terminal. The account id is
+    /// not a UUID, so saving the token fails before any keychain is touched, and every path
+    /// tested here ends before Lumen asks the real CLI for its status.
+    #[cfg(unix)]
+    async fn start_sign_in(fx: &crate::test_support::Fixture, mode: &str) -> Account {
+        let a = Account {
+            id: format!("unix-fixture-{mode}"),
+            name: "Fixture".into(),
+            provider: Provider::Claude,
+        };
+        let dir = config_dir(&fx.core, &a);
+        std::fs::create_dir_all(&dir).unwrap();
+        let session = crate::pty::spawn(setup_token_spec(&dir, mode)).unwrap();
+        let (cancel, cancelled) = tokio::sync::oneshot::channel();
+        fx.core.sign_ins.0.lock().unwrap().insert(
+            a.id.clone(),
+            Flow {
+                state: SignIn {
+                    phase: "starting".into(),
+                    needs_code: true,
+                    has_link: false,
+                    message: None,
+                },
+                url: None,
+                input: Some(Input::Terminal(session.input)),
+                cancel: Some(cancel),
+                code_at: None,
+            },
+        );
+        let running = Running {
+            output: session.output,
+            exited: session.exited,
+            stop: Stop::Terminal(session.stopper),
+            screen: true,
+        };
+        tokio::spawn(watch(fx.core.clone(), a.clone(), running, cancelled));
+        a
+    }
+
+    #[cfg(unix)]
+    async fn phase(fx: &crate::test_support::Fixture, id: &str, wanted: &[&str]) -> SignIn {
+        for _ in 0..400 {
+            let state = login_state(crate::CoreRef(&fx.core), id.into())
+                .unwrap()
+                .unwrap();
+            if wanted.contains(&state.phase.as_str()) {
+                return state;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("the sign-in never reached {wanted:?}");
+    }
+
+    /// A token that cannot be saved is a failure, never "done", and its text is not shown.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_token_that_cannot_be_saved_fails_the_unix_sign_in() {
+        let fx = crate::test_support::Fixture::new();
+        let a = start_sign_in(&fx, "token").await;
+        let waiting = phase(&fx, &a.id, &["code"]).await;
+        assert!(waiting.has_link);
+        assert!(open_login_url(crate::CoreRef(&fx.core), a.id.clone())
+            .unwrap()
+            .starts_with("https://claude.com/"));
+        login_code(crate::CoreRef(&fx.core), a.id.clone(), "good#code".into())
+            .await
+            .unwrap();
+        let end = phase(&fx, &a.id, &["done", "failed"]).await;
+        assert_eq!(end.phase, "failed");
+        let message = end.message.unwrap();
+        assert!(message.contains("Invalid Claude account"), "{message}");
+        assert!(!message.contains("sk-ant-"));
+        assert!(!config_dir(&fx.core, &a).join("long-sign-in.json").exists());
+    }
+
+    /// A CLI that ends well without printing a token has not signed in.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_unix_sign_in_without_a_token_fails() {
+        let fx = crate::test_support::Fixture::new();
+        let a = start_sign_in(&fx, "no-token").await;
+        phase(&fx, &a.id, &["code"]).await;
+        login_code(crate::CoreRef(&fx.core), a.id.clone(), "good#code".into())
+            .await
+            .unwrap();
+        let end = phase(&fx, &a.id, &["done", "failed"]).await;
+        assert_eq!(end.phase, "failed");
+        assert!(end
+            .message
+            .unwrap()
+            .contains("did not print its long-lived sign-in"));
+    }
+
+    /// Cancel while the CLI waits for the code ends it and what it started, and forgets the link.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn cancel_ends_a_waiting_unix_sign_in_and_its_children() {
+        let fx = crate::test_support::Fixture::new();
+        let a = start_sign_in(&fx, "stubborn").await;
+        phase(&fx, &a.id, &["code"]).await;
+        let pid_file = config_dir(&fx.core, &a).join("child.pid");
+        let child: i32 = std::fs::read_to_string(&pid_file)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        // SAFETY: signal 0 only checks that the process exists; nothing is delivered.
+        assert_eq!(unsafe { libc::kill(child, 0) }, 0);
+        login_cancel(crate::CoreRef(&fx.core), a.id.clone()).unwrap();
+        let end = phase(&fx, &a.id, &["cancelled"]).await;
+        assert!(!end.has_link);
+        assert!(open_login_url(crate::CoreRef(&fx.core), a.id.clone()).is_err());
+        assert!(
+            login_code(crate::CoreRef(&fx.core), a.id.clone(), "good#code".into())
+                .await
+                .is_err()
+        );
+        let mut ended = false;
+        for _ in 0..100 {
+            // SAFETY: signal 0 only checks that the process exists; nothing is delivered.
+            let exists = unsafe { libc::kill(child, 0) } == 0;
+            let stat = std::process::Command::new("ps")
+                .args(["-o", "stat=", "-p", &child.to_string()])
+                .output()
+                .expect("ps runs")
+                .stdout;
+            let stat = String::from_utf8_lossy(&stat);
+            // An ended child not yet reaped is a zombie: it no longer runs.
+            let alive = exists && !stat.trim().is_empty() && !stat.trim().starts_with('Z');
+            if !alive {
+                ended = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(ended, "the sign-in's child kept running");
+    }
+
     #[test]
     fn a_failure_reason_never_carries_the_link() {
         let out = "Opening browser\nvisit: https://claude.com/x?state=s\nPaste code here if prompted > \nOAuth error: invalid code\n";

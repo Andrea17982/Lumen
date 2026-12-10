@@ -391,6 +391,169 @@ mod tests {
         assert!(exited.is_ok(), "the command kept running");
     }
 
+    /// A shell script in a fresh folder, run as `/bin/sh <script>`: executing a file just
+    /// written can fail with "Text file busy" while other tests fork.
+    #[cfg(unix)]
+    fn sh_spec(body: &str) -> (crate::test_support::TempDir, Spec) {
+        let dir = crate::test_support::TempDir::new("lumen-pty");
+        let script = dir.join("fixture.sh");
+        std::fs::write(&script, body).unwrap();
+        let spec = Spec {
+            program: PathBuf::from("/bin/sh"),
+            args: vec![script.into_os_string()],
+            envs: vec![],
+            cwd: Some(dir.to_path_buf()),
+        };
+        (dir, spec)
+    }
+
+    /// Whether a process is still running (a zombie has ended).
+    #[cfg(unix)]
+    fn running(pid: i32) -> bool {
+        // SAFETY: signal 0 only checks that the process exists; nothing is delivered.
+        if unsafe { libc::kill(pid, 0) } != 0 {
+            return false;
+        }
+        let out = std::process::Command::new("ps")
+            .args(["-o", "stat=", "-p", &pid.to_string()])
+            .output()
+            .expect("ps runs");
+        let stat = String::from_utf8_lossy(&out.stdout);
+        !stat.trim().is_empty() && !stat.trim().starts_with('Z')
+    }
+
+    /// The pid a fixture wrote to `child.pid` in its folder.
+    #[cfg(unix)]
+    async fn child_pid(dir: &std::path::Path) -> i32 {
+        for _ in 0..200 {
+            if let Some(pid) = std::fs::read_to_string(dir.join("child.pid"))
+                .ok()
+                .and_then(|s| s.trim().parse::<i32>().ok())
+            {
+                return pid;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        panic!("the fixture did not start its child");
+    }
+
+    #[cfg(unix)]
+    async fn gone(pid: i32) -> bool {
+        for _ in 0..100 {
+            if !running(pid) {
+                return true;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        false
+    }
+
+    /// A child that survives its shell's exit and the terminal's hangup: only a kill of the
+    /// whole process group ends it, as for a CLI that handles SIGHUP and SIGTERM.
+    #[cfg(unix)]
+    const STUBBORN_CHILD: &str =
+        "(trap '' HUP TERM; exec sleep 300) &\necho $! > child.pid\nread CODE\n";
+
+    /// The same round trip in a Unix pseudo-terminal, as `claude setup-token` runs on macOS and
+    /// Linux: the command sees a terminal, draws a prompt and reads the typed line.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_sh_command_in_the_terminal_reads_a_typed_line() {
+        let (_dir, spec) = sh_spec(
+            "[ -t 0 ] && [ -t 1 ] || { echo no terminal; exit 2; }\n\
+             printf 'Paste code here if prompted > '\n\
+             read CODE\n\
+             printf 'got %s\n' \"$CODE\"\n",
+        );
+        let mut session = spawn(spec).unwrap();
+        let mut raw = String::new();
+        let read = async {
+            let mut typed = false;
+            while let Some(chunk) = session.output.recv().await {
+                raw.push_str(&String::from_utf8_lossy(&chunk));
+                let screen = text(&raw);
+                if !typed && screen.contains("Paste code") {
+                    typed = true;
+                    type_line(session.input.clone(), "abc-123".into())
+                        .await
+                        .unwrap();
+                }
+                if screen.contains("got abc-123") {
+                    return true;
+                }
+            }
+            false
+        };
+        let seen = tokio::time::timeout(std::time::Duration::from_secs(20), read)
+            .await
+            .unwrap_or(false);
+        let exited = tokio::time::timeout(std::time::Duration::from_secs(10), session.exited).await;
+        assert!(seen, "screen: {:?}", text(&raw));
+        assert_eq!(exited.ok().and_then(|r| r.ok()).flatten(), Some(true));
+    }
+
+    /// A command that fails reports it, so the sign-in does not read its exit as a success.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_failing_sh_command_reports_its_failure() {
+        let (_dir, spec) = sh_spec("echo OAuth error\nexit 1\n");
+        let session = spawn(spec).unwrap();
+        let exited = tokio::time::timeout(std::time::Duration::from_secs(10), session.exited).await;
+        assert_eq!(exited.ok().and_then(|r| r.ok()).flatten(), Some(false));
+    }
+
+    /// The environment of the spec reaches the command, and a removed variable is gone.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_sh_command_gets_the_spec_environment() {
+        let (_dir, mut spec) =
+            sh_spec("printf 'set=%s home=%s\n' \"$LUMEN_PTY_SET\" \"${HOME:-none}\"\n");
+        spec.envs = vec![
+            ("LUMEN_PTY_SET".into(), Some("yes".into())),
+            // Always set for the test run: removing it proves a removal reaches the command.
+            ("HOME".into(), None),
+        ];
+        let mut session = spawn(spec).unwrap();
+        let mut raw = String::new();
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while let Some(chunk) = session.output.recv().await {
+                raw.push_str(&String::from_utf8_lossy(&chunk));
+            }
+        })
+        .await;
+        assert!(text(&raw).contains("set=yes home=none"), "{raw:?}");
+    }
+
+    /// Stopping ends the command and what it started, even a child that ignores the hangup and
+    /// SIGTERM: only the process-group SIGKILL after the grace period ends it.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_waiting_sh_command_stops_with_its_children() {
+        let (dir, spec) = sh_spec(STUBBORN_CHILD);
+        let session = spawn(spec).unwrap();
+        let child = child_pid(&dir).await;
+        assert!(running(child));
+        let Session {
+            exited, stopper, ..
+        } = session;
+        stopper.stop().await;
+        let exited = tokio::time::timeout(std::time::Duration::from_secs(10), exited).await;
+        assert!(exited.is_ok(), "the command kept running");
+        assert!(gone(child).await, "the command's child kept running");
+    }
+
+    /// A sign-in dropped without Stop (the daemon closing it) still ends the command's group.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_dropped_sh_session_ends_its_children() {
+        let (dir, spec) = sh_spec(STUBBORN_CHILD);
+        let session = spawn(spec).unwrap();
+        let child = child_pid(&dir).await;
+        assert!(running(child));
+        drop(session);
+        assert!(gone(child).await, "the command's child kept running");
+    }
+
     #[test]
     fn other_escapes_leave_no_text() {
         let screen = "\x1b(Bsk-ant-oat01-abc\x1bP1$r0m\x1b\\\x1b_hidden\x1b\\ Store\x1b[5Gthis";

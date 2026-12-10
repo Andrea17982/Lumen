@@ -71,5 +71,5 @@ Each efficiency change is measured live before and after on the same tasks, with
 - **Graph.** Pattern-based. Arbitrary aliases, dynamic paths and Godot UIDs are not resolved.
 - **Measured savings.** The Anthropic prompt cache and the shell-output filter are covered by deterministic tests; a live measurement of token savings is still to do. No language-server navigation tool ships in this version.
 - **Moli.** Results vary by site; there is no Canvas/WebGL parity.
-- **Sign-in.** Claude Code's one-year sign-in was verified once with a real account on Windows (sign-in, keychain, expiry date, a conversation). Its hidden terminal is compiled on macOS and Linux but not yet exercised there. Whether every agent now stays signed in for 30 days is being measured with `logins.log`.
+- **Sign-in.** Claude Code's one-year sign-in was verified once with a real account on Windows (sign-in, keychain, expiry date, a conversation). On macOS and Linux its hidden terminal runs in CI with an offline `claude setup-token`: link, code, token, a failed save, Cancel and the end of the CLI's child processes. A real sign-in there has not been tried. Whether every agent now stays signed in for 30 days is being measured with `logins.log`.
 - **Security.** Autopilot has full OS-user access, the database is not encrypted, and packages are unsigned. See [Security](../SECURITY.md).
