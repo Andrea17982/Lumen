@@ -53,7 +53,7 @@ A Claude Code login from the terminal renews itself like any CLI sign-in and cou
 | Ask first | Native callbacks (Claude, Codex, OpenCode) or one-shot host decisions (APIs). Google print runners have no equivalent. |
 
 - Reviewers and analysis workers are always read-only.
-- **Antigravity in Read only.** The graph MCP server is not offered in this profile: the CLI denies its MCP reads, so Lumen points the model at project-only built-in search, list and read tools. File edits and Autopilot keep the graph.
+- **Antigravity in Read only.** The graph MCP server is not offered in this profile: the CLI denies its MCP reads, so Lumen points the model at project-only built-in search, list and read tools. Its shell commands are refused too, by the CLI itself rather than by Lumen: its plan mode asks before each command, and in print mode nobody can answer (seen with agy 1.5.28). Workspace hooks still run, as described below. File edits and Autopilot keep the graph and the shell.
 - A profile change applies from the next action.
 - Questions, clarified requirements and past approvals never raise the profile.
 - Native provider and organization policies still apply.
