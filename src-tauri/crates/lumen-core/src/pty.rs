@@ -391,6 +391,203 @@ mod tests {
         assert!(exited.is_ok(), "the command kept running");
     }
 
+    /// A shell script in a fresh folder, ready to run in the terminal.
+    #[cfg(unix)]
+    fn sh_script(name: &str, body: &str) -> (PathBuf, PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("lumen-pty-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join(name);
+        std::fs::write(&script, format!("#!/bin/sh\n{body}")).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        (dir, script)
+    }
+
+    /// Whether a process is still running (a zombie has ended).
+    #[cfg(unix)]
+    fn running(pid: i32) -> bool {
+        if unsafe { libc::kill(pid, 0) } != 0 {
+            return false;
+        }
+        std::process::Command::new("ps")
+            .args(["-o", "stat=", "-p", &pid.to_string()])
+            .output()
+            .map(|o| {
+                let stat = String::from_utf8_lossy(&o.stdout);
+                !stat.trim().is_empty() && !stat.trim().starts_with('Z')
+            })
+            .unwrap_or(false)
+    }
+
+    /// The same round trip in a Unix pseudo-terminal, as `claude setup-token` runs on macOS and
+    /// Linux: the command sees a terminal, draws a prompt and reads the typed line.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_sh_command_in_the_terminal_reads_a_typed_line() {
+        let (dir, script) = sh_script(
+            "ask.sh",
+            "[ -t 0 ] && [ -t 1 ] || { echo no terminal; exit 2; }\n\
+             printf 'Paste code here if prompted\\n'\n\
+             read CODE\n\
+             printf 'got %s\\n' \"$CODE\"\n",
+        );
+        let mut session = spawn(Spec {
+            program: script,
+            args: vec![],
+            envs: vec![],
+            cwd: Some(dir.clone()),
+        })
+        .unwrap();
+        let mut raw = String::new();
+        let read = async {
+            let mut typed = false;
+            while let Some(chunk) = session.output.recv().await {
+                raw.push_str(&String::from_utf8_lossy(&chunk));
+                let screen = text(&raw);
+                if !typed && screen.contains("Paste code") {
+                    typed = true;
+                    type_line(session.input.clone(), "abc-123".into())
+                        .await
+                        .unwrap();
+                }
+                if screen.contains("got abc-123") {
+                    return true;
+                }
+            }
+            false
+        };
+        let seen = tokio::time::timeout(std::time::Duration::from_secs(20), read)
+            .await
+            .unwrap_or(false);
+        let exited = tokio::time::timeout(std::time::Duration::from_secs(10), session.exited).await;
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(seen, "screen: {:?}", text(&raw));
+        assert_eq!(exited.ok().and_then(|r| r.ok()).flatten(), Some(true));
+    }
+
+    /// A command that fails reports it, so the sign-in does not read its exit as a success.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_failing_sh_command_reports_its_failure() {
+        let (dir, script) = sh_script("fail.sh", "echo OAuth error\nexit 1\n");
+        let session = spawn(Spec {
+            program: script,
+            args: vec![],
+            envs: vec![],
+            cwd: Some(dir.clone()),
+        })
+        .unwrap();
+        let exited = tokio::time::timeout(std::time::Duration::from_secs(10), session.exited).await;
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(exited.ok().and_then(|r| r.ok()).flatten(), Some(false));
+    }
+
+    /// The environment of the spec reaches the command, and a removed variable is gone.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_sh_command_gets_the_spec_environment() {
+        std::env::set_var("LUMEN_PTY_REMOVED", "leaked");
+        let (dir, script) = sh_script(
+            "env.sh",
+            "printf 'set=%s removed=%s\\n' \"$LUMEN_PTY_SET\" \"${LUMEN_PTY_REMOVED:-none}\"\n",
+        );
+        let mut session = spawn(Spec {
+            program: script,
+            args: vec![],
+            envs: vec![
+                ("LUMEN_PTY_SET".into(), Some("yes".into())),
+                ("LUMEN_PTY_REMOVED".into(), None),
+            ],
+            cwd: Some(dir.clone()),
+        })
+        .unwrap();
+        let mut raw = String::new();
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while let Some(chunk) = session.output.recv().await {
+                raw.push_str(&String::from_utf8_lossy(&chunk));
+            }
+        })
+        .await;
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(text(&raw).contains("set=yes removed=none"), "{raw:?}");
+    }
+
+    /// Stopping ends the command and what it started, even while it waits for input.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_waiting_sh_command_stops_with_its_children() {
+        let (dir, script) = sh_script("wait.sh", "sleep 300 &\necho $! > child.pid\nread CODE\n");
+        let pid_file = dir.join("child.pid");
+        let session = spawn(Spec {
+            program: script,
+            args: vec![],
+            envs: vec![],
+            cwd: Some(dir.clone()),
+        })
+        .unwrap();
+        let mut child = None;
+        for _ in 0..100 {
+            child = std::fs::read_to_string(&pid_file)
+                .ok()
+                .and_then(|s| s.trim().parse::<i32>().ok());
+            if child.is_some() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        let child = child.expect("the script started its child");
+        assert!(running(child));
+        let Session {
+            exited, stopper, ..
+        } = session;
+        stopper.stop().await;
+        let exited = tokio::time::timeout(std::time::Duration::from_secs(10), exited).await;
+        for _ in 0..100 {
+            if !running(child) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(exited.is_ok(), "the command kept running");
+        assert!(!running(child), "the command's child kept running");
+    }
+
+    /// A sign-in dropped without Stop (the daemon closing it) still ends the command's group.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_dropped_sh_session_ends_its_children() {
+        let (dir, script) = sh_script("drop.sh", "sleep 300 &\necho $! > child.pid\nread CODE\n");
+        let pid_file = dir.join("child.pid");
+        let session = spawn(Spec {
+            program: script,
+            args: vec![],
+            envs: vec![],
+            cwd: Some(dir.clone()),
+        })
+        .unwrap();
+        let mut child = None;
+        for _ in 0..100 {
+            child = std::fs::read_to_string(&pid_file)
+                .ok()
+                .and_then(|s| s.trim().parse::<i32>().ok());
+            if child.is_some() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        let child = child.expect("the script started its child");
+        drop(session);
+        for _ in 0..100 {
+            if !running(child) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(!running(child), "the command's child kept running");
+    }
+
     #[test]
     fn other_escapes_leave_no_text() {
         let screen = "\x1b(Bsk-ant-oat01-abc\x1bP1$r0m\x1b\\\x1b_hidden\x1b\\ Store\x1b[5Gthis";

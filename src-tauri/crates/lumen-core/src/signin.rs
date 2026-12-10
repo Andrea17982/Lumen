@@ -662,6 +662,111 @@ Store this token securely.
         assert!(valid_code(&"x".repeat(3000)).is_err());
     }
 
+    /// An offline `claude setup-token` for macOS and Linux: it needs a terminal, draws its screen
+    /// with the escapes the real one uses, takes the code with echo off and prints the token, or
+    /// an OAuth error for a wrong code.
+    #[cfg(unix)]
+    const SETUP_TOKEN_SH: &str = r#"#!/bin/sh
+[ "$1" = "setup-token" ] || exit 64
+[ -t 0 ] && [ -t 1 ] || exit 65
+printf '\033[?25l\033[38;2;78;186;101mWelcome\033[1Cto\033[1CClaude\033[1CCode\033[m\r\n'
+printf "Browser\033[1Cdidn't\033[1Copen?\033[1CUse\033[1Cthe\033[1Curl\033[1Cbelow\033[1Cto\033[1Csign\033[1Cin\r\n"
+printf '\033]8;id=1;https://claude.com/cai/oauth/authorize?code=true&client_id=offline\033\\https://claude.com/cai/oauth/authorize?code=true&client_id=offline\033]8;;\033\\\r\n'
+stty -echo 2>/dev/null
+printf '\033[12;2HPaste\033[1Ccode\033[1Chere\033[1Cif\033[1Cprompted\033[1C>\033[1C'
+read CODE
+stty echo 2>/dev/null
+if [ "$CODE" != "good#code" ]; then
+  printf '\033[14;2H\033[31mOAuth\033[1Cerror:\033[1CInvalid\033[1Ccode\033[m\r\n'
+  exit 1
+fi
+printf '\033[2J\033[H\033[38;2;78;186;101m\342\234\223\033[1CLong-lived\033[1Cauthentication\033[1Ctoken\033[1Ccreated\033[1Csuccessfully!\033[m'
+printf '\033[23;2HYour\033[1COAuth\033[1Ctoken\033[1C(valid\033[1Cfor\033[1C1\033[1Cyear):'
+printf '\033[38;2;255;193;7m\033[25;2Hsk-ant-oat01-unixFixtureToken0123456789abcdefghijklmnopqrstuvwxyz_-ABCDEFGHIJKLMN\033[m'
+printf '\033[27;2HStore\033[1Cthis\033[1Ctoken\033[1Csecurely.\033[?25h\r\n'
+"#;
+
+    /// Runs the offline CLI in Lumen's terminal as `watch` does: reads the screen until the
+    /// link and the code prompt show, types `code`, and returns the final screen, the link and
+    /// whether the CLI succeeded.
+    #[cfg(unix)]
+    async fn run_setup_token(code: &str) -> (String, Option<String>, Option<bool>) {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("lumen-signin-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let claude = dir.join("claude");
+        std::fs::write(&claude, SETUP_TOKEN_SH).unwrap();
+        std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // The same command Lumen builds for a sign-in, with a key it must not pass on.
+        let mut c = crate::proc::command(&claude);
+        c.current_dir(&dir).env("CLAUDE_CONFIG_DIR", &dir);
+        for key in providers::SIGN_IN_SECRETS {
+            c.env_remove(key);
+        }
+        let spec = crate::pty::Spec::from(claude.clone(), &["setup-token"], &c);
+        let mut session = crate::pty::spawn(spec).unwrap();
+        let mut printed = Printed {
+            screen: true,
+            ..Default::default()
+        };
+        let mut url = None;
+        let read = async {
+            let mut typed = false;
+            while let Some(chunk) = session.output.recv().await {
+                printed.push(&chunk);
+                let screen = printed.text();
+                url = url.take().or_else(|| link(&screen, false));
+                if !typed && url.is_some() && screen.contains("Paste code") {
+                    typed = true;
+                    crate::pty::type_line(session.input.clone(), code.into())
+                        .await
+                        .unwrap();
+                }
+            }
+        };
+        let _ = tokio::time::timeout(Duration::from_secs(20), read).await;
+        let exited = tokio::time::timeout(Duration::from_secs(10), session.exited)
+            .await
+            .ok()
+            .and_then(|r| r.ok())
+            .flatten();
+        let _ = std::fs::remove_dir_all(&dir);
+        (printed.text(), url, exited)
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn setup_token_signs_in_through_a_unix_terminal() {
+        let (screen, url, exited) = run_setup_token("good#code").await;
+        assert_eq!(
+            url.as_deref(),
+            Some("https://claude.com/cai/oauth/authorize?code=true&client_id=offline")
+        );
+        assert_eq!(exited, Some(true), "screen: {screen:?}");
+        assert_eq!(
+            crate::claude_token::extract(&screen).as_deref(),
+            Some(
+                "sk-ant-oat01-unixFixtureToken0123456789abcdefghijklmnopqrstuvwxyz_-ABCDEFGHIJKLMN"
+            )
+        );
+        // The code was typed with echo off and never reaches the screen Lumen keeps.
+        assert!(!screen.contains("good#code"));
+        assert!(reason(&screen).is_none_or(|r| !r.contains("sk-ant-")));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_wrong_code_in_a_unix_terminal_fails_with_the_cli_reason() {
+        let (screen, url, exited) = run_setup_token("bad#code").await;
+        assert!(url.is_some());
+        assert_eq!(exited, Some(false), "screen: {screen:?}");
+        assert_eq!(crate::claude_token::extract(&screen), None);
+        assert_eq!(
+            reason(&screen).as_deref(),
+            Some("OAuth error: Invalid code")
+        );
+    }
+
     #[test]
     fn a_failure_reason_never_carries_the_link() {
         let out = "Opening browser\nvisit: https://claude.com/x?state=s\nPaste code here if prompted > \nOAuth error: invalid code\n";
