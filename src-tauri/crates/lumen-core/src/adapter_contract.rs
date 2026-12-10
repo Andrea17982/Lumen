@@ -188,7 +188,9 @@ pub fn contract(provider: &Provider) -> AdapterContract {
             unavailable("Autopilot only; the existing native profile owns its permissions.")
         } else if *provider == Provider::Droid {
             limited("Read only, File edits (--auto low) and Autopilot (--auto high). Droid stops at any action above the level; per-action Ask first is not integrated.")
-        } else if *provider == Provider::Antigravity || *provider == Provider::Ollama {
+        } else if *provider == Provider::Antigravity {
+            limited("Read only, File edits and Autopilot; per-action Ask first is not integrated. In Read only the CLI's plan mode refuses its own shell commands (in print mode nobody can approve them), so the model reads with the built-in search, list and read tools only. File edits allows every shell command.")
+        } else if *provider == Provider::Ollama {
             limited("Read only, File edits and Autopilot; per-action Ask first is not integrated.")
         } else { available() },
         streaming: if provider.is_api() {
@@ -310,6 +312,13 @@ mod tests {
                 },
                 "{provider}"
             );
+            // Antigravity's plan mode refuses its own shell commands in Read only: declared.
+            if provider == "antigravity" {
+                assert!(adapter["permissionProfiles"]["note"]
+                    .as_str()
+                    .unwrap()
+                    .contains("plan mode refuses its own shell commands"));
+            }
             assert_eq!(
                 adapter["turnCost"]["support"],
                 if provider.ends_with("api") {

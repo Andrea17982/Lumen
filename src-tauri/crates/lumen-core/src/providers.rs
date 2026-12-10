@@ -1127,9 +1127,11 @@ pub fn invocation_args(
                 AccessMode::Autopilot => "--dangerously-skip-permissions",
             };
             args.push(permission.into());
-            // Headless agy denies every shell command, even `dir`, and its allow
-            // rules only match command(*). In File edits it therefore gets all
-            // commands; the interface warns about this when File edits is chosen.
+            // Headless agy denies every shell command it would ask about, even `dir`,
+            // and in Read only its plan mode does the same to its own commands. agy
+            // 1.5.28 documents per-command rules (`command(git status)`), but how they
+            // match is unverified, so File edits still gets all commands; the interface
+            // warns about this when File edits is chosen.
             if access == AccessMode::FileEdits {
                 args.extend([
                     "--settings".into(),
