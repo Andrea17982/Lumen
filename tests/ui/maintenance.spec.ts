@@ -43,7 +43,10 @@ test('an account signs in without a terminal and shows its CLI', async ({ page }
   await expect(card).toContainText('Claude Code');
   await card.getByRole('button', { name: 'More actions' }).click();
   await page.getByRole('menuitem', { name: 'Sign in again' }).click();
-  // The offline CLI signs in at once; Lumen confirms it with the CLI's own status and closes the flow.
+  // Like the real `claude setup-token`, the offline CLI waits for the code the sign-in page shows.
+  await card.getByRole('textbox', { name: 'Code' }).fill('offline-code');
+  await card.getByRole('button', { name: 'Continue' }).click();
+  // Lumen confirms the sign-in with the CLI's own status and closes the flow.
   await expect(card.getByRole('button', { name: 'Check' })).toBeVisible({ timeout: 20_000 });
   await expect(card).toContainText('Connected');
   // Claude Code signs in with its one-year token: the card says until when.

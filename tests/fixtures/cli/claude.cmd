@@ -5,7 +5,7 @@ if "%~1"=="auth" if exist "%CLAUDE_CONFIG_DIR%\slow-status-fixture" ping -n 4 12
 if "%~1"=="auth" if exist "%CLAUDE_CONFIG_DIR%\status-error-fixture" (echo network error& exit /b 1)
 if "%~1"=="auth" if exist "%CLAUDE_CONFIG_DIR%\signed-out-fixture" (echo {"loggedIn":false,"authMethod":"none"}& exit /b 1)
 if "%~1"=="auth" exit /b 0
-if "%~1"=="setup-token" (echo Your OAuth token, valid for 1 year:& echo sk-ant-oat01-offlineFixtureToken0123456789abcdefghijklmnopqrstuvwxyz_-ABCDEFGHIJ& echo Store this token securely.& exit /b 0)
+if "%~1"=="setup-token" goto setuptoken
 if "%~1"=="--version" (echo claude 2.1.0 offline-fixture& exit /b 0)
 set LUMEN_FIXTURE_SESSION=
 set LUMEN_FIXTURE_RESUME=false
@@ -28,3 +28,15 @@ exit /b
 :provider
 powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%fixtureDir%provider.ps1" claude
 exit /b
+:setuptoken
+rem Like the real command: a sign-in link, then the code the page shows, then the token.
+echo Browser didn't open? Use the URL below to sign in
+echo https://claude.com/cai/oauth/authorize?code=true^&client_id=offline-fixture
+echo Paste code here if prompted
+set LUMEN_FIXTURE_CODE=
+set /p LUMEN_FIXTURE_CODE=
+if not defined LUMEN_FIXTURE_CODE exit /b 1
+echo Your OAuth token (valid for 1 year):
+echo sk-ant-oat01-offlineFixtureToken0123456789abcdefghijklmnopqrstuvwxyz_-ABCDEFGHIJ
+echo Store this token securely.
+exit /b 0

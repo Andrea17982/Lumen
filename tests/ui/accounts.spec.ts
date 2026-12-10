@@ -67,6 +67,9 @@ test('a CLI account is added, checked and shows quota as not reported', async ({
   await expect(settings(page)).toContainText('No accounts yet');
   await add(page, 'Claude Code');
   const card = settings(page).getByRole('listitem', { name: 'Claude Code, Claude Code' });
+  // A new Claude account signs in at once: the offline `claude setup-token` waits for the page's code.
+  await card.getByRole('textbox', { name: 'Code' }).fill('offline-code');
+  await card.getByRole('button', { name: 'Continue' }).click();
   const plans = page.getByRole('alertdialog', { name: 'Models included in Claude Code' });
   const fable = plans.getByRole('switch', { name: 'Includes Fable' });
   const mythos = plans.getByRole('switch', { name: 'Includes Mythos' });
@@ -154,6 +157,8 @@ test('an API key is write-only and Auto needs a budget', async ({ page }) => {
 test('the Claude models question is asked once, even when it is closed', async ({ page }) => {
   await open(page);
   await add(page, 'Claude Code', 'Asked once');
+  await page.getByRole('textbox', { name: 'Code from the sign-in page' }).fill('offline-code');
+  await page.getByRole('textbox', { name: 'Code from the sign-in page' }).press('Enter');
   const plans = page.getByRole('alertdialog', { name: 'Models included in Asked once' });
   await expect(plans).toBeVisible();
   await plans.getByRole('button', { name: 'Cancel' }).click();

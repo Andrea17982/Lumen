@@ -37,7 +37,8 @@ fn token_char(c: char) -> bool {
 /// made only of token characters continues it.
 pub(crate) fn extract(output: &str) -> Option<String> {
     let plain = ANSI.replace_all(output, "");
-    let start = plain.find(PREFIX)?;
+    // The last one: a screen may have drawn part of it before the whole line.
+    let start = plain.rfind(PREFIX)?;
     let mut lines = plain[start..].lines();
     let first = lines.next()?;
     let mut token: String = first.chars().take_while(|c| token_char(*c)).collect();
@@ -63,8 +64,14 @@ struct Marker {
 /// Overwrites a string that held the token before freeing it (best effort: earlier copies made
 /// while reading the CLI's output are not reachable).
 pub(crate) fn wipe(text: String) {
-    let mut bytes = text.into_bytes();
-    bytes.fill(0);
+    wipe_bytes(text.into_bytes());
+}
+
+/// Overwrites the whole buffer, spare capacity included (bytes may have been moved there).
+pub(crate) fn wipe_bytes(mut bytes: Vec<u8>) {
+    let capacity = bytes.capacity();
+    bytes.clear();
+    bytes.resize(capacity, 0);
     std::hint::black_box(&bytes);
 }
 
