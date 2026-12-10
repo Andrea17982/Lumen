@@ -34,6 +34,7 @@ futures-util = "0.3"
 axum = "0.8"
 tiktoken-rs = "0.12.1"
 rquickjs = "0.14"
+portable-pty = "0.9"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

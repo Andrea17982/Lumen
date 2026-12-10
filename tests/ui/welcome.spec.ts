@@ -51,6 +51,10 @@ test('configures appearance, verifies CLI sign-in, opens a folder and finishes t
   await expect(page.getByRole('listitem').filter({ hasText: 'Droid' })).toContainText('Not installed');
   await expect(page.getByRole('listitem').filter({ hasText: 'Codex fixture' })).toContainText('Not connected');
   await claude.getByRole('button', { name: 'Sign in', exact: true }).click();
+  // Like the real `claude setup-token`, the offline CLI waits for the code the sign-in page shows.
+  await page.getByRole('textbox', { name: 'Code from the sign-in page' }).fill('offline-code');
+  await page.getByRole('textbox', { name: 'Code from the sign-in page' }).press('Enter');
+  await expect(page.getByRole('textbox', { name: 'Code from the sign-in page' })).toHaveCount(0, { timeout: 20_000 });
   await expect(claude).toContainText('Ready', { timeout: 20_000 });
   await accessible(page);
   await page.getByRole('button', { name: 'Continue' }).click();

@@ -2,7 +2,7 @@
 //! window, shows the sign-in link it prints, and passes on the one-time code the user copies from
 //! the provider's page. The CLI does the OAuth. The code is written once to the CLI's input and
 //! dropped. Codex keeps its own credentials. For Claude Code Lumen runs `claude setup-token`,
-//! the official long-lived sign-in: the one-year token it prints goes straight to the OS
+//! the official long-lived sign-in, in a hidden terminal (`pty`), the only place it draws: the one-year token it prints goes straight to the OS
 //! keychain (`claude_token`), is overwritten in the buffers Lumen keeps (best effort), and is
 //! never logged or shown.
 //!
@@ -16,6 +16,10 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 const LIMIT: Duration = Duration::from_secs(10 * 60);
 /// What a CLI prints is kept only up to this size, to find the link and the code prompt.
 const OUTPUT_CAP: usize = 16 * 1024;
+/// A terminal screen redraws as it animates, so more of it is kept, most recent first.
+const SCREEN_CAP: usize = 1024 * 1024;
+/// A CLI still running this long after the user's code did not take it.
+const CODE_WAIT: Duration = Duration::from_secs(90);
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -32,8 +36,112 @@ pub struct SignIn {
 struct Flow {
     state: SignIn,
     url: Option<String>,
-    stdin: Option<tokio::process::ChildStdin>,
+    input: Option<Input>,
     cancel: Option<tokio::sync::oneshot::Sender<()>>,
+    /// When the user's code went to the CLI.
+    code_at: Option<std::time::Instant>,
+}
+
+/// Where the user's code goes: the CLI's input pipe, or the terminal `claude setup-token` draws in.
+enum Input {
+    Pipe(tokio::process::ChildStdin),
+    Terminal(crate::pty::Input),
+}
+
+/// Stops the CLI and whatever it started.
+enum Stop {
+    /// The task that owns the child terminates it when told to, and says when it has.
+    Pipe {
+        stop: tokio::sync::oneshot::Sender<()>,
+        stopped: tokio::sync::oneshot::Receiver<()>,
+    },
+    Terminal(crate::pty::Stopper),
+}
+
+impl Stop {
+    /// Returns once the CLI has ended, so a new sign-in never meets the old one.
+    async fn stop(self) {
+        match self {
+            Stop::Pipe { stop, stopped } => {
+                let _ = stop.send(());
+                let _ = tokio::time::timeout(Duration::from_secs(10), stopped).await;
+            }
+            Stop::Terminal(s) => s.stop().await,
+        }
+    }
+}
+
+/// How the CLI's run ended.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Ended {
+    Exited(bool),
+    /// It ended, but its exit status could not be read.
+    Unknown,
+    TimedOut,
+    /// It kept running long after the user's code: it did not take it.
+    CodeIgnored,
+}
+
+/// The running sign-in command, however it was started.
+struct Running {
+    output: tokio::sync::mpsc::Receiver<Vec<u8>>,
+    exited: tokio::sync::oneshot::Receiver<Option<bool>>,
+    stop: Stop,
+    /// Whether the output is a terminal screen to read as text first.
+    screen: bool,
+}
+
+/// Runs `c` with pipes, as most sign-ins need.
+fn piped(mut c: tokio::process::Command) -> Result<(Running, Input), String> {
+    c.stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true);
+    let mut child = c.spawn().map_err(|e| e.to_string())?;
+    let stdin = child.stdin.take().ok_or("Missing stdin")?;
+    let (tx, output) = tokio::sync::mpsc::channel::<Vec<u8>>(16);
+    fn pump(
+        mut r: impl tokio::io::AsyncRead + Unpin + Send + 'static,
+        tx: tokio::sync::mpsc::Sender<Vec<u8>>,
+    ) {
+        tokio::spawn(async move {
+            let mut buf = [0u8; 2048];
+            while let Ok(n) = r.read(&mut buf).await {
+                if n == 0 || tx.send(buf[..n].to_vec()).await.is_err() {
+                    break;
+                }
+            }
+        });
+    }
+    if let Some(out) = child.stdout.take() {
+        pump(out, tx.clone());
+    }
+    if let Some(err) = child.stderr.take() {
+        pump(err, tx);
+    }
+    let (done, exited) = tokio::sync::oneshot::channel();
+    let (stop, stop_rx) = tokio::sync::oneshot::channel::<()>();
+    let (stopped_tx, stopped) = tokio::sync::oneshot::channel::<()>();
+    tokio::spawn(async move {
+        tokio::select! {
+            status = child.wait() => {
+                let _ = done.send(status.ok().map(|s| s.success()));
+            }
+            _ = stop_rx => {
+                providers::terminate(&mut child).await;
+                let _ = stopped_tx.send(());
+            }
+        }
+    });
+    Ok((
+        Running {
+            output,
+            exited,
+            stop: Stop::Pipe { stop, stopped },
+            screen: false,
+        },
+        Input::Pipe(stdin),
+    ))
 }
 
 #[derive(Default)]
@@ -99,16 +207,17 @@ fn valid_code(code: &str) -> Result<&str, String> {
     Ok(code)
 }
 
-/// The last meaningful line a failed sign-in printed, without any link (they carry one-time state).
+/// The last meaningful line a failed sign-in printed, without any link (they carry one-time state),
+/// the code prompt (it echoes the user's code) or screen borders and spinners.
 fn reason(output: &str) -> Option<String> {
     output
         .lines()
         .map(str::trim)
         .rev()
         .find(|l| {
-            !l.is_empty()
+            l.chars().any(char::is_alphanumeric)
                 && !l.ends_with('>')
-                && !["http", "code=", "state=", "token", "sk-ant-"]
+                && !["http", "code=", "state=", "token", "sk-ant-", "paste code"]
                     .iter()
                     .any(|secret| l.to_ascii_lowercase().contains(secret))
         })
@@ -130,10 +239,6 @@ pub async fn login_start(core: crate::CoreRef<'_>, id: String) -> Result<SignIn,
         Provider::Claude => c.arg("setup-token"),
         _ => c.arg("login"),
     };
-    c.stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .kill_on_drop(true);
     let state = SignIn {
         phase: "starting".into(),
         needs_code: a.provider == Provider::Claude,
@@ -152,20 +257,34 @@ pub async fn login_start(core: crate::CoreRef<'_>, id: String) -> Result<SignIn,
         }) {
             return Ok(open.state.clone());
         }
-        let mut child = c.spawn().map_err(|e| e.to_string())?;
-        let stdin = child.stdin.take();
-        let out = child.stdout.take();
-        let err = child.stderr.take();
+        // `claude setup-token` draws an interactive screen and prints nothing without a terminal.
+        let (running, input) = if a.provider == Provider::Claude {
+            let spec =
+                crate::pty::Spec::from(providers::executable(&a.provider)?, &["setup-token"], &c);
+            let session = crate::pty::spawn(spec)?;
+            (
+                Running {
+                    output: session.output,
+                    exited: session.exited,
+                    stop: Stop::Terminal(session.stopper),
+                    screen: true,
+                },
+                Input::Terminal(session.input),
+            )
+        } else {
+            piped(c)?
+        };
         map.insert(
             id.clone(),
             Flow {
                 state: state.clone(),
                 url: None,
-                stdin,
+                input: Some(input),
                 cancel: Some(cancel),
+                code_at: None,
             },
         );
-        tokio::spawn(watch(core.inner().clone(), a, child, out, err, cancelled));
+        tokio::spawn(watch(core.inner().clone(), a, running, cancelled));
     }
     core.catalogs
         .lock()
@@ -175,122 +294,184 @@ pub async fn login_start(core: crate::CoreRef<'_>, id: String) -> Result<SignIn,
     Ok(state)
 }
 
+/// What the CLI printed so far, as bytes (a character may be split across reads). A terminal
+/// screen is kept as drawn and read as text.
+#[derive(Default)]
+struct Printed {
+    raw: Vec<u8>,
+    screen: bool,
+}
+
+impl Printed {
+    fn push(&mut self, bytes: &[u8]) {
+        if !self.screen {
+            if self.raw.len() < OUTPUT_CAP {
+                self.raw.extend_from_slice(bytes);
+            }
+            return;
+        }
+        // A screen redraws (spinners, borders): keep the most recent part, where the token is.
+        if self.raw.len() + bytes.len() > SCREEN_CAP {
+            let keep = SCREEN_CAP / 2;
+            let mut recent = Vec::with_capacity(SCREEN_CAP);
+            recent.extend_from_slice(&self.raw[self.raw.len().saturating_sub(keep)..]);
+            crate::claude_token::wipe_bytes(std::mem::replace(&mut self.raw, recent));
+        }
+        if self.raw.capacity() - self.raw.len() < bytes.len() {
+            // Grow by hand, so the old buffer is wiped and not just freed.
+            let mut bigger = Vec::with_capacity((self.raw.len() + bytes.len()) * 2);
+            bigger.extend_from_slice(&self.raw);
+            crate::claude_token::wipe_bytes(std::mem::replace(&mut self.raw, bigger));
+        }
+        self.raw.extend_from_slice(bytes);
+    }
+
+    fn text(&self) -> String {
+        let plain = String::from_utf8_lossy(&self.raw);
+        if self.screen {
+            crate::pty::text(&plain)
+        } else {
+            plain.into_owned()
+        }
+    }
+
+    fn holds_token(&self) -> bool {
+        self.raw.windows(7).any(|w| w == b"sk-ant-")
+    }
+
+    fn wipe(&mut self) {
+        crate::claude_token::wipe_bytes(std::mem::take(&mut self.raw));
+    }
+}
+
 async fn watch(
     core: Arc<Core>,
     a: Account,
-    mut child: tokio::process::Child,
-    out: Option<tokio::process::ChildStdout>,
-    err: Option<tokio::process::ChildStderr>,
+    running: Running,
     cancelled: tokio::sync::oneshot::Receiver<()>,
 ) {
     let id = a.id.clone();
-    let (tx, mut rx) = tokio::sync::mpsc::channel::<Vec<u8>>(16);
-    fn pump(
-        mut r: impl tokio::io::AsyncRead + Unpin + Send + 'static,
-        tx: tokio::sync::mpsc::Sender<Vec<u8>>,
-    ) {
-        tokio::spawn(async move {
-            let mut buf = [0u8; 2048];
-            while let Ok(n) = r.read(&mut buf).await {
-                if n == 0 || tx.send(buf[..n].to_vec()).await.is_err() {
-                    break;
-                }
-            }
-        });
-    }
-    if let Some(out) = out {
-        pump(out, tx.clone());
-    }
-    if let Some(err) = err {
-        pump(err, tx.clone());
-    }
-    drop(tx);
-    let mut output = String::new();
+    let Running {
+        output: mut rx,
+        exited,
+        stop,
+        screen,
+    } = running;
+    let mut printed = Printed {
+        screen,
+        ..Default::default()
+    };
     let deadline = tokio::time::sleep(LIMIT);
-    tokio::pin!(deadline, cancelled);
+    let mut tick = tokio::time::interval(Duration::from_secs(1));
+    tokio::pin!(deadline, cancelled, exited);
+    // Reads the screen for the link and the code prompt; false once both are known, so a long
+    // animated screen is not read again on every frame.
     let seen = |output: &str, complete: bool| {
         let url = link(output, complete);
         let prompt = output.contains("Paste code");
+        let mut looking = true;
         core.sign_ins.update(&id, |f| {
             if f.url.is_none() && url.is_some() {
                 f.url = url;
                 f.state.has_link = true;
             }
-            if f.state.phase == "starting" && f.url.is_some() {
+            if f.state.phase == "starting" && (f.url.is_some() || prompt) {
                 f.state.phase = if prompt { "code" } else { "browser" }.into();
             } else if prompt && f.state.phase == "browser" {
                 f.state.phase = "code".into();
             }
+            looking = f.url.is_none() || !prompt;
         });
+        looking
     };
+    let mut looking = true;
     let mut streams = true;
-    let outcome = loop {
+    let ended = loop {
         tokio::select! {
             chunk = rx.recv(), if streams => match chunk {
                 Some(bytes) => {
-                    if output.len() < OUTPUT_CAP {
-                        output.push_str(&String::from_utf8_lossy(&bytes));
+                    printed.push(&bytes);
+                    if looking {
+                        let text = printed.text();
+                        looking = seen(&text, false);
+                        crate::claude_token::wipe(text);
                     }
-                    seen(&output, false);
                 }
                 // Both streams closed; the process may still run, so Stop and the limit still apply.
                 None => streams = false,
             },
-            status = child.wait() => {
+            status = &mut exited => {
                 // What the CLI printed last (often the reason it failed) is read before deciding.
                 while let Ok(Some(bytes)) =
                     tokio::time::timeout(Duration::from_millis(200), rx.recv()).await
                 {
-                    if output.len() < OUTPUT_CAP {
-                        output.push_str(&String::from_utf8_lossy(&bytes));
-                    }
+                    printed.push(&bytes);
                 }
-                seen(&output, true);
-                break status.map(|s| s.success()).ok();
+                let text = printed.text();
+                seen(&text, true);
+                crate::claude_token::wipe(text);
+                break match status {
+                    Ok(Some(ok)) => Ended::Exited(ok),
+                    _ => Ended::Unknown,
+                };
             }
             _ = &mut cancelled => {
-                providers::terminate(&mut child).await;
+                stop.stop().await;
                 core.sign_ins.update(&id, |f| {
                     f.state.phase = "cancelled".into();
                     f.state.has_link = false;
                     f.url = None;
-                    f.stdin = None;
+                    f.input = None;
                 });
+                printed.wipe();
                 return;
             }
             _ = &mut deadline => {
-                providers::terminate(&mut child).await;
-                break None;
+                stop.stop().await;
+                break Ended::TimedOut;
+            }
+            _ = tick.tick() => {
+                let mut ignored = false;
+                core.sign_ins.update(&id, |f| {
+                    ignored = f.code_at.is_some_and(|t| t.elapsed() > CODE_WAIT);
+                });
+                if ignored {
+                    stop.stop().await;
+                    break Ended::CodeIgnored;
+                }
             }
         }
     };
     core.sign_ins.update(&id, |f| {
         f.state.phase = "checking".into();
-        f.stdin = None;
+        f.input = None;
         f.cancel = None;
     });
+    let mut output = printed.text();
+    if printed.holds_token() {
+        printed.wipe();
+    }
     // Claude Code printed its one-year token: into the keychain, out of everything Lumen keeps.
-    // Whatever the outcome: a CLI that printed its token and then failed must not hand it to
-    // the failure reason the UI shows.
+    // Whatever the outcome: the token is issued once printed, so it is saved even if the CLI's
+    // exit could not be read, and it never reaches the failure reason the UI shows.
     let mut saved = None;
     if a.provider == Provider::Claude {
         let token = crate::claude_token::extract(&output);
         if output.contains("sk-ant-") {
             crate::claude_token::wipe(std::mem::take(&mut output));
         }
-        if outcome == Some(true) {
-            let dir = config_dir(&core, &a);
-            saved = Some(match token {
-                Some(token) => {
-                    let result = crate::claude_token::save(&dir, &token).map(|_| ());
-                    crate::claude_token::wipe(token);
-                    result
-                }
-                None => Err("Claude Code did not print its long-lived sign-in. Try again.".into()),
-            });
-        } else if let Some(token) = token {
-            crate::claude_token::wipe(token);
-        }
+        let dir = config_dir(&core, &a);
+        saved = match token {
+            Some(token) => {
+                let result = crate::claude_token::save(&dir, &token).map(|_| ());
+                crate::claude_token::wipe(token);
+                Some(result)
+            }
+            None if ended == Ended::Exited(true) => Some(Err(
+                "Claude Code did not print its long-lived sign-in. Try again.".into(),
+            )),
+            None => None,
+        };
     }
     if let Some(Err(e)) = saved {
         core.sign_ins.update(&id, |f| {
@@ -316,14 +497,21 @@ async fn watch(
             f.state.message = None;
         } else {
             f.state.phase = "failed".into();
-            f.state.message = match outcome {
-                None => Some("The sign-in did not finish in time.".into()),
-                // The CLI ended but its status could not be read: say so instead of no cause.
-                Some(_) if checked.is_err() => Some(
+            f.state.message = match ended {
+                Ended::TimedOut => Some("The sign-in did not finish in time.".into()),
+                Ended::CodeIgnored => Some(reason(&output).unwrap_or_else(|| {
+                    "The sign-in did not accept the code. Try again with a new one.".into()
+                })),
+                // The CLI ended but Lumen could not read how: say so instead of no cause.
+                Ended::Unknown | Ended::Exited(_) if checked.is_err() => Some(
                     "Lumen could not check the sign-in. Press Check on the account to try again."
                         .into(),
                 ),
-                Some(_) => reason(&output),
+                Ended::Unknown => Some(
+                    "Lumen could not read how the sign-in ended. Press Check on the account."
+                        .into(),
+                ),
+                Ended::Exited(_) => reason(&output),
             };
         }
     });
@@ -348,24 +536,40 @@ pub fn open_login_url(core: crate::CoreRef<'_>, id: String) -> Result<String, St
 #[crate::command]
 pub async fn login_code(core: crate::CoreRef<'_>, id: String, code: String) -> Result<(), String> {
     let code = valid_code(&code)?.to_string();
-    let stdin = {
+    let input = {
         let mut map = core.sign_ins.0.lock().map_err(|_| "Sign-in lock failed")?;
+        // A terminal screen takes keys as commands until its prompt is shown: only then.
         let flow = map
             .get_mut(&id)
-            .filter(|f| f.state.phase == "code" || f.state.phase == "browser")
+            .filter(|f| {
+                f.state.phase == "code"
+                    || (f.state.phase == "browser" && matches!(f.input, Some(Input::Pipe(_))))
+            })
             .ok_or("This sign-in is no longer waiting for a code")?;
         flow.state.phase = "checking".into();
-        flow.stdin.take()
+        flow.code_at = Some(std::time::Instant::now());
+        flow.input.take()
     };
-    let mut stdin = stdin.ok_or("This sign-in is no longer waiting for a code")?;
-    let written = async {
-        stdin.write_all(code.as_bytes()).await?;
-        stdin.write_all(b"\n").await?;
-        stdin.flush().await
-    }
-    .await;
-    written
-        .map_err(|_| "The sign-in ended before the code was received. Start it again.".to_string())
+    let written = match input.ok_or("This sign-in is no longer waiting for a code")? {
+        Input::Pipe(mut stdin) => {
+            async {
+                stdin.write_all(code.as_bytes()).await?;
+                stdin.write_all(b"\n").await?;
+                stdin.flush().await
+            }
+            .await
+        }
+        Input::Terminal(input) => crate::pty::type_line(input, code).await,
+    };
+    written.map_err(|_| {
+        // Nothing more can reach the CLI: end this sign-in, so Try again starts a new one.
+        if let Ok(mut map) = core.sign_ins.0.lock() {
+            if let Some(cancel) = map.get_mut(&id).and_then(|f| f.cancel.take()) {
+                let _ = cancel.send(());
+            }
+        }
+        "The sign-in ended before the code was received. Start it again.".to_string()
+    })
 }
 
 #[crate::command]
@@ -394,6 +598,31 @@ Store this token securely.
     }
 
     use super::*;
+
+    #[test]
+    fn a_failure_reason_skips_the_code_prompt_and_screen_borders() {
+        let screen =
+            "OAuth error: invalid code\nPaste code here if prompted > abc#def\n╰──────╯\n✢ *\n";
+        assert_eq!(reason(screen).as_deref(), Some("OAuth error: invalid code"));
+    }
+
+    #[test]
+    fn a_long_screen_keeps_its_most_recent_part() {
+        let mut printed = Printed {
+            screen: true,
+            ..Default::default()
+        };
+        let frame = vec![b'x'; 64 * 1024];
+        for _ in 0..40 {
+            printed.push(&frame);
+        }
+        printed.push(b"\x1b[25;2Hsk-ant-oat01-recent");
+        assert!(printed.raw.len() <= SCREEN_CAP);
+        assert!(printed.text().ends_with("sk-ant-oat01-recent"));
+        assert!(printed.holds_token());
+        printed.wipe();
+        assert!(printed.raw.is_empty());
+    }
 
     #[test]
     fn finds_only_the_providers_sign_in_link() {

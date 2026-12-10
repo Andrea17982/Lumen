@@ -92,6 +92,7 @@ mod pr_watch;
 mod proc;
 mod projecttools;
 mod providers;
+mod pty;
 mod repair;
 mod repomap;
 mod review;
