@@ -189,7 +189,7 @@ pub fn contract(provider: &Provider) -> AdapterContract {
         } else if *provider == Provider::Droid {
             limited("Read only, File edits (--auto low) and Autopilot (--auto high). Droid stops at any action above the level; per-action Ask first is not integrated.")
         } else if *provider == Provider::Antigravity {
-            limited("Read only, File edits and Autopilot; per-action Ask first is not integrated. In Read only the CLI's plan mode refuses its own shell commands (in print mode nobody can approve them), so the model reads with the built-in search, list and read tools only. File edits allows every shell command.")
+            limited("Read only, File edits and Autopilot; per-action Ask first is not integrated. In Read only the CLI's plan mode refuses its own shell commands (seen with agy 1.5.28: in print mode nobody can approve them); Lumen adds no rule of its own, so the model reads with the built-in search, list and read tools, workspace hooks aside. File edits allows every shell command.")
         } else if *provider == Provider::Ollama {
             limited("Read only, File edits and Autopilot; per-action Ask first is not integrated.")
         } else { available() },
