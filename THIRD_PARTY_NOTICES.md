@@ -18,6 +18,10 @@ Lumen ports the design to Rust/SQLite, adds payload binding and a restricted com
 
 Windows metadata process supervision additionally uses [process-wrap](https://github.com/watchexec/process-wrap) 10.0.1 (Apache-2.0 OR MIT) and the Microsoft `windows` Rust bindings (MIT OR Apache-2.0). Job Objects supervise metadata process lifetime; they do not change provider permissions.
 
+## Sign-in terminal
+
+Claude Code's sign-in (`claude setup-token`) only works in a terminal, so Lumen runs it in a hidden pseudo-terminal with [portable-pty](https://github.com/wezterm/wezterm) 0.9.0 by Wez Furlong (MIT), from WezTerm. Its [unchanged license text](src-tauri/resources/legal/portable-pty-0.9.0/LICENSE.md.txt) is bundled under `resources/legal/` and listed in the [source index](src-tauri/resources/legal/index.json); its own dependencies are recorded in the Rust lockfile.
+
 ## Bundled Moli
 
 Lumen bundles [Moli](https://github.com/lexmount/moli) **1.1.23**, licensed **Apache-2.0 OR MIT** according to its release metadata. The platform package retains `LICENSE-APACHE`, `LICENSE-MIT`, `license-metadata.json` and the upstream `licenses/` notices, including the Chromium BSD and Selenium notices distributed with that release. These notices remain beside the browser in installed/portable resources.

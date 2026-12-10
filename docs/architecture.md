@@ -38,7 +38,9 @@ The local daemon owns storage, accounts, process and API execution, permissions,
 | `connectors.rs`, `repomap.rs`, `layers.rs`, `media.rs`, `screens.rs` | MCP user input, repository symbol map, cross-layer change review, response links and images, screenshots |
 | `execution.rs` | Content-free timing, phase and cache-ratio snapshots |
 | `settings.rs`, `host.rs`, `usage.rs`, `limits.rs` | Preferences, event journal, quota observation |
-| `signin.rs`, `repair.rs` | Terminal-free CLI sign-in; Repair Lumen (database check and backup, stale turns, leftover task folders) |
+| `signin.rs`, `pty.rs`, `claude_token.rs` | Terminal-free CLI sign-in (a hidden pseudo-terminal for `claude setup-token`); Claude Code's one-year sign-in in the OS keychain |
+| `login_check.rs` | Sign-in status from each CLI's own words, one check per account at a time, `logins.log` |
+| `repair.rs` | Repair Lumen (database check and backup, stale turns, leftover task folders) |
 
 ## Turn lifecycle
 

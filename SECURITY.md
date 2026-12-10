@@ -12,6 +12,7 @@ Lumen is an alpha, AI-written local application with no independent security aud
 ## Credentials
 
 - Lumen never copies tokens, implements provider OAuth or runs an inference gateway. Each CLI logs in through its own flow into an isolated slot directory, which may contain plaintext credentials owned by that provider.
+- One exception: **Sign in** for Claude Code runs the official `claude setup-token` in a hidden terminal. The one-year token it prints goes straight to the OS keychain and only to that account's Claude Code. It is never logged, shown or written to Lumen's files, and removing the account removes it. Like any sign-in Claude Code uses, it is visible to the commands Claude Code runs. Revoke it at claude.ai under Settings › Claude Code.
 - Inherited API-key variables are removed from the CLIs Lumen launches.
 - Official API keys live only in the OS keychain, never in environment variables or SQLite. Requests go to fixed HTTPS endpoints with no proxies or redirects. Spend is bounded by durable reservations taken before each request.
 - Provider binaries come from `PATH`, so install them from official sources.
