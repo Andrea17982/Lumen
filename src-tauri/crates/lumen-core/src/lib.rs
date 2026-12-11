@@ -61,6 +61,7 @@ mod interactions;
 #[cfg(test)]
 mod latency_probe;
 mod layers;
+mod license;
 mod limits;
 mod login_check;
 mod mcp_projection;
@@ -1350,6 +1351,10 @@ pub async fn dispatch(
         "repair" => repair::__ipc_repair(app, core, args).await,
         "backup_database" => repair::__ipc_backup_database(app, core, args).await,
         "repair_remove_task" => repair::__ipc_repair_remove_task(app, core, args).await,
+        "license_status" => license::__ipc_license_status(app, core, args).await,
+        "license_activate" => license::__ipc_license_activate(app, core, args).await,
+        "license_deactivate" => license::__ipc_license_deactivate(app, core, args).await,
+        "license_refresh" => license::__ipc_license_refresh(app, core, args).await,
         "login_start" => signin::__ipc_login_start(app, core, args).await,
         "login_state" => signin::__ipc_login_state(app, core, args).await,
         "login_code" => signin::__ipc_login_code(app, core, args).await,
@@ -1498,6 +1503,7 @@ pub fn open(root: PathBuf, resources: PathBuf, app: host::EventHub) -> Result<Ar
     orchestra::recover(&core);
     routines::start(app.clone(), &core);
     pr_watch::start(app.clone(), &core);
+    license::start(app.clone(), &core);
     quota_resume::restore(app, &core);
     Ok(core)
 }

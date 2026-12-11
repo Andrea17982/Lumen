@@ -347,3 +347,31 @@ export interface ApprovalDecision {
   action: ApprovalAction;
   note: string | null;
 }
+
+/** Lumen Pro licence states, as the daemon decides them. `unverifiable` is not `expired`. */
+export type LicenseState = 'free' | 'pro' | 'expired' | 'revoked' | 'unverifiable';
+
+/**
+ * What the user should know beyond the state: `record` (the licence record cannot be read),
+ * `keychain` (the key is missing from the OS keychain), `detached` (this PC was removed in the
+ * customer portal), `slot` (this PC may still count as one of the 4 until freed in the portal).
+ */
+export type LicenseProblem = 'record' | 'keychain' | 'detached' | 'slot';
+
+/** `license_status`, `license_activate`, `license_deactivate` (`force` removes it from this PC only), `license_refresh` and `lumen:license`. */
+export interface LicenseStatus {
+  /** The 1.0 switch: false hides everything about Pro. */
+  available: boolean;
+  state: LicenseState;
+  /** Pro features are on: the daemon's decision, never the client's. */
+  active: boolean;
+  /** The last four characters of the key, never the key. */
+  keyHint: string | null;
+  expiresAt: number | null;
+  verifiedAt: number | null;
+  checkedAt: number | null;
+  /** Polar cannot be reached: Pro stays on until then. */
+  offlineUntil: number | null;
+  problem: LicenseProblem | null;
+  purchaseUrl: string | null;
+}
