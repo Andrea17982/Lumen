@@ -2812,12 +2812,20 @@ mod tests {
             ..Default::default()
         };
         assert!(!wanted(&direct, false, &complex));
+        // Work Lumen starts by itself (quota hand-off, routine, PR correction) never orchestrates.
+        let started_by_lumen = RunOptions {
+            route_chosen: true,
+            ..auto(AutoPolicy::Quality)
+        };
+        assert!(!wanted(&started_by_lumen, false, &complex));
     }
 
     #[test]
     fn later_steps_of_a_run_keep_auto_at_best_quality() {
         let sent = RunOptions {
             mode: "claude".into(),
+            account_id: Some("a1".into()),
+            model: Some("opus".into()),
             auto_policy: AutoPolicy::Default,
             access_mode: Some(AccessMode::FileEdits),
             ..Default::default()
@@ -2825,6 +2833,10 @@ mod tests {
         let kept = team_options(sent);
         assert_eq!(kept.mode, "auto");
         assert_eq!(kept.auto_policy, AutoPolicy::Quality);
+        assert_eq!(
+            (kept.account_id.as_deref(), kept.model.as_deref()),
+            (None, None)
+        );
         assert_eq!(
             kept.access(),
             AccessMode::FileEdits,
@@ -3662,7 +3674,9 @@ fn needs_replan(st: &State, session: &Session, options: &RunOptions) -> bool {
 
 /// Whether a turn becomes an Orchestra run. There is no switch: only Auto at Best quality,
 /// and only when the request is complex enough for several agents to build parts of it in
-/// parallel (`Verdict::complex`). A provider or model the user named, and audits, run alone.
+/// parallel (`Verdict::complex`). A provider the user named and audits run alone, and so does
+/// work Lumen starts by itself (`route_chosen`: a quota hand-off continues the partial work, a
+/// routine or a pull request correction runs unattended), so no plan is rebuilt from scratch.
 pub(crate) fn wanted(
     options: &RunOptions,
     provider_requested: bool,
@@ -3672,6 +3686,7 @@ pub(crate) fn wanted(
         && options.auto_policy == AutoPolicy::Quality
         && options.audit_of.is_none()
         && !provider_requested
+        && !options.route_chosen
         && verdict.complex
 }
 
@@ -3681,6 +3696,9 @@ pub(crate) fn wanted(
 fn team_options(mut options: RunOptions) -> RunOptions {
     options.mode = "auto".into();
     options.auto_policy = AutoPolicy::Quality;
+    // Auto picks each worker: a model pinned in a Direct composer does not belong to the run.
+    options.account_id = None;
+    options.model = None;
     options
 }
 

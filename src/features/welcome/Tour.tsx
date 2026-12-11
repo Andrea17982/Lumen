@@ -5,7 +5,7 @@ import { useT } from '../../i18n';
 import { useSyncClient } from '../../sync/react';
 import s from './Welcome.module.css';
 
-const targets = ['composer', 'agent', 'auto', 'access', 'stop', 'task', 'maintenance'];
+export const tourTargets = ['composer', 'agent', 'auto', 'access', 'stop', 'task', 'maintenance'];
 const icons: IconName[] = ['file', 'terminal', 'info', 'shield', 'stop', 'folder', 'gear'];
 
 export function Tour({ index, onStep, root, onClose }: { index: number; onStep: (index: number) => void; root: RefObject<HTMLDivElement | null>; onClose: () => void }) {
@@ -24,7 +24,7 @@ export function Tour({ index, onStep, root, onClose }: { index: number; onStep: 
     if (!area) return;
     let target: HTMLElement | null = null;
     const find = () => {
-      const next = area.querySelector<HTMLElement>(`[data-tour-target="${targets[index]}"]`);
+      const next = area.querySelector<HTMLElement>(`[data-tour-target="${tourTargets[index]}"]`);
       if (target === next) return;
       target?.removeAttribute('data-tour-highlight');
       target = next;
@@ -68,11 +68,11 @@ export function Tour({ index, onStep, root, onClose }: { index: number; onStep: 
         {failed && <p role="alert" className={s.error}>{w.saveError}</p>}
       </div>
       <div className={s.tourActions}>
-        <span>{w.progress(index + 1, targets.length)}</span>
+        <span>{w.progress(index + 1, tourTargets.length)}</span>
         {failed && <Button variant="plain" onPress={onClose}>{w.leave}</Button>}
         <Button variant="plain" isDisabled={busy} onPress={() => void finish(true)}>{w.skipTour}</Button>
         {index > 0 && <Button variant="secondary" isDisabled={busy} onPress={() => onStep(index - 1)}>{w.back}</Button>}
-        <Button variant="primary" isDisabled={busy} onPress={() => index === targets.length - 1 ? void finish(false) : onStep(index + 1)}>{index === targets.length - 1 ? w.endTour : w.next}</Button>
+        <Button variant="primary" isDisabled={busy} onPress={() => index === tourTargets.length - 1 ? void finish(false) : onStep(index + 1)}>{index === tourTargets.length - 1 ? w.endTour : w.next}</Button>
       </div>
     </section>
   );

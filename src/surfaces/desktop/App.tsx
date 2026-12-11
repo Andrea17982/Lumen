@@ -10,7 +10,7 @@ import { Sidebar } from '../../features/sessions/Sidebar';
 import type { Language, Preferences } from '../../features/settings/General';
 import { Settings } from '../../features/settings/Settings';
 import { Welcome } from '../../features/welcome/Welcome';
-import { Tour } from '../../features/welcome/Tour';
+import { Tour, tourTargets } from '../../features/welcome/Tour';
 import { WorktreeBar } from '../../features/worktree/Worktree';
 import { usePluginThemeStyle } from '../../features/settings/useThemeStyle';
 import { useNotifications } from './notifications';
@@ -91,7 +91,7 @@ function Shell({ preferences }: { preferences: Preferences }) {
   const rememberedProject = currentProject(workspaces, sessions, projectId);
   const synced = useSyncState((st) => st.synced);
   const showWelcome = welcome ?? (onboarding?.setup === 'pending' && !onboarding.existing);
-  const tourSection = tour === 6 ? 'maintenance' : undefined;
+  const tourSection = tour !== null && tourTargets[tour] === 'maintenance' ? 'maintenance' : undefined;
   useEffect(() => {
     if (!selected || !synced || sessions.some((s) => s.id === selected)) return;
     let live = true;

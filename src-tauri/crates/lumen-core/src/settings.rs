@@ -134,6 +134,14 @@ impl AppSettings {
 mod tests {
     use super::*;
     #[test]
+    fn a_settings_file_with_the_old_orchestra_switch_still_loads() {
+        let s: AppSettings =
+            serde_json::from_str(r#"{"orchestra":true,"autoFallback":false}"#).unwrap();
+        assert!(!s.auto_fallback);
+        assert!(!serde_json::to_string(&s).unwrap().contains("orchestra\""));
+    }
+
+    #[test]
     fn old_settings_files_get_new_defaults() {
         let s: AppSettings = serde_json::from_str(r#"{"autoFallback":false}"#).unwrap();
         assert!(!s.auto_fallback && s.close_to_tray && !s.open_at_login);
