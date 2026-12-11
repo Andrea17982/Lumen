@@ -1,0 +1,11 @@
+{
+  "version": "1.3.0",
+  "edition": "rtk-oss (Apache-2.0: hook core and command filters, no pipeline engine, no proxy)",
+  "assets": {
+    "win32-x64": ["rtk-oss-x86_64-pc-windows-msvc.zip", "dafffdafcaf7213a5ce125e5d1ffe17207ce93bbb7b69214199b0bef11dc1341"],
+    "darwin-x64": ["rtk-oss-x86_64-apple-darwin.tar.gz", "ba587b28643cdb883985b9546a8c919ca115f443c18d423549276f3211ae9fcb"],
+    "darwin-arm64": ["rtk-oss-aarch64-apple-darwin.tar.gz", "a6c8188d84e0f412418748febb2fe9ae819bf79974d7822384b072a7f9de10fc"],
+    "linux-x64": ["rtk-oss-x86_64-unknown-linux-musl.tar.gz", "e24a74d05cc66fe7e4eaa31421198314bbb68ad434570141808c58ee2bf4035a"],
+    "linux-arm64": ["rtk-oss-aarch64-unknown-linux-musl.tar.gz", "432098dc93120f5645c6e69c7b2b5bbd50f754fd0139fcac4faa35dcdd71b68e"]
+  }
+}

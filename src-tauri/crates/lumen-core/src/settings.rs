@@ -63,6 +63,9 @@ pub struct AppSettings {
     /// Every agent gets `context::LEAN_RULES`: terse replies, the smallest change, a lean
     /// context. Adapted from Chisle (MIT).
     pub lean_replies: bool,
+    /// Claude Code in Autopilot runs shell commands through the bundled RTK, which prints a
+    /// compact view of known commands' output (`compact_shell.rs`).
+    pub compact_shell: bool,
 }
 impl Default for AppSettings {
     fn default() -> Self {
@@ -85,6 +88,7 @@ impl Default for AppSettings {
             rlm_effort: crate::rlm::Effort::Medium,
             confirm_auto: true,
             lean_replies: true,
+            compact_shell: true,
         }
     }
 }

@@ -41,6 +41,7 @@ The local daemon owns storage, accounts, process and API execution, permissions,
 | `signin.rs`, `pty.rs`, `claude_token.rs` | Terminal-free CLI sign-in (a hidden pseudo-terminal for `claude setup-token`); Claude Code's one-year sign-in in the OS keychain |
 | `login_check.rs` | Sign-in status from each CLI's own words, one check per account at a time, `logins.log` |
 | `repair.rs` | Repair Lumen (database check and backup, stale turns, leftover task folders) |
+| `compact_shell.rs` | Claude Code in Autopilot: the bundled RTK OSS edition as a Bash `PreToolUse` hook (`--settings`), PATH and a private savings history |
 | `license.rs` | Lumen Pro licence: activation, validation and deactivation with Polar's public licence endpoints, the key in the OS keychain, a daily check with 14 days offline. Off until 1.0 |
 
 ## Turn lifecycle

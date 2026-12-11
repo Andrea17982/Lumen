@@ -4,10 +4,11 @@ You need Rust 1.90+ and Node.js 24. On Linux, also install the native libraries 
 
 ## Build from source
 
-From the repository root, install the frontend dependencies and the pinned Moli browser.
+From the repository root, install the frontend dependencies, the pinned Moli browser and the pinned RTK shell compressor.
 
 ```sh
 node scripts/prepare-moli.mjs
+node scripts/prepare-rtk.mjs
 npm ci
 ```
 

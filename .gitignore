@@ -1,6 +1,8 @@
 node_modules/
 .moli-cache/
 src-tauri/resources/moli/
+.rtk-cache/
+src-tauri/resources/rtk/
 dist/
 notes/
 src-tauri/target/

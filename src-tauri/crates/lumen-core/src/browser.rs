@@ -32,6 +32,10 @@ static RESOURCES: OnceLock<PathBuf> = OnceLock::new();
 pub fn resources(path: PathBuf) {
     let _ = RESOURCES.set(path);
 }
+/// The application's resource folder, once the daemon set it.
+pub fn resource_root() -> Option<&'static Path> {
+    RESOURCES.get().map(PathBuf::as_path)
+}
 fn target() -> String {
     format!(
         "{}-{}",

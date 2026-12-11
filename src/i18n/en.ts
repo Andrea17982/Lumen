@@ -523,6 +523,8 @@ export const en = {
     saved: 'Saved',
     leanReplies: 'Lean replies',
     leanRepliesHelp: 'Agents answer without filler, write the smallest change that works and read only what they need. Nothing decisive is left out, and asking for detail always works.',
+    compactShell: 'Compact command output',
+    compactShellHelp: 'Claude Code in Autopilot reads a short summary of common commands such as tests, builds and git, made by the bundled RTK. The commands themselves do not change.',
     confirmAuto: 'Confirm Auto’s choice',
     confirmAutoHelp: 'Before a request runs, Auto shows the model it chose so you can keep it or pick another. Auto learns from your choices, in every project.',
     learned: (n: number) => plural(n, 'en', { one: 'Auto remembers 1 choice.', other: `Auto remembers ${n} choices.` }),
