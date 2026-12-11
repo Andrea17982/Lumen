@@ -49,6 +49,7 @@ Each efficiency change is measured live before and after on the same tasks, with
 | Incremental Moli observations and click diagnostics, 12 paired runs on a multi-step browser task | 2/6 → 6/6 correct (Antigravity 0/2 → 2/2, Claude Code 0/2 → 2/2, Codex 2/2 → 2/2). Observation bytes −49% on Antigravity, −85% on Claude Code, −65% on Codex; tool calls −22% and wall time −54% on Antigravity. Claude weighted tokens +3.6%. Two repetitions per cell; OpenCode not measured (its catalogue does not load in the isolated bench profile). |
 | Compact command output (RTK OSS 1.3.0) for Claude Code in Autopilot, 3 repetitions on three tasks | 9/9 → 9/9 correct. Tool calls −15.2% (95% CI −27.1% to −2.3%), −20.0% on the two shell-heavy tasks; weighted tokens −10.7% (CI −22.7% to +3.6%, not proven); wall time −2.6%. |
 | Structured MCP results shown as a projection (0.21) | Bytes reaching the model −99.7% on a 376 KB result; 7/7 → 7/7 correct with the error signal kept. Claude weighted tokens −43%, OpenCode context −55%, Antigravity input −22%. Codex not measured (no credit). |
+| Main content for Moli pages (0.25), 16 paired runs on a browser task with long navigation | 8/8 → 8/8 correct. Weighted tokens −15% on Claude Code and −29% on Codex, OpenCode context −27%, Antigravity input −48%; Claude Code tool calls −31%. Rejected in Round 3 for lack of a quality gain; adopted under the 0.25 gate (−10% tokens or −15% tool calls, no correct answer lost). |
 
 ### Rejected or not proven
 
@@ -58,7 +59,6 @@ Each efficiency change is measured live before and after on the same tasks, with
 | Lean replies for Codex | 6/6 → 6/6 correct over two repetitions, but input tokens −1.9%, tool calls 32 → 41 and wall time +8%; reply text −13% came mostly from one cell. Codex turns leave the rules out. |
 | Code Mode always on | No configuration passed the gate; Automatic stays the default. Qwen3-Coder 30B gained on repeated edits, lost on log filtering and never called `llm()`. |
 | Line-range reads with a read ledger | 0 calls to the new read tool in 18 live cells: the CLIs kept their own readers, so no saving could be attributed. |
-| Main-content extraction for Moli pages | Page bytes −98.7% to −99.0%, but correct answers 2/2 → 2/2: the required quality gain was not observed. |
 | Dedicated review package | 2/2 → 2/2 and 6/6 → 6/6 defects found, wall time +14.5%, reviewer input −4.3%. Not enough to adopt. |
 | Context compiler (deduplicated history) | Antigravity input +3.0%, wall time +33.0%; the handoff cell could not run (quota). |
 | RTK for Codex and OpenCode | Codex: input +0.7%, tool calls −3.3%, wall time +32%. OpenCode: context −7.6% (CI −24.7% to +15.2%), tool calls +17.1%. All correct; no saving. |

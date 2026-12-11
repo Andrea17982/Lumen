@@ -94,10 +94,10 @@ pub fn tools() -> Value {
     let tool = |name: &str, description: &str, properties: Value, required: Value, read: bool| json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":properties,"required":required,"additionalProperties":false},"annotations":{"readOnlyHint":read,"destructiveHint":!read,"openWorldHint":true}});
     let string = json!({"type":"string"});
     json!([
-        tool("web_fetch","Read a URL as Markdown with Moli. Executes page JavaScript; does not load images or layout. Results are bounded and marked if truncated.",json!({"url":string}),json!(["url"]),true),
+        tool("web_fetch","Read a URL as Markdown with Moli. Returns main content by default; full=true includes the entire page. Executes page JavaScript; does not load images or layout. Results are bounded and marked if truncated.",json!({"url":string,"full":{"type":"boolean"}}),json!(["url"]),true),
         tool("web_search","Search the public web through Moli (no search API key). Returns search-page text and source links. A challenge or empty page is not a successful search.",json!({"query":string}),json!(["query"]),true),
         tool("browser_navigate","Open an HTTP(S) page in this conversation's persistent Moli tab. Returns visible text and links.",json!({"url":string}),json!(["url"]),true),
-        tool("browser_extract","Read the current Moli page and interactive selectors. Set incremental=true for changes, and diagnostics=true for late errors after a diagnostic click.",json!({"incremental":{"type":"boolean"},"diagnostics":{"type":"boolean"}}),json!([]),true),
+        tool("browser_extract","Read the current Moli page (main content; full=true for the entire page) and interactive selectors. Set incremental=true for changes, and diagnostics=true for late errors after a diagnostic click.",json!({"incremental":{"type":"boolean"},"diagnostics":{"type":"boolean"},"full":{"type":"boolean"}}),json!([]),true),
         tool("browser_click","Click a CSS selector and return page changes and interactive selectors. Set diagnostics=true to collect console errors and failed requests for this click. May submit forms or modify remote state.",json!({"selector":string,"diagnostics":{"type":"boolean"}}),json!(["selector"]),false),
         tool("browser_fill","Fill an input and dispatch input/change events. Returns page changes and interactive selectors. May modify remote state.",json!({"selector":string,"value":string}),json!(["selector","value"]),false),
         tool("browser_evaluate","Evaluate JavaScript in the current page. Use for page interaction when selectors are insufficient. May modify remote state.",json!({"expression":string}),json!(["expression"]),false),
@@ -637,9 +637,13 @@ async fn result(scope: Arc<Scope>, name: &str, args: &Value) -> Value {
         if let Ok(mut touched) = scope.context.touched.lock() {
             *touched = std::time::Instant::now();
         }
+        let full = matches!(name, "web_fetch" | "browser_extract")
+            .then(|| full_page(args))
+            .transpose()?
+            .unwrap_or(false);
         if name == "web_fetch" || name == "web_search" {
             let content = if name == "web_fetch" {
-                fetch(&url(text(args, "url")?)?).await?
+                fetch(&url(text(args, "url")?)?, full).await?
             } else {
                 search(text(args, "query")?).await?
             };
@@ -725,20 +729,37 @@ fn compact_native_result(provider: &Provider, value: &mut Value) -> Result<(), S
     }
     Ok(())
 }
-async fn fetch(address: &str) -> Result<String, String> {
+const MAIN_CONTENT: &str = include_str!("browser_main_content.js");
+
+fn full_page(args: &Value) -> Result<bool, String> {
+    args.get("full")
+        .map(|value| {
+            value
+                .as_bool()
+                .ok_or_else(|| "full must be a boolean".into())
+        })
+        .unwrap_or(Ok(false))
+}
+
+async fn fetch(address: &str, full: bool) -> Result<String, String> {
     let mut c = crate::proc::command(executable()?);
+    c.args([
+        "fetch",
+        "--fail",
+        "--dump",
+        "markdown",
+        "--timeout",
+        "15000",
+        "--wait",
+        "done",
+    ]);
+    if !full {
+        c.arg("--eval").arg(format!(
+            "(()=>{{{MAIN_CONTENT} if(typeof document === 'undefined')return; const main=moliMainContent(); if(main)document.body.replaceChildren(...main.childNodes);}})()"
+        ));
+    }
     let mut child = c
-        .args([
-            "fetch",
-            "--fail",
-            "--dump",
-            "markdown",
-            "--timeout",
-            "15000",
-            "--wait",
-            "done",
-            address,
-        ])
+        .arg(address)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
@@ -762,7 +783,7 @@ async fn search(query: &str) -> Result<String, String> {
     ] {
         let mut address = reqwest::Url::parse(endpoint).unwrap();
         address.query_pairs_mut().append_pair("q", query);
-        if let Ok(content) = fetch(address.as_str()).await {
+        if let Ok(content) = fetch(address.as_str(), true).await {
             let lower = content.to_lowercase();
             let blocked = [
                 "unusual traffic",
@@ -1071,17 +1092,31 @@ impl Engine {
         }
         Ok(v["result"]["value"].clone())
     }
-    async fn extract(&mut self, incremental: bool, diagnostics: bool) -> Result<Value, String> {
-        let snapshot = self.evaluate(r#"(()=>{
-            const body=document.body?.cloneNode(true);
+    async fn extract(
+        &mut self,
+        incremental: bool,
+        diagnostics: bool,
+        full_page: bool,
+    ) -> Result<Value, String> {
+        let selection = if full_page {
+            "const main=null;"
+        } else {
+            "const main=moliMainContent();"
+        };
+        let script = format!(
+            "(()=>{{{MAIN_CONTENT} {selection}
+"
+        ) + r#"            const body=(main || document.body)?.cloneNode(true);
             body?.querySelectorAll('script,style,noscript,template').forEach(e=>e.remove());
+            if(main) body.querySelectorAll('h1,h2,h3,h4,h5,h6,p,li,section').forEach(e=>e.append('\n'));
             const controls=Array.from(document.querySelectorAll('button[id],input[id],select[id],textarea[id],[role="button"][id]'))
               .filter(e=>e.id.length<=120 && /^[A-Za-z_][\w-]*$/.test(e.id) && !e.disabled && !e.closest('[hidden],[inert],[aria-hidden="true"],[aria-disabled="true"]') && e.getClientRects().length && getComputedStyle(e).visibility!=='hidden')
               .slice(0,24).map(e=>({selector:'#'+e.id,label:(e.getAttribute('aria-label')||e.textContent||e.getAttribute('placeholder')||'').trim().slice(0,120)}));
             return {url:location.href,title:document.title.slice(0,500),text:(body?.textContent||'').slice(0,48000),
-              links:Array.from(document.querySelectorAll('a[href]')).slice(0,100).map(a=>({text:(a.textContent||'').slice(0,200),url:a.href})),
+              links:Array.from((main || document).querySelectorAll('a[href]')).slice(0,100).map(a=>({text:(a.textContent||'').slice(0,200),url:a.href})),
               controls};
-        })()"#).await?;
+        })()"#;
+        let snapshot = self.evaluate(&script).await?;
         if snapshot["url"].as_str().is_none() || snapshot["text"].as_str().is_none() {
             return Err("Moli returned an invalid observation".into());
         }
@@ -1172,19 +1207,22 @@ impl Engine {
                 })
                 .await
                 .map_err(|_| "Moli page did not finish loading")?;
-                self.extract(false, false).await?
+                self.extract(false, false, false).await?
             }
-            "browser_extract" => self.extract(incremental, diagnostics).await?,
+            "browser_extract" => {
+                self.extract(incremental, diagnostics, full_page(args)?)
+                    .await?
+            }
             "browser_click" => {
                 let selector = json!(text(args, "selector")?);
                 self.evaluate(&format!("(()=>{{let e=document.querySelector({selector});if(!e)throw Error('Selector not found');e.click();return true}})()")).await?;
-                self.extract(true, diagnostics).await?
+                self.extract(true, diagnostics, false).await?
             }
             "browser_fill" => {
                 let selector = json!(text(args, "selector")?);
                 let value = json!(args["value"].as_str().ok_or("value is required")?);
                 self.evaluate(&format!("(()=>{{let e=document.querySelector({selector});if(!e)throw Error('Selector not found');e.value={value};e.dispatchEvent(new Event('input',{{bubbles:true}}));e.dispatchEvent(new Event('change',{{bubbles:true}}));return true}})()")).await?;
-                self.extract(true, false).await?
+                self.extract(true, false, false).await?
             }
             "browser_evaluate" => self.evaluate(text(args, "expression")?).await?,
             "browser_screenshot" => {
@@ -2192,10 +2230,11 @@ pub(crate) mod tests {
         let fixture = Router::new()
             .route("/", axum::routing::get(|| async {
                 axum::response::Html(r#"<html><head><title>Moli fixture</title></head><body>
-                <h1>Real browser fixture</h1><input id="field">
+                <nav><a href="/archive">Archive Navigation Marker</a></nav>
+                <main><h1>Real browser fixture</h1><input id="field">
                 <button id="go" onclick="document.getElementById('out').textContent=document.getElementById('field').value">Apply</button>
                 <button id="probe" onclick="fetch('/broken').then(()=>console.error('fixture diagnostic'))">Probe</button>
-                <p id="out">before</p><a href="/next">Next</a>
+                <p id="out">before</p><a href="/next">Next</a><a href="/next">Duplicate</a></main>
                 <script>document.body.setAttribute('data-js','executed')</script></body></html>"#)
             }))
             .route("/broken", axum::routing::get(|| async { StatusCode::SERVICE_UNAVAILABLE }));
@@ -2205,9 +2244,28 @@ pub(crate) mod tests {
         let fetched = r.call("web_fetch", &json!({"url":address})).await;
         assert_ne!(fetched["isError"], true, "{fetched}");
         assert!(fetched.to_string().contains("Real browser fixture"));
+        assert!(!fetched.to_string().contains("Archive Navigation Marker"));
+        let full = r
+            .call("web_fetch", &json!({"url":address,"full":true}))
+            .await;
+        assert!(
+            full.to_string().contains("Archive Navigation Marker"),
+            "{full}"
+        );
         let page = r.call("browser_navigate", &json!({"url":address})).await;
         assert_ne!(page["isError"], true, "{page}");
         assert!(page.to_string().contains("Moli fixture"));
+        let snapshot: Value =
+            serde_json::from_str(page["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(snapshot["links"].as_array().unwrap().len(), 1);
+        assert!(!page.to_string().contains("Archive Navigation Marker"));
+        let full = r.call("browser_extract", &json!({"full":true})).await;
+        assert!(
+            full.to_string().contains("Archive Navigation Marker"),
+            "{full}"
+        );
+        let invalid = r.call("browser_extract", &json!({"full":"true"})).await;
+        assert_eq!(invalid["isError"], true, "{invalid}");
         let filled = r
             .call(
                 "browser_fill",
