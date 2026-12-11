@@ -112,8 +112,8 @@ export async function daemonClient(
               ? [path.resolve('tests/fixtures/cli'), ...(fixturePathOnly
                   ? [path.join(process.env.SystemRoot, 'System32'), path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0'), path.dirname(process.execPath)]
                   : [process.env.PATH])].join(';')
-              : process.env.PATH
-            : process.env.PATH,
+              : env.PATH ?? process.env.PATH
+            : env.PATH ?? process.env.PATH,
       },
     });
   async function ready() {

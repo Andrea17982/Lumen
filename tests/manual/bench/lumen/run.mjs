@@ -7,7 +7,7 @@ import { DatabaseSync, backup } from 'node:sqlite';
 import { daemonClient, sleep } from '../../../daemon-harness.mjs';
 import { copyTree, pathExists, runCommand } from '../lib/exec.mjs';
 import { campaignResults } from '../lib/state.mjs';
-import { benchHome, rotatesCredentials } from '../lib/homes.mjs';
+import { benchHome, rotatesCredentials, tidyBenchHome } from '../lib/homes.mjs';
 
 function sourceRoot() {
   const appData = process.env.APPDATA;
@@ -168,9 +168,20 @@ export async function runLumen({
   repoContext,
   verifyChanges = false,
   leanReplies = false,
+  env = {},
+  sharedMemory = null,
   logDir,
 }) {
+  await tidyBenchHome(provider);
   const data = await prepareDataDir({ campaign, provider, arm, repoContext });
+  // A memory task's global preferences: written for this cell only, removed after it, so the
+  // reused data dir never carries them into another task.
+  const globalMemory = path.join(data, 'shared', 'MEMORY.md');
+  await rm(globalMemory, { force: true });
+  if (sharedMemory) {
+    await mkdir(path.dirname(globalMemory), { recursive: true });
+    await writeFile(globalMemory, sharedMemory, 'utf8');
+  }
   {
     const settingsPath = path.join(data, 'settings.json');
     const settings = JSON.parse(await readFile(settingsPath, 'utf8'));
@@ -178,7 +189,8 @@ export async function runLumen({
     settings.leanReplies = leanReplies;
     await writeFile(settingsPath, `${JSON.stringify(settings, null, 2)}\n`, 'utf8');
   }
-  const client = await daemonClient(data, undefined, { useFixtures: false, cleanEnv: true });
+  // `env`: what a Round 4 arm's tool needs in the agents' environment (PATH, its own state).
+  const client = await daemonClient(data, undefined, { useFixtures: false, cleanEnv: true, env });
   const daemon = client.start();
   let stderr = '';
   daemon.stderr.on('data', (chunk) => {
@@ -312,6 +324,7 @@ export async function runLumen({
     result.wallMs = Date.now() - started;
     result.stderr = stderr;
     await call('__shutdown', {}, 5_000).catch(() => {});
+    await rm(globalMemory, { force: true }).catch(() => {});
     await Promise.race([new Promise((resolve) => daemon.once('exit', resolve)), sleep(5000)]);
     if (daemon.exitCode === null) {
       await runCommand('taskkill.exe', ['/pid', String(daemon.pid), '/T', '/F'], {
