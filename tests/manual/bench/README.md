@@ -31,7 +31,7 @@ node tests/manual/bench/stats.mjs wp0
 node tests/manual/bench/cleanup.mjs wp0
 ```
 
-`--yes` is required for a real run; without it every invocation is a dry run. Failed and timeout cells are kept as evidence and skipped by a later `--resume`; use a new `--rep` (or `--retry-failed`) to try again. `--cleanup` removes the campaign's copies, worktrees and artifacts (under the OS temp root) when the run finishes.
+`--yes` is required for a real run; without it every invocation is a dry run. Failed and timeout cells are kept as evidence and skipped by a later `--resume`; use a new `--rep` (or `--retry-failed`) to try again. `--reps <n>` overrides the stage's repetition count. `LUMEN_BENCH_DAEMON` points the Lumen arm at a specific built daemon, so a baseline and a feature build can be compared without switching branches. `--cleanup` removes the campaign's copies, worktrees and artifacts (under the OS temp root) when the run finishes.
 
 ## Budget (2026-12-01)
 
@@ -71,3 +71,5 @@ A `done` cell is never rerun. An interrupted cell is `abandoned`: the worktree i
 ## Task definitions
 
 `notes/bench-tasks/README.md` documents the schema. Current slice: two Lumen tasks (N1 truth and N2 rename) to exercise the harness; N3/N4 and the other repositories are added before Stage A is declared complete.
+
+Review cells set `autoReview: true`. The Lumen arm copies the reader and the partner account (Claude for a Codex writer, GPT otherwise) into the isolated data dir; `parseLumen` records the reviewer provider and model, and the `reviewAllOf` check reads the review notes. Setup steps may use `fixture` to copy a directory from `tests/fixtures/bench/` into the worktree.
