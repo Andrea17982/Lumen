@@ -211,7 +211,46 @@ describe('Sync', () => {
     daemon.calls.length = 0;
     daemon.emit({ event: 'lumen:resync', payload: {} });
     await settle();
-    expect(daemon.calls.sort()).toEqual(['gatekeeper_snapshot', 'get_messages', 'get_usage', 'list_accounts', 'list_sessions', 'list_workspaces', 'onboarding_state', 'pending_questions', 'plugin_contributions']);
+    expect(daemon.calls.sort()).toEqual(['gatekeeper_snapshot', 'get_messages', 'get_usage', 'license_status', 'list_accounts', 'list_sessions', 'list_workspaces', 'onboarding_state', 'pending_questions', 'plugin_contributions']);
+  });
+
+  it('reads the Lumen Pro status on connection and follows its event', async () => {
+    const free = { available: true, state: 'free', active: false, keyHint: null, expiresAt: null, verifiedAt: null, checkedAt: null, offlineUntil: null, problem: null, purchaseUrl: null };
+    const daemon = fakeDaemon({ list_sessions: () => [], license_status: () => free });
+    const sync = new Sync(daemon.transport);
+    await sync.start();
+    await settle();
+    expect(sync.getState().license?.state).toBe('free');
+    daemon.emit({ event: 'lumen:license', payload: { ...free, state: 'pro', active: true, keyHint: '04DA' } });
+    expect(sync.getState().license).toMatchObject({ state: 'pro', active: true, keyHint: '04DA' });
+    sync.stop();
+  });
+
+  it('keeps the known Pro status when a later read fails', async () => {
+    let fail = false;
+    const known = { available: true, state: 'pro', active: true, keyHint: '04DA', expiresAt: null, verifiedAt: 1, checkedAt: 1, offlineUntil: null, problem: null, purchaseUrl: null };
+    const daemon = fakeDaemon({ list_sessions: () => [], license_status: () => {
+      if (fail) throw 'Cannot confirm command: timed out';
+      return known;
+    } });
+    const sync = new Sync(daemon.transport);
+    await sync.start();
+    await settle();
+    fail = true;
+    daemon.emit({ event: 'lumen:resync', payload: {} });
+    await settle();
+    expect(sync.getState().license?.state).toBe('pro');
+    sync.stop();
+  });
+
+  it('leaves Pro hidden when the daemon has no licence', async () => {
+    const daemon = fakeDaemon({ list_sessions: () => [] });
+    const sync = new Sync(daemon.transport);
+    await sync.start();
+    await settle();
+    expect(sync.getState().license).toBeUndefined();
+    expect(sync.getState().synced).toBe(true);
+    sync.stop();
   });
 
   it('reads the session list again when a turn starts or ends', async () => {
