@@ -1,7 +1,7 @@
 // Manual benchmark orchestrator for the efficiency plan. This is opt-in and
 // never runs in CI. It never opens the live Lumen data dir: the Lumen arm works
 // on a copy, the native arms on clean homes.
-import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
   DEFAULT_BUDGET,
@@ -81,6 +81,7 @@ function parseArgs(argv) {
     else if (arg === '--task') out.task = next();
     else if (arg === '--tasks') out.tasks = next();
     else if (arg === '--rep') out.rep = Number(next());
+    else if (arg === '--reps') out.reps = Number(next());
     else if (arg === '--arm') out.arm = next();
     else if (arg === '--arms') out.arms = next();
     else if (arg === '--limit') out.limit = Number(next());
@@ -105,6 +106,7 @@ function help() {
   --task <id>         one task id
   --arm <id>          N | L0 | L0-G | L1 | RTK | CM | GR (Round 4 arms are opt-in)
   --rep <n>           one repetition
+  --reps <n>          override the stage's repetition count
   --limit <n>         stop after n cells
   --resume            accepted for clarity; done cells are always skipped, pauses respected
   --retry-failed      also retry failed/timeout cells (default: skip them)
@@ -153,7 +155,7 @@ function effortsFor(stage, provider) {
 // Opt-in arms: never added to a campaign unless named with --arm or --arms.
 const OPT_IN_ARMS = ['L1', ...FEATURE_ARMS];
 
-function buildCells({ state, repos, tasks, stage, provider, taskId, taskIds, arm, arms, rep, retryFailed }) {
+function buildCells({ state, repos, tasks, stage, provider, taskId, taskIds, arm, arms, rep, reps, retryFailed }) {
   const categories = stage === 'b' ? STAGE_B : STAGE_A;
   const providers = !provider || provider === 'all' ? Object.keys(DEFAULT_BUDGET) : [provider];
   const taskFilter = taskIds ? new Set(taskIds.split(',')) : null;
@@ -175,7 +177,8 @@ function buildCells({ state, repos, tasks, stage, provider, taskId, taskIds, arm
         if (task.lumenOnly && a === 'N') continue;
         if (arm && a !== arm) continue;
         if (armFilter && !armFilter.has(a)) continue;
-        for (let r = 1; r <= Math.max(repsFor(stage, p), rep ?? 0); r++) {
+        const repetitions = reps ?? Math.max(repsFor(stage, p), rep ?? 0);
+        for (let r = 1; r <= repetitions; r++) {
           if (rep && r !== rep) continue;
           for (const effort of effortsFor(stage, p)) {
             if (budget.used + used >= budget.maxRuns) break;
@@ -246,7 +249,21 @@ async function applySetup(task, worktree) {
     return file;
   };
   for (const step of task.setup ?? []) {
-    if (step.kind === 'replace') {
+    if (step.kind === 'fixture') {
+      const target = step.to ?? step.name;
+      if (![step.name, target].every((name) => typeof name === 'string' && /^[a-z0-9][a-z0-9_-]*$/i.test(name))) {
+        throw new Error('Fixture source and destination must be directory names');
+      }
+      const source = path.join(ROOT, 'tests', 'fixtures', 'bench', step.name);
+      const destination = inside(target);
+      await mkdir(destination);
+      await cp(source, destination, { recursive: true, force: false, errorOnExist: true });
+    } else if (step.kind === 'writeFile') {
+      const file = inside(step.file);
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, typeof step.content === 'string' ? step.content : `${JSON.stringify(step.content, null, 2)}
+`, 'utf8');
+    } else if (step.kind === 'replace') {
       const file = inside(step.file);
       const before = await readFile(file, 'utf8');
       const occurrences = before.split(step.from).length - 1;
@@ -257,7 +274,11 @@ async function applySetup(task, worktree) {
         cwd: worktree,
         timeoutMs: (step.timeoutSeconds ?? 900) * 1000,
       });
-      if (r.code !== 0) throw new Error(`setup command failed: ${step.command}`);
+      if (r.code !== 0) {
+        throw new Error(
+          `setup command failed: ${step.command}\n${(r.stderr || r.stdout || '').slice(-2000)}`,
+        );
+      }
     } else if (step.kind === 'generateLog') {
       const r = await shell(step.command, {
         cwd: worktree,
@@ -338,6 +359,11 @@ async function verify(task, result, worktree) {
       const pass = check.kind === 'answerAllOf' ? matches.every(Boolean) : !matches.some(Boolean);
       checks.push({ kind: check.kind, patterns: check.patterns, matches, pass });
       ok &&= pass;
+    } else if (check.kind === 'reviewAllOf' || check.kind === 'reviewNoneOf') {
+      const matches = check.patterns.map((p) => new RegExp(p, 'i').test(result.reviewText ?? ''));
+      const pass = check.kind === 'reviewAllOf' ? matches.every(Boolean) : !matches.some(Boolean);
+      checks.push({ kind: check.kind, patterns: check.patterns, matches, pass });
+      ok &&= pass;
     } else {
       checks.push({ kind: check.kind, pass: false, error: 'unknown check' });
       ok = false;
@@ -365,12 +391,18 @@ async function runLumenArm(cell, { worktree, env, sharedMemory }) {
     task: cell.taskDefinition,
     worktree,
     provider: cell.provider,
+    partner: cell.taskDefinition.autoReview
+      ? cell.provider === 'codex'
+        ? 'claude'
+        : 'codex'
+      : null,
     model: cell.lumenModel,
     effort: cell.provider === 'antigravity' ? '' : cell.effort,
     arm: cell.arm,
     repoContext: cell.arm !== 'L0-G',
-    verifyChanges: cell.arm === 'V',
+    verifyChanges: cell.arm === 'V' || cell.taskDefinition.settings?.verifyChanges === true,
     leanReplies: cell.arm === 'L1',
+    settings: cell.taskDefinition.settings ?? {},
     env,
     sharedMemory,
     logDir: cell.artifacts,
@@ -425,6 +457,7 @@ async function main() {
     arm: args.arm,
     arms: args.arms,
     rep: args.rep,
+    reps: args.reps,
     retryFailed: args.retryFailed,
   });
   if (args.dryRun || !args.yes) {
@@ -476,12 +509,19 @@ async function main() {
     cell.campaign = args.campaign;
     cell.artifacts = artifactDir(args.campaign, cell);
     await mkdir(cell.artifacts, { recursive: true });
+    let site = null;
     try {
+      // N7 tasks browse a local fixture site, started for the cell only.
+      if (JSON.stringify(cell.taskDefinition).includes('{{N7_URL}}')) {
+        site = await (await import('../../fixtures/bench/n7/server.mjs')).serveWorkflow();
+        cell.taskDefinition = JSON.parse(JSON.stringify(cell.taskDefinition).replaceAll('{{N7_URL}}', site.url));
+      }
       await prepareWorktree({ repoDir, sha: baseSha, target: worktree });
       await applySetup(cell.taskDefinition, worktree);
       cell.feature = await applyFeature({ arm: cell.arm, task: cell.taskDefinition, provider: cell.provider, worktree, artifacts: cell.artifacts });
     } catch (error) {
       console.error(`${cell.id} setup failed: ${error.message ?? error}`);
+      site?.close();
       await removeWorktree(repoDir, worktree).catch(() => {});
       continue;
     }
@@ -528,6 +568,11 @@ async function main() {
         tool_calls: result.toolCalls ?? 0,
         tool_result_bytes: null,
         round_trips: result.assistantMessages ?? 0,
+        reviewer: result.reviewerProvider ?? null,
+        reviewer_model: result.reviewerModel ?? null,
+        reviewer_input: result.reviewerInput ?? 0,
+        review_rounds: result.reviews?.length ?? 0,
+        review_chars: result.reviewText?.length ?? 0,
         wall_ms: result.wallMs ?? Date.now() - started,
         quota_before: result.quota?.before ?? null,
         quota_after: result.quota?.after ?? null,
@@ -581,6 +626,7 @@ async function main() {
       await writeResume(state, `Cella ${cell.id} abbandonata: ${message}`).catch(() => {});
       console.error(`${cell.id} abandoned: ${message}`);
     } finally {
+      site?.close();
       await cell.feature?.cleanup?.().catch((error) => console.warn(`feature cleanup failed: ${error.message ?? error}`));
       await removeWorktree(repoDir, worktree).catch((error) => {
         console.warn(`worktree cleanup deferred for ${worktree}: ${error.message ?? error}`);
