@@ -201,33 +201,8 @@ async fn read_keeping<R: tokio::io::AsyncRead + Unpin>(
     }
 }
 
-/// Every usable model of the profile: real names, reasoning variants and console-credit labels.
-/// Providers the profile enables only advertise themselves; catalogue-only providers (activation
-/// `auto`, e.g. an unconnected OpenRouter) are left out.
-pub async fn models(
-    workspace: Option<&Path>,
-    cancel: Option<tokio::sync::watch::Receiver<bool>>,
-) -> Result<Vec<ModelInfo>, String> {
-    // OpenCode 2.4 answers before its integrations finish loading: a freshly started server lists
-    // no models and no providers. The background service warms up and keeps them, so ask it again
-    // for a few seconds until the catalogue appears.
-    let mut attempt = 0;
-    let (catalog, default, providers) = loop {
-        let (catalog, default, providers) = tokio::join!(
-            request(workspace, "/api/model", cancel.clone(), false),
-            request(workspace, "/api/model/default", cancel.clone(), false),
-            request(workspace, "/api/provider", cancel.clone(), false),
-        );
-        let catalog = catalog?;
-        attempt += 1;
-        let empty = catalog.as_array().is_some_and(Vec::is_empty);
-        if !empty || attempt >= CATALOG_ATTEMPTS || cancel.as_ref().is_some_and(|c| *c.borrow()) {
-            break (catalog, default, providers);
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(750)).await;
-    };
-    let default = default.unwrap_or(Value::Null);
-    let providers = providers.unwrap_or(Value::Null);
+/// The catalogue's models that the profile can run, given the providers it enables.
+fn usable(catalog: &Value, default: &Value, providers: &Value) -> Vec<ModelInfo> {
     // An empty provider list means "not loaded yet", not "nothing enabled".
     let enabled = providers
         .as_array()
@@ -238,12 +213,46 @@ pub async fn models(
                 .filter_map(|p| p["id"].as_str().map(str::to_owned))
                 .collect::<std::collections::HashSet<_>>()
         });
-    let mut models = catalog
+    catalog
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|v| model_from(v, &default, enabled.as_ref()))
-        .collect::<Vec<_>>();
+        .filter_map(|v| model_from(v, default, enabled.as_ref()))
+        .collect()
+}
+
+/// Every usable model of the profile: real names, reasoning variants and console-credit labels.
+/// Providers the profile enables only advertise themselves; catalogue-only providers (activation
+/// `auto`, e.g. an unconnected OpenRouter) are left out.
+pub async fn models(
+    workspace: Option<&Path>,
+    cancel: Option<tokio::sync::watch::Receiver<bool>>,
+) -> Result<Vec<ModelInfo>, String> {
+    // OpenCode 2.4 answers before its integrations finish loading: a freshly started server, or
+    // a folder it has not opened yet, lists no models, or lists them while its providers are
+    // still loading (none of the subscription's providers is enabled yet). The service warms up
+    // and keeps them, so ask it again for a few seconds until usable models appear.
+    let mut attempt = 0;
+    let mut models = loop {
+        let (catalog, default, providers) = tokio::join!(
+            request(workspace, "/api/model", cancel.clone(), false),
+            request(workspace, "/api/model/default", cancel.clone(), false),
+            request(workspace, "/api/provider", cancel.clone(), false),
+        );
+        let models = usable(
+            &catalog?,
+            &default.unwrap_or(Value::Null),
+            &providers.unwrap_or(Value::Null),
+        );
+        attempt += 1;
+        if !models.is_empty()
+            || attempt >= CATALOG_ATTEMPTS
+            || cancel.as_ref().is_some_and(|c| *c.borrow())
+        {
+            break models;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(750)).await;
+    };
     if models.is_empty() {
         return Err("OpenCode returned no supported model identifiers".into());
     }
@@ -499,6 +508,17 @@ mod tests {
         assert!(!ids.iter().any(|id| id.contains("openrouter")
             || id.contains("no-tools")
             || id.contains("disabled")));
+    }
+
+    #[test]
+    fn providers_still_loading_leave_no_usable_model_so_the_catalogue_is_asked_again() {
+        let rows = catalog();
+        let provider = catalog()[0]["providerID"].as_str().unwrap().to_owned();
+        let loading = json!([{"id":"some-other-provider","activation":"enabled"}]);
+        assert!(usable(&rows, &Value::Null, &loading).is_empty());
+        let loaded = json!([{"id":provider,"activation":"enabled"}]);
+        assert!(!usable(&rows, &Value::Null, &loaded).is_empty());
+        assert!(!usable(&rows, &Value::Null, &json!([])).is_empty());
     }
 
     #[test]
