@@ -5,6 +5,10 @@ import { lstat, mkdir, readdir, readFile, realpath, rm, symlink, writeFile } fro
 import path from 'node:path';
 import { DatabaseSync, backup } from 'node:sqlite';
 import { daemonClient, sleep } from '../../../daemon-harness.mjs';
+
+// A deadline raced against a call: unreferenced, so a won race leaves no timer keeping the
+// runner alive until it fires (a 20-minute task timeout used to idle every cell that long).
+const deadline = (ms) => new Promise((resolve) => setTimeout(resolve, ms).unref());
 import { copyTree, pathExists, runCommand } from '../lib/exec.mjs';
 import { campaignResults } from '../lib/state.mjs';
 import { benchHome, rotatesCredentials, tidyBenchHome } from '../lib/homes.mjs';
@@ -235,7 +239,7 @@ export async function runLumen({
   const call = async (command, args = {}, timeoutMs = 15_000) =>
     Promise.race([
       client.call(command, args),
-      sleep(timeoutMs).then(() => {
+      deadline(timeoutMs).then(() => {
         throw new Error(`IPC ${command} timed out`);
       }),
     ]);
@@ -307,7 +311,7 @@ export async function runLumen({
         .catch((error) => ({ error: String(error) }));
       const raced = await Promise.race([
         sent.then((value) => ({ value })),
-        sleep(timeout).then(() => ({ timeout: true })),
+        deadline(timeout).then(() => ({ timeout: true })),
       ]);
       if (raced.timeout) {
         result.timedOut = true;
@@ -371,7 +375,7 @@ export async function runLumen({
     result.stderr = stderr;
     await call('__shutdown', {}, 5_000).catch(() => {});
     await rm(globalMemory, { force: true }).catch(() => {});
-    await Promise.race([new Promise((resolve) => daemon.once('exit', resolve)), sleep(5000)]);
+    await Promise.race([new Promise((resolve) => daemon.once('exit', resolve)), deadline(5000)]);
     if (daemon.exitCode === null) {
       await runCommand('taskkill.exe', ['/pid', String(daemon.pid), '/T', '/F'], {
         timeoutMs: 10_000,
