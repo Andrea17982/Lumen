@@ -46,7 +46,7 @@ The local daemon owns storage, accounts, process and API execution, permissions,
 
 1. Validate the session, folder, model and permissions, then persist the request.
 2. Acquire a job slot and, for writes, the canonical-workspace lock.
-3. Build a native continuation, or the bounded replay that is actually needed. Resolve Auto or Orchestra only when selected.
+3. Build a native continuation, or the bounded replay that is actually needed. Resolve Auto when selected; Auto at Best quality turns a complex request into an Orchestra run.
 4. Register the invocation's Moli capability and environment, then launch the CLI, the API loop or the Ollama loop. Prompts go to stdin and are never assembled into shell strings.
 5. Normalize text, questions, child agents, browser activity and images. Text deltas are coalesced at 24 ms.
 6. Persist checkpoints, run any review, integration or validation, then record the final state. A provider "done" does not certify the task.

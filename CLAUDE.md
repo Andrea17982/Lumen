@@ -7,7 +7,7 @@ Claude Code is the only agent developing this repository. Product code that inte
 ## State (Nov 2026)
 
 - Current release: see [release notes](docs/release-notes/README.md).
-- The client was rewritten from scratch (milestones M0 to M10, all merged): `src/` (React) and `src-tauri/desktop/` (Tauri shell). It covers the design system, EN/IT, the daemon link with a synced cache, the conversation, attention and recovery, projects and sessions, accounts and quota, Orchestra as one switch, settings and extensions (sandboxed plugin panels), tray and notifications, the task branch bar, and the NSIS installer with the service as a sidecar.
+- The client was rewritten from scratch (milestones M0 to M10, all merged): `src/` (React) and `src-tauri/desktop/` (Tauri shell). It covers the design system, EN/IT, the daemon link with a synced cache, the conversation, attention and recovery, projects and sessions, accounts and quota, Orchestra (automatic in Auto at Best quality, no switch), settings and extensions (sandboxed plugin panels), tray and notifications, the task branch bar, and the NSIS installer with the service as a sidecar.
 - Roadmap, decisions and frontend research are in `notes/ROADMAP.md`. That file is private: read it before planning product work, never commit it and never link it from tracked files.
 
 ## Layout

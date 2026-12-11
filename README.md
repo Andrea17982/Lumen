@@ -27,14 +27,14 @@ Lumen is free, MIT licensed and still in alpha. Try it, fork it, open an issue o
 
 - **Picks an agent for you, and learns your taste.** Lumen chooses an available agent, model and reasoning for your request and shows its choice first: keep it or pick another. It learns from your picks, so the next proposal for the same kind of request matches what you prefer. When a quota runs out, another agent can pick up where it left off.
 - **Lets you choose how agents get permission.** Use read-only access, approve edits as they come up, or enable Autopilot.
-- **Splits large tasks with Orchestra.** Once you approve the plan, agents can work in parallel, including across subscriptions.
+- **Splits large tasks with Orchestra, by itself.** With Auto at Best quality, a big task with several parts is planned by one model and shared among your agents, including across subscriptions, once you approve the plan.
 - **Shares project memory.** Agents read decisions from `LUMEN.md` so the project has one place for shared context.
 - **Keeps work running in the background.** You can choose whether Lumen stays in the notification area after you close the window.
 - **Keeps tool output readable.** Long successful build and test logs are compacted to their signal; failures, machine formats and the full log in `.lumen/spill/` are untouched.
 
-Orchestra and **Code Mode** are available in Settings. Code Mode groups tool calls into one script to save tokens and draws on Anthropic's experimental approach. **Lean replies**, on by default, gives every agent except Codex the same rules for short answers and small changes, condensed from [Chisle](https://github.com/JayPokale/Chisle). Lumen also uses the Moli browser to reduce the amount of web content agents need to process.
+**Code Mode** is available in Settings. It groups tool calls into one script to save tokens and draws on Anthropic's experimental approach. **Lean replies**, on by default, gives every agent except Codex the same rules for short answers and small changes, condensed from [Chisle](https://github.com/JayPokale/Chisle). Lumen also uses the Moli browser to reduce the amount of web content agents need to process.
 
-<img src="docs/images/settings.png" alt="Lumen settings with Orchestra and Code Mode">
+<img src="docs/images/settings.png" alt="Lumen settings with Lean replies and Code Mode">
 
 <img src="docs/images/accounts.png" alt="Lumen provider account settings">
 

@@ -839,19 +839,7 @@ pub async fn ask(
         .map(router::model_tier)
         .unwrap_or_else(|| router::task_tier(task));
     let tier = orchestrator_tier(&options.auto_policy, rated_tier);
-    let model = if options.mode != "auto" {
-        if let Some(id) = plan.model.as_deref() {
-            models.iter().find(|m| m.id == id)
-        } else {
-            models
-                .iter()
-                .find(|m| m.is_default)
-                .or_else(|| models.first())
-        }
-    } else {
-        router::select_tier(&models, tier)
-    }
-    .ok_or("No orchestrator model available")?;
+    let model = router::select_tier(&models, tier).ok_or("No orchestrator model available")?;
     let mut st = State {
         stage: "asking".into(),
         task: task.into(),
@@ -2791,6 +2779,72 @@ mod tests {
     }
 
     #[test]
+    fn orchestra_runs_only_from_auto_at_best_quality_on_complex_work() {
+        let complex = crate::classify::Verdict {
+            complex: true,
+            ..crate::classify::heuristic("Fix the typo")
+        };
+        let simple = crate::classify::Verdict {
+            complex: false,
+            ..crate::classify::heuristic("Fix the typo")
+        };
+        let auto = |policy: AutoPolicy| RunOptions {
+            mode: "auto".into(),
+            auto_policy: policy,
+            ..Default::default()
+        };
+        assert!(wanted(&auto(AutoPolicy::Quality), false, &complex));
+        // Balanced and Save quota never split the work, however complex it is.
+        assert!(!wanted(&auto(AutoPolicy::Default), false, &complex));
+        assert!(!wanted(&auto(AutoPolicy::Budget), false, &complex));
+        // Best quality alone is not enough: the task must be complex and parallel.
+        assert!(!wanted(&auto(AutoPolicy::Quality), false, &simple));
+        // A provider the user named, an audit or a direct turn runs alone.
+        assert!(!wanted(&auto(AutoPolicy::Quality), true, &complex));
+        let audit = RunOptions {
+            audit_of: Some("m1".into()),
+            ..auto(AutoPolicy::Quality)
+        };
+        assert!(!wanted(&audit, false, &complex));
+        let direct = RunOptions {
+            mode: "claude".into(),
+            auto_policy: AutoPolicy::Quality,
+            ..Default::default()
+        };
+        assert!(!wanted(&direct, false, &complex));
+        // Work Lumen starts by itself (quota hand-off, routine, PR correction) never orchestrates.
+        let started_by_lumen = RunOptions {
+            route_chosen: true,
+            ..auto(AutoPolicy::Quality)
+        };
+        assert!(!wanted(&started_by_lumen, false, &complex));
+    }
+
+    #[test]
+    fn later_steps_of_a_run_keep_auto_at_best_quality() {
+        let sent = RunOptions {
+            mode: "claude".into(),
+            account_id: Some("a1".into()),
+            model: Some("opus".into()),
+            auto_policy: AutoPolicy::Default,
+            access_mode: Some(AccessMode::FileEdits),
+            ..Default::default()
+        };
+        let kept = team_options(sent);
+        assert_eq!(kept.mode, "auto");
+        assert_eq!(kept.auto_policy, AutoPolicy::Quality);
+        assert_eq!(
+            (kept.account_id.as_deref(), kept.model.as_deref()),
+            (None, None)
+        );
+        assert_eq!(
+            kept.access(),
+            AccessMode::FileEdits,
+            "access stays the conversation's"
+        );
+    }
+
+    #[test]
     fn autopilot_and_explicit_approval_do_not_publish_another_approval_gate() {
         use crate::test_support::Fixture;
         for (access, explicit, expected) in [
@@ -3618,6 +3672,36 @@ fn needs_replan(st: &State, session: &Session, options: &RunOptions) -> bool {
         || (st.read_only && options.access() != AccessMode::ReadOnly)
 }
 
+/// Whether a turn becomes an Orchestra run. There is no switch: only Auto at Best quality,
+/// and only when the request is complex enough for several agents to build parts of it in
+/// parallel (`Verdict::complex`). A provider the user named and audits run alone, and so does
+/// work Lumen starts by itself (`route_chosen`: a quota hand-off continues the partial work, a
+/// routine or a pull request correction runs unattended), so no plan is rebuilt from scratch.
+pub(crate) fn wanted(
+    options: &RunOptions,
+    provider_requested: bool,
+    verdict: &crate::classify::Verdict,
+) -> bool {
+    options.mode == "auto"
+        && options.auto_policy == AutoPolicy::Quality
+        && options.audit_of.is_none()
+        && !provider_requested
+        && !options.route_chosen
+        && verdict.complex
+}
+
+/// The options every later step of a run uses: Orchestra exists only in Auto at Best quality,
+/// so the team keeps that priority whatever the card or the composer sends with an answer or
+/// an approval. Access stays the conversation's own.
+fn team_options(mut options: RunOptions) -> RunOptions {
+    options.mode = "auto".into();
+    options.auto_policy = AutoPolicy::Quality;
+    // Auto picks each worker: a model pinned in a Direct composer does not belong to the run.
+    options.account_id = None;
+    options.model = None;
+    options
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn continue_message(
     app: crate::host::EventHub,
@@ -3629,6 +3713,7 @@ pub(crate) async fn continue_message(
     workspace_changed: bool,
     user_message_id: String,
 ) -> Result<Plan, String> {
+    let options = team_options(options);
     let (mut m, mut st) = load(&core, &id, &message)?;
     let a = account(&core, &st.orchestrator)?;
     let routed = Plan {
@@ -3755,6 +3840,7 @@ pub async fn orchestra_answer(
     skip: bool,
     options: RunOptions,
 ) -> Result<(), String> {
+    let options = team_options(options);
     let (mut m, mut st) = load(&core, &id, &message)?;
     if st.stage != "questions" {
         return Err("These questions were already answered.".into());
@@ -3788,6 +3874,7 @@ pub async fn orchestra_approve(
     edits: Vec<Edit>,
     options: RunOptions,
 ) -> Result<(), String> {
+    let options = team_options(options);
     let (mut m, mut st) = load(&core, &id, &message)?;
     if st.stage != "plan" {
         return Err("This plan was already handled.".into());

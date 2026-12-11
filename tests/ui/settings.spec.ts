@@ -62,7 +62,7 @@ async function seriousViolations(page: Page) {
   const { violations } = await new AxeBuilder({ page }).include('main').withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze();
   return violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id);
 }
-type Settings = { orchestra: boolean; codeMode: string; closeToTray: boolean; codeModeChosen: boolean; confirmAuto?: boolean; leanReplies?: boolean };
+type Settings = { codeMode: string; closeToTray: boolean; codeModeChosen: boolean; confirmAuto?: boolean; leanReplies?: boolean };
 const daemonSettings = async () => (await daemon.client.call('get_settings')) as Settings;
 
 test('General has few choices, each saved where it belongs', async ({ page }) => {

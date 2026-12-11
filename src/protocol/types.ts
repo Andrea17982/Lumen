@@ -98,7 +98,7 @@ export interface ModelInfo {
 
 export type AutoPolicy = 'budget' | 'default' | 'quality';
 
-/** `send_message` options. `mode` is "auto", or Direct with an account. Orchestra is M7. */
+/** `send_message` options. `mode` is "auto", or Direct with an account. Orchestra runs by itself in Auto at Best quality. */
 export interface RunOptions {
   mode: string;
   accountId?: string | null;

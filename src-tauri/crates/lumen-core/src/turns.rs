@@ -501,13 +501,9 @@ pub(crate) async fn submit(
         context::attachment_path(Path::new(&session.workspace), f)?;
     }
     stopped()?;
-    // Orchestra: complex Auto work is planned and split across agents.
+    // Orchestra: Auto at Best quality splits complex, parallel work across agents by itself.
     let mut orchestra_nogit = false;
-    if options.audit_of.is_none()
-        && requested.is_none()
-        && core.settings.lock().map(|s| s.orchestra).unwrap_or(false)
-        && verdict.complex
-    {
+    if crate::orchestra::wanted(&options, requested.is_some(), &verdict) {
         if options.access() != AccessMode::ReadOnly
             && gitops::toplevel(Path::new(&session.workspace))
                 .await

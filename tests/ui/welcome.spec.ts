@@ -72,7 +72,7 @@ test('configures appearance, verifies CLI sign-in, opens a folder and finishes t
   await expect(page.getByRole('heading', { name: 'Composer' })).toBeFocused();
   await page.getByRole('button', { name: 'New task' }).click();
   await expect(page.locator('[data-tour-highlight][data-tour-target="composer"]')).toBeVisible();
-  for (let index = 0; index < 7; index++) await page.getByRole('button', { name: 'Continue' }).click();
+  for (let index = 0; index < 6; index++) await page.getByRole('button', { name: 'Continue' }).click();
   await expect(page.getByRole('region', { name: 'Settings' }).getByRole('heading', { name: 'Maintenance' })).toHaveAttribute('data-tour-highlight', '');
   await accessible(page);
   await page.getByRole('button', { name: 'Finish tour' }).click();
