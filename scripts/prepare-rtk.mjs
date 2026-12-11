@@ -4,7 +4,7 @@
 // OSS build get no RTK; Lumen then runs commands unchanged.
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { chmod, copyFile, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -30,6 +30,8 @@ async function find(dir, name) {
   return null;
 }
 
+// The bundle always declares this folder, so it exists even without a build for this host.
+await mkdir(path.join(root, 'src-tauri/resources/rtk'), { recursive: true });
 const targets = process.platform === 'darwin' ? ['darwin-arm64', 'darwin-x64'] : [`${process.platform}-${process.arch}`];
 for (const target of targets) {
   const asset = manifest.assets[target];
@@ -57,12 +59,15 @@ for (const target of targets) {
     valid = (await hash(archive)) === asset[1];
   } catch {}
   if (!valid) {
-    const response = await fetch(`https://github.com/rtk-ai/rtk/releases/download/v${manifest.version}/${asset[0]}`);
+    const response = await fetch(`https://github.com/rtk-ai/rtk/releases/download/v${manifest.version}/${asset[0]}`, {
+      signal: AbortSignal.timeout(300_000),
+    });
     if (!response.ok) throw Error(`RTK download failed: HTTP ${response.status}`);
     await writeFile(archive, Buffer.from(await response.arrayBuffer()));
   }
   if ((await hash(archive)) !== asset[1]) throw Error(`RTK archive digest mismatch: ${target}`);
   const extracted = path.join(cache, 'extracted');
+  await rm(extracted, { recursive: true, force: true });
   await mkdir(extracted, { recursive: true });
   // Windows ships bsdtar, which reads zip.
   if (process.platform === 'win32') {

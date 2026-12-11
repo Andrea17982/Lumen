@@ -151,7 +151,9 @@ mod tests {
         assert!(!s.auto_fallback && s.close_to_tray && !s.open_at_login);
         assert!(s.ollama_model.is_empty() && s.self_heal);
         assert!(s.ollama_code_models.is_empty());
-        assert!(s.confirm_auto && s.lean_replies);
+        assert!(s.confirm_auto && s.lean_replies && s.compact_shell);
+        let saved = serde_json::to_value(&s).unwrap();
+        assert_eq!(saved["compactShell"], true);
     }
     #[test]
     fn saved_off_becomes_auto_unless_chosen() {

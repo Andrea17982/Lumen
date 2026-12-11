@@ -1,6 +1,6 @@
 {
   "version": "1.3.0",
-  "edition": "rtk-oss (Apache-2.0: hook core and command filters, no pipeline engine, no proxy)",
+  "edition": "rtk-oss (Apache-2.0: hook core and command filters, no pipeline engine; its llm-proxy command needs a separate rtk-proxy binary, not bundled and never used)",
   "assets": {
     "win32-x64": ["rtk-oss-x86_64-pc-windows-msvc.zip", "dafffdafcaf7213a5ce125e5d1ffe17207ce93bbb7b69214199b0bef11dc1341"],
     "darwin-x64": ["rtk-oss-x86_64-apple-darwin.tar.gz", "ba587b28643cdb883985b9546a8c919ca115f443c18d423549276f3211ae9fcb"],

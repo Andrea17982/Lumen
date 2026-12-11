@@ -54,13 +54,14 @@ fn target() -> String {
 fn executable() -> Result<PathBuf, String> {
     let file = if cfg!(windows) { "moli.exe" } else { "moli" };
     let relative = PathBuf::from("resources/moli").join(target()).join(file);
+    // Only debug builds look in the source tree, never at a release build machine's path.
     let candidates = [
         RESOURCES.get().map(|p| p.join(&relative)),
-        Some(
+        cfg!(debug_assertions).then(|| {
             PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                 .join("../..")
-                .join(&relative),
-        ),
+                .join(&relative)
+        }),
     ];
     candidates.into_iter().flatten().find(|p|p.is_file()).ok_or_else(|| "The bundled Moli browser is missing. Repair the Lumen installation (development: node scripts/prepare-moli.mjs).".into())
 }
