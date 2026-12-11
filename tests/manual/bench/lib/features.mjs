@@ -17,12 +17,21 @@ export function benchTools() {
 }
 
 // Files the arm adds: kept out of `git status`, the hidden checks and the diff artifact.
+// `info/exclude` is shared by every worktree of the repository, so the entries go to a file in
+// this worktree's own git dir, named by its per-worktree `core.excludesFile`.
 async function exclude(worktree, entries) {
-  const r = await runCommand('git', ['rev-parse', '--git-path', 'info/exclude'], { cwd: worktree, timeoutMs: 30_000 });
-  if (r.code !== 0) throw new Error(`Cannot locate the worktree's exclude file: ${r.stderr}`);
-  const file = path.resolve(worktree, r.stdout.trim());
-  await mkdir(path.dirname(file), { recursive: true });
-  await appendFile(file, `\n${entries.join('\n')}\n`, 'utf8');
+  const git = async (args) => {
+    const r = await runCommand('git', args, { cwd: worktree, timeoutMs: 30_000 });
+    if (r.code !== 0) throw new Error(`git ${args.join(' ')} failed in the cell worktree: ${r.stderr}`);
+    return r.stdout.trim();
+  };
+  const gitDir = path.resolve(worktree, await git(['rev-parse', '--git-dir']));
+  const common = path.resolve(worktree, await git(['rev-parse', '--git-common-dir']));
+  if (gitDir === common) throw new Error('The cell must run in a linked worktree, not the main checkout.');
+  await git(['config', 'extensions.worktreeConfig', 'true']);
+  const file = path.join(gitDir, 'bench-exclude');
+  await appendFile(file, `${entries.join('\n')}\n`, 'utf8');
+  await git(['config', '--worktree', 'core.excludesFile', file.replaceAll('\\', '/')]);
 }
 
 async function json(file, value) {
