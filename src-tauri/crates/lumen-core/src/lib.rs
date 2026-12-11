@@ -28,6 +28,7 @@ mod browser;
 mod capability_catalog;
 mod catalog;
 mod command_receipts;
+mod compact_shell;
 pub use command_receipts::dispatch as dispatch_receipted;
 mod cursor;
 mod droid;

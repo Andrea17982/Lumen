@@ -47,6 +47,7 @@ Each efficiency change is measured live before and after on the same tasks, with
 | Compact verification output for Codex corrections, 2 paired tasks | Input tokens outside cache −79.7%, 11/11 acceptance checks in both arms. [Method](https://github.com/Andrea17982/Lumen/releases/tag/v0.13.0) |
 | Lean replies (rules condensed from Chisle), 9 pairs on three tasks | 9/9 → 9/9 correct. OpenCode and Antigravity: reply text −36% (−39%, −34%), fewer tool calls and shorter wall time in all 6 pairs; the final wording rerun on OpenCode gave 3/3 correct, reply text −43%, tool calls 93 → 81. Claude Code (Sonnet): reply text −22%, output tokens −23%, tool calls 7 → 6, wall time −22%. One repetition per cell. |
 | Incremental Moli observations and click diagnostics, 12 paired runs on a multi-step browser task | 2/6 → 6/6 correct (Antigravity 0/2 → 2/2, Claude Code 0/2 → 2/2, Codex 2/2 → 2/2). Observation bytes −49% on Antigravity, −85% on Claude Code, −65% on Codex; tool calls −22% and wall time −54% on Antigravity. Claude weighted tokens +3.6%. Two repetitions per cell; OpenCode not measured (its catalogue does not load in the isolated bench profile). |
+| Compact command output (RTK OSS 1.3.0) for Claude Code in Autopilot, 3 repetitions on three tasks | 9/9 → 9/9 correct. Tool calls −15.2% (95% CI −27.1% to −2.3%), −20.0% on the two shell-heavy tasks; weighted tokens −10.7% (CI −22.7% to +3.6%, not proven); wall time −2.6%. |
 | Structured MCP results shown as a projection (0.21) | Bytes reaching the model −99.7% on a 376 KB result; 7/7 → 7/7 correct with the error signal kept. Claude weighted tokens −43%, OpenCode context −55%, Antigravity input −22%. Codex not measured (no credit). |
 
 ### Rejected or not proven
@@ -60,6 +61,9 @@ Each efficiency change is measured live before and after on the same tasks, with
 | Main-content extraction for Moli pages | Page bytes −98.7% to −99.0%, but correct answers 2/2 → 2/2: the required quality gain was not observed. |
 | Dedicated review package | 2/2 → 2/2 and 6/6 → 6/6 defects found, wall time +14.5%, reviewer input −4.3%. Not enough to adopt. |
 | Context compiler (deduplicated history) | Antigravity input +3.0%, wall time +33.0%; the handoff cell could not run (quota). |
+| RTK for Codex and OpenCode | Codex: input +0.7%, tool calls −3.3%, wall time +32%. OpenCode: context −7.6% (CI −24.7% to +15.2%), tool calls +17.1%. All correct; no saving. |
+| context-mode (hooks that divert large reads into a sandbox) | OpenCode: context +21%, tool calls +30%, wall time +11%. Claude Code: weighted tokens and tool calls higher. Licence (ELv2) also incompatible with bundling. |
+| Graphiti as project memory (facts with validity windows) | On a task where facts changed over time: 0/2 correct against 2/2; up to 129 tool calls. About 4,700 LLM input tokens per fact written, and it needs an extra LLM, a graph database and Python. |
 | Memory ranked by relevance and age | Prompt −87.1% in a local estimate, but a live retry quoted an outdated fact: quality gate failed. |
 
 ## Known limits

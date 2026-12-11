@@ -1559,6 +1559,21 @@
           "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
         }
       ]
+    },
+    {
+      "name": "rtk-oss",
+      "version": "1.3.0",
+      "license": "Apache-2.0",
+      "source": "https://github.com/rtk-ai/rtk/releases/tag/v1.3.0",
+      "note": "Bundled executable (OSS edition only), run as Claude Code's shell hook in Autopilot. Archive digests per platform in src-tauri/rtk-release.json.",
+      "archiveSha256": "dafffdafcaf7213a5ce125e5d1ffe17207ce93bbb7b69214199b0bef11dc1341",
+      "files": [
+        {
+          "original": "LICENSE",
+          "path": "rtk/LICENSE",
+          "sha256": "0d4d6a722737b8a3f9bd40868011f8d6522650eb93b6f3c36bf780bb54210a5f"
+        }
+      ]
     }
   ]
 }

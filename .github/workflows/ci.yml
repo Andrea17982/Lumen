@@ -22,6 +22,7 @@ jobs:
           workspaces: src-tauri
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml --all --check
       - run: node scripts/prepare-moli.mjs
+      - run: node scripts/prepare-rtk.mjs
       - run: cargo build --manifest-path src-tauri/Cargo.toml -p lumen-daemon --locked
       - run: node tests/daemon-smoke.mjs
       - run: node tests/docs-check.mjs
@@ -49,6 +50,7 @@ jobs:
       - run: npm test
       # The daemon UI test drives the real service with the offline CLI fixtures.
       - run: node scripts/prepare-moli.mjs
+      - run: node scripts/prepare-rtk.mjs
       - run: cargo build --manifest-path src-tauri/Cargo.toml -p lumen-daemon --locked
       - run: npx playwright test
       # A failing UI test leaves its page snapshot and screenshot for diagnosis.
@@ -89,6 +91,7 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libpipewire-0.3-dev libspa-0.2-dev libclang-dev libxcb1-dev libxrandr-dev libdbus-1-dev libgbm-dev libegl-dev libwayland-dev
       - run: node scripts/prepare-moli.mjs
+      - run: node scripts/prepare-rtk.mjs
       - run: cargo build --manifest-path src-tauri/Cargo.toml -p lumen-daemon --locked
       - run: node tests/daemon-smoke.mjs
       - run: node tests/docs-check.mjs

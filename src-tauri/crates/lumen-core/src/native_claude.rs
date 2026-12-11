@@ -377,6 +377,7 @@ pub async fn execute(
                 providers::add_graph(&mut args, extra, &Provider::Claude);
             }
         }
+        crate::compact_shell::apply(data, input.access, &mut c, &mut args);
     }
     let mut scope = None;
     let mut session_guard = None;

@@ -47,6 +47,7 @@
     ],
     "resources": {
       "../resources/moli/": "resources/moli/",
+      "../resources/rtk/": "resources/rtk/",
       "../resources/legal/": "resources/legal/"
     },
     "publisher": "Andrea17982",

@@ -62,7 +62,7 @@ async function seriousViolations(page: Page) {
   const { violations } = await new AxeBuilder({ page }).include('main').withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze();
   return violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id);
 }
-type Settings = { codeMode: string; closeToTray: boolean; codeModeChosen: boolean; confirmAuto?: boolean; leanReplies?: boolean };
+type Settings = { codeMode: string; closeToTray: boolean; codeModeChosen: boolean; confirmAuto?: boolean; leanReplies?: boolean; compactShell?: boolean };
 const daemonSettings = async () => (await daemon.client.call('get_settings')) as Settings;
 
 test('General has few choices, each saved where it belongs', async ({ page }) => {
@@ -105,6 +105,16 @@ test('General has few choices, each saved where it belongs', async ({ page }) =>
   await page.keyboard.press('Space');
   await expect(lean).toBeChecked();
   await expect.poll(async () => (await daemonSettings()).leanReplies).toBe(true);
+  // Compact command output is on by default and saves the daemon's setting both ways.
+  const compact = settings(page).getByRole('switch', { name: /Compact command output/ });
+  await expect(compact).toBeChecked();
+  await compact.focus();
+  await page.keyboard.press('Space');
+  await expect.poll(async () => (await daemonSettings()).compactShell).toBe(false);
+  await expect(compact).not.toBeChecked();
+  await page.keyboard.press('Space');
+  await expect(compact).toBeChecked();
+  await expect.poll(async () => (await daemonSettings()).compactShell).toBe(true);
   await settings(page).getByText('About').click();
   await expect(settings(page)).toContainText(/Lumen \d+\.\d+\.\d+/);
   expect(await seriousViolations(page)).toEqual([]);

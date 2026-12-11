@@ -523,6 +523,8 @@ export const it: Catalog = {
     saved: 'Salvato',
     leanReplies: 'Risposte essenziali',
     leanRepliesHelp: 'Gli agenti rispondono senza giri di parole, scrivono la modifica più piccola che funziona e leggono solo ciò che serve. Nulla di decisivo viene omesso, e chiedere più dettagli funziona sempre.',
+    compactShell: 'Output dei comandi compatto',
+    compactShellHelp: 'Claude Code in Autopilot legge un riepilogo breve dei comandi più comuni, come test, build e git, preparato da RTK incluso in Lumen. I comandi restano gli stessi.',
     confirmAuto: 'Conferma la scelta di Auto',
     confirmAutoHelp: 'Prima che una richiesta parta, Auto mostra il modello scelto: puoi tenerlo o sceglierne un altro. Auto impara dalle tue scelte, in tutti i progetti.',
     learned: (n) => plural(n, 'it', { one: 'Auto ricorda 1 scelta.', other: `Auto ricorda ${n} scelte.` }),
