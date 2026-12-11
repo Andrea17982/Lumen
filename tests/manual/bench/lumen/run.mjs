@@ -208,6 +208,8 @@ export async function runLumen({
   logDir,
 }) {
   await tidyBenchHome(provider);
+  // A reviewer also writes to its home (Codex records project trust): tidy it the same way.
+  if (partner) await tidyBenchHome(partner);
   const data = await prepareDataDir({ campaign, provider, partner, arm, repoContext });
   // A memory task's global preferences: written for this cell only, removed after it, so the
   // reused data dir never carries them into another task.
