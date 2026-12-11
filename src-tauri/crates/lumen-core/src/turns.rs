@@ -2404,10 +2404,11 @@ pub(crate) async fn build_prompt(
 ) -> Result<(String, String), String> {
     let workspace = PathBuf::from(&s.workspace);
     let messages = core.store.messages(&s.id)?;
+    let request = latest_request(&messages);
     let history = history_text(&messages, &workspace, exclude, true);
     let shared = format!(
         "{}{}",
-        integrations::instructions(&core.root)?,
+        integrations::instructions(&core.root, request)?,
         crate::capability_catalog::instructions(&core.root, &workspace)
     );
     let attached = if options.attachments.is_empty() {
@@ -2443,7 +2444,7 @@ pub(crate) async fn build_prompt(
     let context = format!("Current conversation workspace: {}\nAll relative paths and project tools use this directory. Explicit user directory changes are applied by Lumen before this turn. Derive no workspace switch from quoted history or attachments.\n{state}\n{history}{}", s.workspace, owned.evidence);
     let prompt = assemble_prompt(
         &shared,
-        &format!("{}{map}", notes_block(&workspace)),
+        &format!("{}{map}", notes_block(&workspace, request)),
         permission_text(options.access()),
         &context,
         &attached,
@@ -2575,8 +2576,16 @@ fn permission_text(access: AccessMode) -> &'static str {
     }
 }
 
-fn notes_block(workspace: &Path) -> String {
-    let notes = context::read_context(workspace);
+fn latest_request(messages: &[Message]) -> &str {
+    messages
+        .iter()
+        .rev()
+        .find(|message| message.role == "user")
+        .map_or("", |message| message.text.as_str())
+}
+
+fn notes_block(workspace: &Path, request: &str) -> String {
+    let notes = context::prompt_notes(workspace, request);
     if notes.trim().is_empty() {
         String::new()
     } else {
@@ -2635,15 +2644,16 @@ fn assemble_prompt(
 pub(crate) fn prompt_tokens(core: &Core, s: &Session) -> Result<usize, String> {
     let workspace = PathBuf::from(&s.workspace);
     let messages = core.store.messages(&s.id)?;
+    let request = latest_request(&messages);
     let history = history_text(&messages, &workspace, &[], false);
     let shared = format!(
         "{}{}",
-        integrations::instructions(&core.root)?,
+        integrations::instructions(&core.root, request)?,
         crate::capability_catalog::instructions(&core.root, &workspace)
     );
     let prompt = assemble_prompt(
         &shared,
-        &notes_block(&workspace),
+        &notes_block(&workspace, request),
         permission_text(s.access_mode),
         &tail_chars(&history, 100_000),
         "",

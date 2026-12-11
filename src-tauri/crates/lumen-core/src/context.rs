@@ -1,5 +1,6 @@
 //! Shared project context: LUMEN.md, attached files, log compression and verification.
 use std::{
+    collections::HashSet,
     hash::{Hash, Hasher},
     path::{Path, PathBuf},
 };
@@ -164,6 +165,121 @@ pub fn is_secret(rel: &str) -> bool {
 
 pub fn read_context(workspace: &Path) -> String {
     std::fs::read_to_string(workspace.join(CONTEXT_FILE)).unwrap_or_default()
+}
+
+/// Keep authored project instructions verbatim and select only captured memory facts.
+pub fn prompt_notes(workspace: &Path, request: &str) -> String {
+    let notes = read_context(workspace);
+    let heading = notes
+        .match_indices(MEMORY_HEADING)
+        .find(|(index, heading)| {
+            (*index == 0 || notes[..*index].ends_with('\n'))
+                && notes[index + heading.len()..]
+                    .strip_prefix('\r')
+                    .unwrap_or(&notes[index + heading.len()..])
+                    .starts_with('\n')
+        });
+    let Some((index, heading)) = heading else {
+        return notes;
+    };
+    let beginning = index + heading.len();
+    let body = &notes[beginning..];
+    let end = body.find("\n## ").unwrap_or(body.len());
+    format!(
+        "{}{}{}",
+        &notes[..beginning],
+        select_memory(&body[..end], Some(workspace), request),
+        &body[end..]
+    )
+}
+
+/// Preserve prose and undated notes. Rank captured facts by request overlap and date.
+pub fn select_memory(memory: &str, workspace: Option<&Path>, request: &str) -> String {
+    use chrono::NaiveDate;
+
+    let request = request.to_lowercase();
+    let terms = request
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| word.chars().count() >= 4)
+        .collect::<HashSet<_>>();
+    let mut ranked = memory
+        .lines()
+        .enumerate()
+        .filter_map(|(index, line)| {
+            let (fact, stamp) = line.strip_prefix("- ")?.rsplit_once(" _(")?;
+            let stamp = stamp.strip_suffix(")_")?;
+            let date = NaiveDate::parse_from_str(stamp.split(", ").next()?, "%Y-%m-%d").ok()?;
+            let lower = fact.to_lowercase();
+            let relevance = lower
+                .split(|c: char| !c.is_alphanumeric())
+                .filter(|word| terms.contains(word))
+                .collect::<HashSet<_>>()
+                .len();
+            Some((index, fact, date, relevance, line.len()))
+        })
+        .collect::<Vec<_>>();
+    ranked.sort_by_key(|(index, _, date, relevance, _)| {
+        std::cmp::Reverse((*relevance, *date, *index))
+    });
+    let mut budget = 6_000;
+    let mut selected = HashSet::new();
+    let mut stale = HashSet::new();
+    for (index, fact, date, _, bytes) in ranked.iter().take(16) {
+        if *bytes > budget {
+            continue;
+        }
+        budget -= bytes;
+        selected.insert(*index);
+        if let Some(workspace) = workspace {
+            let changed = fact.split('`').skip(1).step_by(2).take(4).any(|reference| {
+                memory_file_date(workspace, Path::new(reference))
+                    .is_some_and(|modified| modified > *date)
+            });
+            if changed {
+                stale.insert(*index);
+            }
+        }
+    }
+    if selected.len() == ranked.len() && stale.is_empty() {
+        return memory.to_owned();
+    }
+    let dated = ranked
+        .iter()
+        .map(|(index, ..)| *index)
+        .collect::<HashSet<_>>();
+    let mut out = String::new();
+    for (index, line) in memory.lines().enumerate() {
+        if !dated.contains(&index) || selected.contains(&index) {
+            out.push_str(line);
+            if stale.contains(&index) {
+                out.push_str(" [A referenced file has a newer modification date. Verify the fact against the file.]");
+            }
+            out.push('\n');
+        }
+    }
+    if selected.len() < ranked.len() {
+        out.push_str("[Additional facts are available in the full memory file.]\n");
+    }
+    out
+}
+
+fn memory_file_date(workspace: &Path, reference: &Path) -> Option<chrono::NaiveDate> {
+    let mut path = workspace.to_path_buf();
+    let mut metadata = None;
+    for part in reference.components() {
+        let std::path::Component::Normal(name) = part else {
+            return None;
+        };
+        path.push(name);
+        let entry = std::fs::symlink_metadata(&path).ok()?;
+        if entry.file_type().is_symlink() || crate::repair::is_reparse(&entry) {
+            return None;
+        }
+        metadata = Some(entry);
+    }
+    let entry = metadata.filter(|entry| entry.is_file())?;
+    let modified = chrono::DateTime::<chrono::Utc>::from(entry.modified().ok()?);
+    Some(modified.date_naive())
 }
 
 pub fn write_context(workspace: &Path, text: &str) -> Result<(), String> {
@@ -620,6 +736,38 @@ mod tests {
         let mut plain = "no tags".to_owned();
         assert!(super::capture_memory(&dir, &mut plain, 0, "").is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn memory_projection_keeps_manual_notes_and_marks_only_local_newer_files() {
+        let fixture = crate::test_support::Fixture::new();
+        let project = fixture.directory("memory-projection");
+        std::fs::write(project.join("bridge.json"), "{}").unwrap();
+        std::fs::write(project.join("current.json"), "{}").unwrap();
+        let mut notes = String::from(
+            "# Project instructions\r\nKeep this contract.\r\n\r\n## Lumen memory\r\n- Manual undated instruction.\r\n- Bridge channel in `bridge.json` is old. _(2000-01-01)_\r\n- Bridge key in `../foreign.json` is different. _(2000-01-01)_\r\n",
+        );
+        std::fs::write(project.parent().unwrap().join("foreign.json"), "{}").unwrap();
+        notes.push_str("- Bridge active key from `current.json`. _(2099-01-01)_\r\n");
+        for i in 0..30 {
+            std::fmt::Write::write_fmt(
+                &mut notes,
+                format_args!("- Cabinet specimen {i}. _(2026-01-01)_\r\n"),
+            )
+            .unwrap();
+        }
+        notes.push_str("## Deployment\r\nUse the staging account.\r\n");
+        std::fs::write(project.join(super::CONTEXT_FILE), notes).unwrap();
+        let prompt = super::prompt_notes(&project, "Check the Bridge channel and key");
+        assert!(prompt.contains("Keep this contract."));
+        assert!(prompt.contains("Manual undated instruction."));
+        assert!(prompt.contains("Bridge channel in `bridge.json` is old."));
+        assert!(prompt.contains("Bridge key in `../foreign.json` is different."));
+        assert!(prompt.contains("Bridge active key from `current.json`."));
+        assert_eq!(prompt.matches("newer modification date").count(), 1);
+        assert!(!prompt.contains("Cabinet specimen 0."));
+        assert!(prompt.contains("Additional facts are available"));
+        assert!(prompt.contains("Use the staging account."));
     }
 
     #[test]

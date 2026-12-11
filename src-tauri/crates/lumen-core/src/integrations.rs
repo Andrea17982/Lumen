@@ -208,9 +208,12 @@ pub fn remember_global(data: &Path, fact: &str, now_secs: i64, source: &str) -> 
     std::fs::write(path, text).map_err(|e| e.to_string())
 }
 
-pub fn instructions(data: &Path) -> Result<String, String> {
+pub fn instructions(data: &Path, request: &str) -> Result<String, String> {
     let memory = std::fs::read_to_string(global_memory(data)).unwrap_or_default();
-    let memory: String = memory.chars().take(20_000).collect();
+    let memory: String = crate::context::select_memory(&memory, None, request)
+        .chars()
+        .take(20_000)
+        .collect();
     let mut result = if memory.lines().any(|l| l.starts_with("- ")) {
         format!(
             "User's global memory ({}, confirmed preferences for every project; project notes win on conflict):\n{}\n",
@@ -499,7 +502,7 @@ mod tests {
         let b = super::save_recipe(&dir, "Build the release, then run tests!", "Again").unwrap();
         assert_eq!(a, "recipe-build-the-release-then-run-tests");
         assert_eq!(b, format!("{a}-2"));
-        assert!(super::instructions(&dir)
+        assert!(super::instructions(&dir, "")
             .unwrap()
             .contains("Saved recipe: Build the release"));
         assert!(super::save_recipe(&dir, "  ", "x").is_err());
@@ -523,7 +526,7 @@ mod tests {
             std::fs::read_to_string(root(&data).join("skills/example/scripts/helper.txt")).unwrap(),
             "resource"
         );
-        assert!(instructions(&data).unwrap().contains("Example skill"));
+        assert!(instructions(&data, "").unwrap().contains("Example skill"));
         assert!(install_skill(&data, &source).is_err());
         save_mcp(&data, r#"{"mcpServers":{"local":{"command":"node","args":["path with spaces/server.js"],"env":{"TEST":"value"}},"remote":{"type":"http","url":"https://example.test/mcp","headers":{"X-Test":"value"}}}}"#).unwrap();
         let gpt = args(&data, &crate::models::Provider::Gpt).unwrap().0;
@@ -560,13 +563,15 @@ mod global_memory_tests {
     fn confirmed_global_facts_are_stored_once_and_injected() {
         let f = crate::test_support::Fixture::new();
         let dir = f.directory("global-memory");
-        assert!(!super::instructions(&dir).unwrap().contains("global memory"));
+        assert!(!super::instructions(&dir, "")
+            .unwrap()
+            .contains("global memory"));
         super::remember_global(&dir, "Reply in Italian", 0, "").unwrap();
         super::remember_global(&dir, "Reply  in Italian", 0, "").unwrap();
         assert!(super::remember_global(&dir, "my password is x", 0, "").is_err());
         let text = std::fs::read_to_string(super::global_memory(&dir)).unwrap();
         assert_eq!(text.matches("Reply in Italian").count(), 1);
-        assert!(super::instructions(&dir)
+        assert!(super::instructions(&dir, "")
             .unwrap()
             .contains("- Reply in Italian _(1970-01-01)_"));
     }
