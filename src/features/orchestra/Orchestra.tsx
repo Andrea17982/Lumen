@@ -21,8 +21,9 @@ export function OrchestraCard({ sessionId, message, state }: { sessionId: string
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const sending = useRef(false);
-  // Orchestra runs only from Auto, so the next step goes on with Auto and this conversation's access.
-  const options: RunOptions = { mode: 'auto', effort: '', autoPolicy: 'default', accessMode: access, attachments: [] };
+  // Orchestra runs only from Auto at Best quality, so the next step goes on with them and this
+  // conversation's access (the daemon keeps Auto at Best quality whatever is sent).
+  const options: RunOptions = { mode: 'auto', effort: '', autoPolicy: 'quality', accessMode: access, attachments: [] };
   async function send(command: string, args: Record<string, unknown>) {
     if (sending.current) return;
     sending.current = true;

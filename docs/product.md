@@ -12,7 +12,7 @@ On a new installation Lumen opens a guided setup. Every step can be skipped.
 4. **Project.** Choose the folder you want to work in.
 5. **Summary.** It lists what is ready and what is still missing. Auto stays the default.
 
-A quick tour of the composer, the agent and access menus, Stop, the task bar, Orchestra and Maintenance can follow.
+A quick tour of the composer, the agent and access menus, Stop, the task bar and Maintenance can follow.
 
 The service stores whether you finished or skipped each part. **Settings › General** opens the setup or the tour again. An existing installation that updates gets a small invitation instead of the full screen.
 
@@ -24,8 +24,8 @@ The service stores whether you finished or skipped each part. **Settings › Gen
   - **Learns from you.** Lumen remembers what you keep and what you pick instead, by kind of request (commit and push, review, refactor, research, edits, questions) and by difficulty, across all your projects. One pick is enough to change the next proposal for the same kind of request, and recent choices count more than old ones, so Auto follows your habits as they change. Without a choice for exactly that request, Auto applies your usual shift for that kind of request, for example one model class lower or one reasoning level higher. A preferred account that is out of quota or signed out is skipped, and an explicit provider in the request or a pinned emergency model still wins. Proposals adapted this way say so on the card. **Settings → Forget learned choices** starts over.
   - **Save quota** lowers effort, skips optional stages and can also switch between Claude and ChatGPT for more quota if the other provider has a model in the same tier at equivalent or higher effort. Choose **Auto → Priority → Save quota** in the composer.
   - **Balanced** uses calibrated routing.
-  - **Best quality** raises effort and adds independent review for tier-two tasks.
-- **Orchestra** is opt-in. It plans a task graph with file ownership and dependencies, then runs workers in isolated Git worktrees within limits on concurrency, total subtasks, quota and run time (120 min by default, up to 24 h). It integrates the results and runs final validation.
+  - **Best quality** raises effort and adds independent review for tier-two tasks. It is also the only priority that can use Orchestra.
+- **Orchestra** has no switch. Auto uses it by itself, only with **Best quality**, when it rates a request as complex: several separate deliverables, or one large feature across many files or areas, that agents could build in parallel. An orchestrator model asks any questions it needs and plans a task graph with file ownership and dependencies. You approve the plan, unless the conversation is in Autopilot. Workers then run in isolated Git worktrees within limits on concurrency, total subtasks, quota and run time (120 min by default, up to 24 h). It integrates the results and runs final validation.
 
 | Shape | When |
 | --- | --- |

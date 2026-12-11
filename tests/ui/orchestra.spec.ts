@@ -1,5 +1,6 @@
-// M7 against the real daemon and the offline CLI fixtures: Orchestra as one switch in Settings,
-// the Git offer, questions, the plan with edits, live lanes, cancel, and resume after a restart.
+// M7 against the real daemon and the offline CLI fixtures: Orchestra with no switch (Auto at Best
+// quality only), the Git offer, questions, the plan with edits, live lanes, cancel, and resume
+// after a restart.
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { existsSync } from 'node:fs';
@@ -32,7 +33,10 @@ async function open(page: Page) {
   await expect(page.getByRole('textbox', { name: 'Describe what you want to do' })).toBeVisible();
   return chat;
 }
-async function send(page: Page, text: string) {
+async function send(page: Page, text: string, priority = 'Best quality') {
+  // Auto is the composer's default route; the priority is chosen for each new composer.
+  await page.getByRole('button', { name: /Priority/ }).click();
+  await page.getByRole('option', { name: priority, exact: true }).click();
   const box = page.getByRole('textbox', { name: 'Describe what you want to do' });
   await box.fill(text);
   await box.press('Enter');
@@ -44,17 +48,21 @@ async function toPlan(page: Page) {
   await expect(card(page)).toContainText('Two fixture files', { timeout: 30_000 });
 }
 
-test('Orchestra is one switch, and a folder without Git gets an offer to set it up', async ({ page }) => {
-  test.setTimeout(90_000);
+test('Orchestra has no switch: only Best quality splits a complex task, and without Git it offers to set it up', async ({ page }) => {
+  test.setTimeout(120_000);
   await page.goto(daemon.url());
   await page.getByRole('button', { name: 'Settings' }).click();
   await page.getByRole('radio', { name: 'General' }).click({ force: true });
-  const toggle = page.getByRole('switch', { name: /Orchestra/ });
-  await expect(toggle).not.toBeChecked();
-  // The switch follows the daemon: it turns on once the setting is saved.
-  await toggle.click({ force: true });
-  await expect(toggle).toBeChecked();
-  expect(((await daemon.client.call('get_settings')) as { orchestra: boolean }).orchestra).toBe(true);
+  await expect(page.getByRole('switch', { name: /Code Mode/ })).toBeVisible();
+  await expect(page.getByRole('switch', { name: /Orchestra/ })).toHaveCount(0);
+  expect(await daemon.client.call('get_settings')).not.toHaveProperty('orchestra');
+
+  // Balanced: the same complex task runs with one agent, with no Orchestra card.
+  await open(page);
+  await send(page, TASK, 'Balanced');
+  await expect(page.getByRole('log').getByRole('article').last()).not.toBeEmpty({ timeout: 30_000 });
+  for (let i = 0; i < 300 && !((await daemon.client.call('__status')) as { idle: boolean }).idle; i++) await page.waitForTimeout(100);
+  await expect(page.getByRole('log').getByRole('region', { name: 'Orchestra' })).toHaveCount(0);
 
   await open(page);
   await send(page, TASK);

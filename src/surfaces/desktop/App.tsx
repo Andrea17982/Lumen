@@ -91,7 +91,7 @@ function Shell({ preferences }: { preferences: Preferences }) {
   const rememberedProject = currentProject(workspaces, sessions, projectId);
   const synced = useSyncState((st) => st.synced);
   const showWelcome = welcome ?? (onboarding?.setup === 'pending' && !onboarding.existing);
-  const tourSection = tour === 6 ? 'general' : tour === 7 ? 'maintenance' : undefined;
+  const tourSection = tour === 6 ? 'maintenance' : undefined;
   useEffect(() => {
     if (!selected || !synced || sessions.some((s) => s.id === selected)) return;
     let live = true;

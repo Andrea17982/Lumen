@@ -5,8 +5,8 @@ import { useT } from '../../i18n';
 import { useSyncClient } from '../../sync/react';
 import s from './Welcome.module.css';
 
-const targets = ['composer', 'agent', 'auto', 'access', 'stop', 'task', 'orchestra', 'maintenance'];
-const icons: IconName[] = ['file', 'terminal', 'info', 'shield', 'stop', 'folder', 'sidebar', 'gear'];
+const targets = ['composer', 'agent', 'auto', 'access', 'stop', 'task', 'maintenance'];
+const icons: IconName[] = ['file', 'terminal', 'info', 'shield', 'stop', 'folder', 'gear'];
 
 export function Tour({ index, onStep, root, onClose }: { index: number; onStep: (index: number) => void; root: RefObject<HTMLDivElement | null>; onClose: () => void }) {
   const t = useT();
@@ -64,7 +64,7 @@ export function Tour({ index, onStep, root, onClose }: { index: number; onStep: 
       <div>
         <h2 tabIndex={-1} ref={heading} id="tour-title">{title}</h2>
         <p>{body}</p>
-        {!found && <p className={s.example}><Icon name={icons[index]} />{w.example} · {[t.composerPlaceholder, t.composer.agent, t.modeAuto, t.composer.access, t.stop, w.tourSteps[5].title, t.general.orchestra, t.settings.sections.maintenance][index]}</p>}
+        {!found && <p className={s.example}><Icon name={icons[index]} />{w.example} · {[t.composerPlaceholder, t.composer.agent, t.modeAuto, t.composer.access, t.stop, w.tourSteps[5].title, t.settings.sections.maintenance][index]}</p>}
         {failed && <p role="alert" className={s.error}>{w.saveError}</p>}
       </div>
       <div className={s.tourActions}>

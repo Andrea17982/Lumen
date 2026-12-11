@@ -36,8 +36,6 @@ pub struct AppSettings {
     pub self_heal: bool,
     /// Cross-audit rounds for Auto-review (1–3).
     pub review_rounds: u8,
-    /// Orchestra: complex Auto tasks are planned, split and run by several agents.
-    pub orchestra: bool,
     /// The window's X hides Lumen to the notification area.
     pub close_to_tray: bool,
     /// Start Lumen when the user signs in.
@@ -74,7 +72,6 @@ impl Default for AppSettings {
             auto_fallback: true,
             self_heal: true,
             review_rounds: 1,
-            orchestra: false,
             close_to_tray: true,
             open_at_login: false,
             ollama_model: String::new(),
@@ -139,7 +136,7 @@ mod tests {
     #[test]
     fn old_settings_files_get_new_defaults() {
         let s: AppSettings = serde_json::from_str(r#"{"autoFallback":false}"#).unwrap();
-        assert!(!s.auto_fallback && !s.orchestra && s.close_to_tray && !s.open_at_login);
+        assert!(!s.auto_fallback && s.close_to_tray && !s.open_at_login);
         assert!(s.ollama_model.is_empty() && s.self_heal);
         assert!(s.ollama_code_models.is_empty());
         assert!(s.confirm_auto && s.lean_replies);

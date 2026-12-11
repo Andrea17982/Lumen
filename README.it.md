@@ -24,14 +24,14 @@ Non voglio stare a cambiare settaggi su settaggi, e non voglio andare a dover sc
 
 - **Sceglie l'agente al posto tuo, e impara i tuoi gusti.** Il migliore disponibile in quel momento per la vostra richiesta, con modello e ragionamento: te lo mostra prima di partire, puoi tenerlo o sceglierne un altro, e Lumen impara dalle tue scelte per le richieste simili; se una quota finisce, ne continua un altro senza rifare quello che era già finito. Gli agenti comunicano fra loro facilmente evitando di dover creare continui handoff tra le app proprietarie.
 - **Si ferma quando deve.** Proprio come le CLI native, ha un sistema di permessi che ti consente di gestire gli agenti in sola lettura, in edits con approvazioni, o col pilota automatico.
-- **Divide i task grandi con Orchestra.** Dopo che approvi il piano, più agenti possono lavorare in parallelo, anche da abbonamenti diversi.
+- **Divide da solo i task grandi con Orchestra.** Con Auto in Massima qualità, un lavoro grande con più parti viene pianificato da un modello e diviso tra i tuoi agenti, anche da abbonamenti diversi, dopo che approvi il piano.
 - **Si ricorda del progetto.** Le decisioni finiscono in `LUMEN.md`, che ogni agente legge. Questo file punta a fare da memoria condivisa rimpiazzando le molteplici cartelle per Claude, Codex ecc... creando un'unica fonte di verità.
 - **Continua a lavorare.** Chiudi la finestra e il lavoro va avanti in background. O magari preferite che l'applicazione venga chiusa e non finisca nella Notification Tray, a voi la scelta.
 - **Mantiene leggibile l'output dei tool.** I log lunghi di build e test vengono compattati mantenendo il segnale; i fallimenti, i formati macchina e il log completo in `.lumen/spill/` restano intatti.
 
-Orchestra e **Code Mode** si attivano nelle Impostazioni. Code Mode raggruppa le chiamate ai tool in uno script per risparmiare token. Le **risposte essenziali**, attive di default, danno a ogni agente tranne Codex le stesse regole per risposte brevi e modifiche minime, condensate da [Chisle](https://github.com/JayPokale/Chisle). Il browser Moli riduce il contenuto web che gli agenti devono elaborare.
+**Code Mode** si attiva nelle Impostazioni e raggruppa le chiamate ai tool in uno script per risparmiare token. Le **risposte essenziali**, attive di default, danno a ogni agente tranne Codex le stesse regole per risposte brevi e modifiche minime, condensate da [Chisle](https://github.com/JayPokale/Chisle). Il browser Moli riduce il contenuto web che gli agenti devono elaborare.
 
-<img src="docs/images/settings.png" alt="Impostazioni di Lumen con Orchestra e Code Mode">
+<img src="docs/images/settings.png" alt="Impostazioni di Lumen con risposte essenziali e Code Mode">
 
 <img src="docs/images/accounts.png" alt="Configurazione degli account dei provider in Lumen">
 
