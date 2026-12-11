@@ -32,6 +32,7 @@ import {
   removeWorktree,
   runCommand,
 } from './lib/exec.mjs';
+import { FEATURE_ARMS, applyFeature, featureReport } from './lib/features.mjs';
 
 const ROOT = path.resolve('.');
 const TASKS_DIR = path.join(ROOT, 'notes', 'bench-tasks');
@@ -102,7 +103,7 @@ function help() {
   --stage a|b         screening (a) or confirmation (b)
   --provider <id>     claude | opencode | antigravity | codex | ollama
   --task <id>         one task id
-  --arm <id>          N | L0 | L0-G | L1
+  --arm <id>          N | L0 | L0-G | L1 | RTK | CM | GR (Round 4 arms are opt-in)
   --rep <n>           one repetition
   --limit <n>         stop after n cells
   --resume            accepted for clarity; done cells are always skipped, pauses respected
@@ -150,7 +151,7 @@ function effortsFor(stage, provider) {
 }
 
 // Opt-in arms: never added to a campaign unless named with --arm or --arms.
-const OPT_IN_ARMS = ['L1'];
+const OPT_IN_ARMS = ['L1', ...FEATURE_ARMS];
 
 function buildCells({ state, repos, tasks, stage, provider, taskId, taskIds, arm, arms, rep, retryFailed }) {
   const categories = stage === 'b' ? STAGE_B : STAGE_A;
@@ -174,7 +175,7 @@ function buildCells({ state, repos, tasks, stage, provider, taskId, taskIds, arm
         if (task.lumenOnly && a === 'N') continue;
         if (arm && a !== arm) continue;
         if (armFilter && !armFilter.has(a)) continue;
-        for (let r = 1; r <= repsFor(stage, p); r++) {
+        for (let r = 1; r <= Math.max(repsFor(stage, p), rep ?? 0); r++) {
           if (rep && r !== rep) continue;
           for (const effort of effortsFor(stage, p)) {
             if (budget.used + used >= budget.maxRuns) break;
@@ -357,7 +358,7 @@ async function runNative(cell, { worktree }) {
   });
 }
 
-async function runLumenArm(cell, { worktree }) {
+async function runLumenArm(cell, { worktree, env, sharedMemory }) {
   const module = await import('./lumen/run.mjs');
   return module.runLumen({
     campaign: cell.campaign,
@@ -370,6 +371,8 @@ async function runLumenArm(cell, { worktree }) {
     repoContext: cell.arm !== 'L0-G',
     verifyChanges: cell.arm === 'V',
     leanReplies: cell.arm === 'L1',
+    env,
+    sharedMemory,
     logDir: cell.artifacts,
   });
 }
@@ -476,6 +479,7 @@ async function main() {
     try {
       await prepareWorktree({ repoDir, sha: baseSha, target: worktree });
       await applySetup(cell.taskDefinition, worktree);
+      cell.feature = await applyFeature({ arm: cell.arm, task: cell.taskDefinition, provider: cell.provider, worktree, artifacts: cell.artifacts });
     } catch (error) {
       console.error(`${cell.id} setup failed: ${error.message ?? error}`);
       await removeWorktree(repoDir, worktree).catch(() => {});
@@ -494,7 +498,7 @@ async function main() {
         result =
           cell.arm === 'N'
             ? await runNative(cell, { worktree })
-            : await runLumenArm(cell, { worktree });
+            : await runLumenArm(cell, { worktree, env: cell.feature.env, sharedMemory: cell.feature.sharedMemory });
       } catch (error) {
         result = {
           finalText: '',
@@ -529,6 +533,7 @@ async function main() {
         quota_after: result.quota?.after ?? null,
         daemon_build: result.daemonBuild ?? null,
         graph_calls: (result.toolNames ?? []).filter((n) => /lumen_graph|mcp__lumen_graph/.test(n)).length,
+        feature: await featureReport({ arm: cell.arm, artifacts: cell.artifacts }).catch((error) => ({ error: String(error) })),
         errors: result.errors ?? [],
         checks: checks.checks,
         artifact: cell.artifacts,
@@ -576,6 +581,7 @@ async function main() {
       await writeResume(state, `Cella ${cell.id} abbandonata: ${message}`).catch(() => {});
       console.error(`${cell.id} abandoned: ${message}`);
     } finally {
+      await cell.feature?.cleanup?.().catch((error) => console.warn(`feature cleanup failed: ${error.message ?? error}`));
       await removeWorktree(repoDir, worktree).catch((error) => {
         console.warn(`worktree cleanup deferred for ${worktree}: ${error.message ?? error}`);
       });

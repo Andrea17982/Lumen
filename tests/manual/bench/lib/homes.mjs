@@ -2,7 +2,7 @@
 // Claude Code and Codex rotate their refresh token on renewal, so a copy that renews revokes
 // the original and signs the owner out of Lumen. Each provider uses a dedicated bench home,
 // signed in once by the owner with the official CLI, and every cell uses it in place.
-import { realpath, rm } from 'node:fs/promises';
+import { readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { pathExists } from './exec.mjs';
@@ -45,11 +45,50 @@ export async function benchHome(provider) {
     throw new Error(`${dir} is inside Lumen's data folder. Benchmarks use a dedicated bench home, never Lumen's own sign-in.`);
   }
   for (const name of UNCLEAN[provider]) {
+    if (name === 'config.toml' && (await onlyHookTrust(path.join(real, name)))) continue;
     if (await pathExists(path.join(real, name))) {
       throw new Error(`${path.join(real, name)} would change the agent between cells. The bench home holds only the sign-in.`);
     }
   }
   return real;
+}
+
+/**
+ * Removes what a Lumen cell itself leaves in the bench home: Lumen mirrors the user's global
+ * instructions there (AGENTS.md, CLAUDE.md) and Codex records the project's trust in
+ * config.toml. Both are rewritten the same way by the next cell, so they are cleared before it
+ * instead of failing the clean-home check. The sign-in stays.
+ */
+export async function tidyBenchHome(provider) {
+  if (!rotatesCredentials(provider)) return;
+  const explicit = process.env[`LUMEN_BENCH_${provider.toUpperCase()}_HOME`];
+  const dir = explicit ?? path.join(benchHomes(), provider);
+  for (const name of UNCLEAN[provider]) {
+    const file = path.join(dir, name);
+    if (name === 'config.toml' && (await pathExists(file))) {
+      // The owner's trust in the bench's hook (`/hooks`) is kept; everything else goes.
+      const kept = hookTrustSections(await readFile(file, 'utf8'));
+      if (kept) {
+        await writeFile(file, kept, 'utf8');
+        continue;
+      }
+    }
+    await rm(file, { force: true });
+  }
+}
+
+// Codex keeps hook trust in config.toml as `[hooks.state…]` tables. They only record which
+// hook definitions the owner reviewed; they enable nothing by themselves.
+function hookTrustSections(text) {
+  const sections = text.split(/\r?\n(?=\[)/);
+  const kept = sections.filter((section) => section.startsWith('[hooks.state'));
+  return kept.length ? `${kept.join('\n').trim()}\n` : '';
+}
+
+async function onlyHookTrust(file) {
+  if (!(await pathExists(file))) return false;
+  const text = await readFile(file, 'utf8');
+  return hookTrustSections(text) === `${text.trim()}\n`;
 }
 
 export function rotatesCredentials(provider) {
