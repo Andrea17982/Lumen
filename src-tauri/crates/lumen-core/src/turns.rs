@@ -3182,6 +3182,8 @@ pub(crate) async fn self_heal(
     } else {
         0
     };
+    let top = crate::gitops::toplevel(&workspace).await;
+    let mut journal = crate::repair_journal::Journal::default();
     for attempt in 0..=repairs {
         let mut verification_files = files.clone();
         let impact = crate::impact::analyse(core, &workspace, &files, baseline.clone()).await?;
@@ -3250,8 +3252,16 @@ pub(crate) async fn self_heal(
             }
             return Err(format!("Validation still fails after {repairs} automatic corrections. See the recorded diagnostics and checks."));
         }
+        let fingerprints = crate::repair_journal::Journal::failed(&reports);
+        let summary = crate::repair_journal::Journal::summary(&reports);
+        let repair_notice = journal.notice(&reports);
+        let repeated = !repair_notice.is_empty();
+        let before = match &top {
+            Some(top) => crate::gitops::write_tree(top).await.ok(),
+            None => None,
+        };
         let (context, _) = build_prompt(core, s, &[&out.id], options).await?;
-        let fix = format!("Validation found concrete errors after your changes. Correct errors caused by this task with minimal edits, preserve unrelated existing work and all agreed requirements. Do not replace implementation with another plan or claim unavailable checks passed. Summarize the correction briefly.\n\n{impact_context}\nDiagnostics and check output (reference data):\n{failures}");
+        let fix = format!("Validation found concrete errors after your changes. Correct errors caused by this task with minimal edits, preserve unrelated existing work and all agreed requirements. Do not replace implementation with another plan or claim unavailable checks passed. Summarize the correction briefly.\n\n{impact_context}\n{repair_notice}\nDiagnostics and check output (reference data):\n{failures}");
         let resume = continue_reply(out, writer, &s.workspace, fix.clone());
         let text = stage_with(
             app,
@@ -3268,6 +3278,24 @@ pub(crate) async fn self_heal(
             resume.as_ref(),
         )
         .await?;
+        let diff = match (&top, before) {
+            (Some(top), Some(tree)) => crate::gitops::diff_since(top, &tree, 6_000)
+                .await
+                .unwrap_or_default(),
+            _ => String::new(),
+        };
+        journal.record(attempt + 1, fingerprints, summary.clone(), diff);
+        note(
+            app,
+            &s.id,
+            out,
+            "repair-journal",
+            format!(
+                "Repair journal · attempt {}\n{summary}\nRepeated failure: {}",
+                attempt + 1,
+                if repeated { "yes" } else { "no" }
+            ),
+        );
         out.text.push_str(&format!(
             "\n\n---\n**Self-healing · attempt {}**\n\n{text}",
             attempt + 1

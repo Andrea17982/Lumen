@@ -95,6 +95,7 @@ mod projecttools;
 mod providers;
 mod pty;
 mod repair;
+mod repair_journal;
 mod repomap;
 mod review;
 mod rlm;
