@@ -5,16 +5,22 @@ import { Accounts } from './Accounts';
 import { Extensions } from './Extensions';
 import { General, type Preferences } from './General';
 import { Maintenance } from './Maintenance';
+import { Pro } from './Pro';
+import { useSyncState } from '../../sync/react';
 import s from './Settings.module.css';
 
-type Section = 'accounts' | 'general' | 'extensions' | 'maintenance';
+type Section = 'accounts' | 'general' | 'extensions' | 'maintenance' | 'pro';
 const SECTIONS: Section[] = ['accounts', 'general', 'extensions', 'maintenance'];
-const VIEWS: Record<Section, (p: Preferences) => ReactNode> = { accounts: () => <Accounts />, general: (p) => <General preferences={p} />, extensions: () => <Extensions />, maintenance: () => <Maintenance /> };
+const VIEWS: Record<Section, (p: Preferences) => ReactNode> = { accounts: () => <Accounts />, general: (p) => <General preferences={p} />, extensions: () => <Extensions />, maintenance: () => <Maintenance />, pro: () => <Pro /> };
 
 /** Settings replace the conversation in the main area: a few sections, few options each. */
 export function Settings({ onClose, preferences, initialSection = 'accounts', onWelcome, onTour }: { onClose: () => void; preferences: Preferences; initialSection?: Section; onWelcome: () => void; onTour: () => void }) {
   const t = useT();
-  const [section, setSection] = useState<Section>(initialSection);
+  const [chosen, setSection] = useState<Section>(initialSection);
+  // Pro appears only once the daemon makes it available (the 1.0 switch).
+  const pro = useSyncState((st) => st.license?.available === true);
+  const sections: Section[] = pro ? [...SECTIONS, 'pro'] : SECTIONS;
+  const section = sections.includes(chosen) ? chosen : 'accounts';
   return (
     <section className={s.settings} aria-labelledby="settings-title">
       <header className={s.header}>
@@ -23,11 +29,11 @@ export function Settings({ onClose, preferences, initialSection = 'accounts', on
       </header>
       <div className={s.scroll}>
         <div className={s.content}>
-          {SECTIONS.length > 1 && (
+          {sections.length > 1 && (
             <Segmented
               label={t.settings.title}
               value={section}
-              options={SECTIONS.map((id) => ({
+              options={sections.map((id) => ({
                 id,
                 label: t.settings.sections[id],
               }))}

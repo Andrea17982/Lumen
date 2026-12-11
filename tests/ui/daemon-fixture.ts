@@ -8,13 +8,13 @@ import path from 'node:path';
 import { daemonClient } from '../daemon-harness.mjs';
 import { startBridge } from '../support/ipc-bridge.mjs';
 
-export async function startDaemon(origin: string, { welcome = false, confirmAuto = false } = {}) {
+export async function startDaemon(origin: string, { welcome = false, confirmAuto = false, env = {} as Record<string, string> } = {}) {
   const executable = path.resolve('src-tauri/target/debug/lumen-daemon.exe');
   expect(existsSync(executable), 'build the daemon first: cargo build -p lumen-daemon').toBe(true);
   const data = await mkdtemp(path.join(tmpdir(), 'lumen-ui-'));
   const workspace = path.join(data, 'workspace');
   await mkdir(workspace);
-  const client = await daemonClient(data, executable, { fixturePathOnly: welcome });
+  const client = await daemonClient(data, executable, { fixturePathOnly: welcome, env });
   let daemon = client.start();
   await client.ready();
   // Conversations are listed by project: the workspace is the project the UI opens.
@@ -53,6 +53,9 @@ export async function startDaemon(origin: string, { welcome = false, confirmAuto
       // removes its keychain entries (API keys, Claude's one-year sign-in from the fixture).
       const accounts = (await client.call('list_accounts').catch(() => [])) as { id: string }[];
       for (const a of accounts) await client.call('remove_account', { id: a.id }).catch(() => {});
+      // The same for a Lumen Pro key (a debug daemon under the harness keeps it apart, in a
+      // separate keychain service); Remove from this PC needs no answer from the fixture.
+      await client.call('license_deactivate', { force: true }).catch(() => {});
       await bridge.close();
       await client.call('__shutdown').catch(() => {});
       if (daemon.exitCode === null) daemon.kill();
