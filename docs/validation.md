@@ -28,14 +28,27 @@ Automated checks, live observations and open limits. Evidence for earlier versio
 
 ## Current release evidence
 
-- **0.24.0 checks.** Workspace tests (lumen-core 441 passed on Windows, plus the Unix sign-in tests on macOS and Linux in CI), Clippy, formatting, the daemon smoke test, documentation and version checks, 130 Vitest tests and 87 Playwright tests passed before the tag. On the owner's loaded machine the 5,000-message budget failed in the full Playwright run and passed alone. The one-year Claude sign-in was tried live once on Windows; no other change in this release was measured live.
+- **0.25.0 checks.** Workspace tests (lumen-core 475 passed on Windows), Clippy, formatting, the daemon smoke test, documentation and version checks, 137 Vitest tests and 95 Playwright tests passed before the tag. On the owner's loaded machine, with a live benchmark running, the daemon-crash test and one axe check failed in the full Playwright run and passed alone. Every saving in this release was measured live on all four agents.
 - **Antigravity read-only.** A live read-only turn answered after the graph server and its prompt hint were removed; the same task failed before the change. One repetition, so the result is descriptive.
 - **Codex Read only on Windows.** A shell blocked by Codex's sandbox (`Access is denied`) was seen once in a December benchmark. Offline, without the model, `codex sandbox` 0.167 with Lumen's settings (read-only, `windows.sandbox="unelevated"`, a separate `CODEX_HOME`, with and without a separate user profile, on another drive) read files and ran `git` and `rg`. A live Read only turn has not been repeated.
 - **Context bounds.** The 12,000-character shared-MCP bound and the cache-hit snapshot are covered by deterministic tests. Code Mode keeps full results in turn-local documents.
 
 ## Measured changes
 
-Each efficiency change is measured live before and after on the same tasks, with hidden checks the agent cannot see. A change ships only if it saves without losing correct answers. Rows with one or two repetitions per cell are descriptive, not statistical. Rejected candidates are kept here so they are not retried blind.
+Each efficiency change is measured live before and after on the same tasks, with hidden checks the agent cannot see. Since 0.25 a change ships when it cuts weighted tokens by at least 10% or tool calls by at least 15% without losing a correct answer; candidates rejected under the stricter earlier gate were measured again. Rows with one or two repetitions per cell are descriptive, not statistical. Rejected candidates are kept here so they are not retried blind.
+
+### Everything on against everything off
+
+Before 0.25 shipped, the same daemon was run with every adopted saving switched off (no MCP projection, no shell-output filter, no incremental or main-content Moli observations, Code Mode, lean replies, repository context and compact command output off) and with all of them on. Six tasks (code graph, rename, stale result, long session, browser, large MCP result), up to two repetitions, arms alternated.
+
+| Agent | Correct, off → on | Tokens | Tool calls | Repetitions |
+| --- | --- | --- | --- | --- |
+| Claude Code | 10/12 → 12/12 | weighted −18% | +12% | 2 on every task |
+| Codex | 6/6 → 6/6 | input −24% | −27% | 2 on one task, 1 on four; the large MCP result not measured |
+| OpenCode | 12/12 → 12/12 | context −34% | −30% | 2 on every task |
+| Antigravity | 7/7 → 6/7 | input −35% | −8% | 2 on one task, 1 on five |
+
+Claude Code gained the two answers it could not give without the MCP projection. Its extra tool calls come from the browser task, where main-content observations are smaller and more numerous and halve the tokens. The one answer lost on Antigravity is a rename it left undone; it completed the same rename in the other repetition, which ran out of quota at the end and is not counted. Codex asked for approval of the imported MCP server in both arms, which the bench does not answer, and Codex and Antigravity ran out of quota during the second repetition.
 
 ### Adopted
 
@@ -59,12 +72,13 @@ Each efficiency change is measured live before and after on the same tasks, with
 | Lean replies for Codex | 6/6 → 6/6 correct over two repetitions, but input tokens −1.9%, tool calls 32 → 41 and wall time +8%; reply text −13% came mostly from one cell. Codex turns leave the rules out. |
 | Code Mode always on | No configuration passed the gate; Automatic stays the default. Qwen3-Coder 30B gained on repeated edits, lost on log filtering and never called `llm()`. |
 | Line-range reads with a read ledger | 0 calls to the new read tool in 18 live cells: the CLIs kept their own readers, so no saving could be attributed. |
-| Dedicated review package | 2/2 → 2/2 and 6/6 → 6/6 defects found, wall time +14.5%, reviewer input −4.3%. Not enough to adopt. |
+| Dedicated review package | Round 3: 2/2 → 2/2, wall time +14.5%, reviewer input −4.3%. Retested in 0.25 with three writer/reviewer pairs: Codex → Claude Code tokens −16.8% and tool calls −29.2%, but Claude Code → Codex tool calls +15.4% and Antigravity → Codex tokens +29.2%. Not consistent across providers. |
 | Context compiler (deduplicated history) | Antigravity input +3.0%, wall time +33.0%; the handoff cell could not run (quota). |
 | RTK for Codex and OpenCode | Codex: input +0.7%, tool calls −3.3%, wall time +32%. OpenCode: context −7.6% (CI −24.7% to +15.2%), tool calls +17.1%. All correct; no saving. |
-| context-mode (hooks that divert large reads into a sandbox) | OpenCode: context +21%, tool calls +30%, wall time +11%. Claude Code: weighted tokens and tool calls higher. Licence (ELv2) also incompatible with bundling. |
+| context-mode (hooks that divert large reads into a sandbox) | OpenCode: context +15.2% (95% CI +1.3% to +32.3%), tool calls +24.9% (CI +3.0% to +56.0%). Claude Code: weighted tokens +37.7% (CI +23.3% to +54.2%). Codex not run. Licence (ELv2) also incompatible with bundling. |
 | Graphiti as project memory (facts with validity windows) | On a task where facts changed over time: 0/2 correct against 2/2; up to 129 tool calls. About 4,700 LLM input tokens per fact written, and it needs an extra LLM, a graph database and Python. |
-| Memory ranked by relevance and age | Prompt −87.1% in a local estimate, but a live retry quoted an outdated fact: quality gate failed. |
+| Memory ranked by relevance and age | Retested in 0.25 on two memory tasks: tokens −6% to −46%, but Claude Code 1/4 → 0/4 correct (a global preference with no words in common with the request was dropped), and tool calls +25% to +400% elsewhere as agents searched the files instead. |
+| Repair journal (the earlier fix shown again when a check fails the same way) | 0.25, a task whose check fails twice: all correct; tool calls Codex −7.7%, OpenCode +12.2%, Antigravity −14.5%. Below the gate; not measurable on Claude Code in the benchmark. |
 
 ## Known limits
 

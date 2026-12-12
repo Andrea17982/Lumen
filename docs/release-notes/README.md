@@ -1,5 +1,5 @@
 # Release history
 
-- [0.24.0](0.24.0.md) - Claude Code signed in for a year; an account is signed out only when its CLI says so.
+- [0.25.0](0.25.0.md) - Compact command output for Claude Code, Moli reads main content, Orchestra by itself.
 
 Earlier versions and their changelogs are on [GitHub Releases](https://github.com/Andrea17982/Lumen/releases) and in their Git tags.
