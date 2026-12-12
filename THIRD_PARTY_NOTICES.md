@@ -14,6 +14,10 @@ Lumen ports the design to Rust/SQLite, adds payload binding and a restricted com
 
 **Lean replies** (`LEAN_RULES` in `src-tauri/crates/lumen-core/src/context.rs`) condenses the ruleset of [Chisle](https://github.com/JayPokale/Chisle) by Jay Pokale, **Copyright (c) 2026 Jay Pokale**, under the MIT license, read at commit `2f927e7bfaf23fb2b149bb045685ba3499e88517`. Chisle's ruleset began as a merge of [caveman](https://github.com/JuliusBrussee/caveman) (Copyright (c) 2026 Julius Brussee) and [ponytail](https://github.com/DietrichGebert/ponytail) (Copyright (c) 2026 DietrichGebert), both MIT. Lumen rewords the rules into one prompt block; no Chisle code, hooks or installer is included. The [unchanged upstream MIT text](src-tauri/resources/legal/chisle/LICENSE.txt) and [notice](src-tauri/resources/legal/chisle/NOTICE.txt) are bundled under `resources/legal/chisle/` in installed and portable packages. Credit does not imply endorsement.
 
+## RTK compact command output
+
+**Compact command output** bundles the open-source edition of [RTK](https://github.com/rtk-ai/rtk) **1.3.0** (`rtk-oss`, Apache-2.0): its hook core and command filters only. The archives are pinned by SHA-256 in `src-tauri/rtk-release.json` and acquired by `scripts/prepare-rtk.mjs`. Lumen runs the binary unmodified, with its telemetry off and its history kept in Lumen's data folder; RTK's proxy is not bundled. The [unchanged Apache-2.0 text](src-tauri/resources/legal/rtk/LICENSE) is bundled under `resources/legal/rtk/` in installed and portable packages. Credit does not imply endorsement.
+
 ## Windows metadata process supervision
 
 Windows metadata process supervision additionally uses [process-wrap](https://github.com/watchexec/process-wrap) 10.0.1 (Apache-2.0 OR MIT) and the Microsoft `windows` Rust bindings (MIT OR Apache-2.0). Job Objects supervise metadata process lifetime; they do not change provider permissions.
