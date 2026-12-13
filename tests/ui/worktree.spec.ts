@@ -45,8 +45,11 @@ async function start(page: Page, branch: string) {
 
 test('a task on a named branch shows its bar, and Publish explains what it needs', async ({ page }) => {
   test.setTimeout(150_000);
-  await start(page, 'feat-publish');
-  await expect(bar(page)).toContainText(/\d+ commits?/);
+  const chat = await start(page, 'feat-publish');
+  await expect(bar(page)).toContainText(/[1-9]\d* commits?/);
+  const task = (await daemon.client.call('task_worktree_status', { id: chat.id, preview: false })) as { path: string; ahead: number } | null;
+  expect(task?.ahead).toBeGreaterThan(0);
+  expect(existsSync(path.join(task!.path, 'fixture-claude.txt'))).toBe(true);
   await daemon.stop();
   await daemon.restart();
   await page.reload();

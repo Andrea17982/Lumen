@@ -412,7 +412,7 @@ export const it: Catalog = {
       { title: 'Auto', body: 'Lascia scegliere a Lumen tra gli agenti e i modelli disponibili per questo task. Con Massima qualità, un lavoro grande con più parti viene diviso tra i tuoi agenti (Orchestra).' },
       { title: 'Accesso', body: 'Scegli se l’agente può leggere, modificare file, chiedere prima di agire o usare Autopilot.' },
       { title: 'Ferma', body: 'Durante un task, Ferma chiede all’agente di fermarsi e conserva il lavoro già registrato.' },
-      { title: 'Barra del task', body: 'Per un task con un worktree Git dedicato, qui trovi il branch e le azioni per applicare o pubblicare le modifiche.' },
+      { title: 'Barra del task', body: 'Quando chiedi di lavorare su un branch o una pull request indicati, qui trovi il branch, Pubblica PR e Annulla modifiche.' },
       { title: 'Manutenzione', body: 'Apri Impostazioni → Manutenzione per cercare aggiornamenti o avviare Ripara Lumen.' },
     ],
   },

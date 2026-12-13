@@ -235,7 +235,7 @@ function Shell({ preferences }: { preferences: Preferences }) {
                 }}
               />
             </header>
-            {/* Shown only for work on a branch or pull request the user named. */}
+            {/* Shown for work on a branch or pull request the user named, and for worktrees left by 0.25. */}
             <WorktreeBar key={session.id} session={session} />
             {error && (
               <p className={s.headerError} role="alert">

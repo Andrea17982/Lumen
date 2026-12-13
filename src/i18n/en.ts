@@ -412,7 +412,7 @@ export const en = {
       { title: 'Auto', body: 'Let Lumen choose from the agents and models available for this task. At Best quality, a big task with several parts is split among your agents (Orchestra).' },
       { title: 'Access', body: 'Choose whether the agent may read, edit files, ask before acting, or use Autopilot.' },
       { title: 'Stop', body: 'When a task is running, Stop asks the agent to halt and keeps the work already recorded.' },
-      { title: 'Task bar', body: 'A task with its own Git worktree shows its branch and actions to apply or publish changes here.' },
+      { title: 'Task bar', body: 'When you ask to work on a named branch or pull request, its branch, Publish PR and Undo changes appear here.' },
       { title: 'Maintenance', body: 'Open Settings → Maintenance to check for updates or run Repair Lumen.' },
     ],
   },

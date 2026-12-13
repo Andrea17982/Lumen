@@ -587,18 +587,18 @@ pub async fn remove_lane(top: &Path, path: &Path, branch: &str) {
     let _ = run(top, &["worktree", "prune"], None).await;
 }
 
-/// Applied worktrees may still contain ignored files. Keep those for explicit recovery.
-pub(crate) async fn clean_applied_lane(top: &Path, path: &Path, branch: &str) {
+/// Removes a worktree and its branch, unless it still holds ignored files: those stay for recovery.
+pub(crate) async fn clean_unused_lane(top: &Path, path: &Path, branch: &str) {
     if ignored_paths(path).await != Ok(0) {
         return;
     }
     if let Err(error) = run(top, &["worktree", "remove", &path.to_string_lossy()], None).await {
         eprintln!(
-            "Could not clean up applied worktree {}: {error}",
+            "Could not clean up the unused worktree {}: {error}",
             path.display()
         );
     } else if let Err(error) = run(top, &["branch", "-D", branch], None).await {
-        eprintln!("Could not remove applied task branch {branch}: {error}");
+        eprintln!("Could not remove the unused task branch {branch}: {error}");
     }
 }
 

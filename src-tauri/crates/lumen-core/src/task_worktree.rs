@@ -1,6 +1,6 @@
-//! A conversation's own git worktree for large Auto tasks: Lumen commits there after a
-//! turn whose checks pass, and the user publishes it as a pull request, applies it to the
-//! project folder or discards it.
+//! A conversation's own git worktree for work on a branch or pull request the user named:
+//! Lumen commits there after a turn whose checks pass, and the user publishes it to that
+//! branch or discards it. Everything else works in the project folder.
 use crate::{
     autonomy, gitops,
     models::{AccessMode, Message, Session},
@@ -490,7 +490,9 @@ async fn install(cmd: &str, dir: &Path, mut cancel: watch::Receiver<bool>) -> Re
 
 /// Creates the session's worktree, moves the session into it and returns the updated session.
 /// `named` is a branch or pull request the request asked for: the worktree starts there and
-/// Publish pushes back to it. Without `big`, only a usable `named` gets a worktree.
+/// Publish pushes back to it. Production passes `big = false`, so only a usable `named` gets a
+/// worktree; `big` starts a fresh `lumen/…` branch from the project's state, which the tests
+/// use and worktrees from 0.25 still follow.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn create(
     app: &crate::host::EventHub,
@@ -780,7 +782,7 @@ pub(crate) async fn abandon_unused(app: &crate::host::EventHub, core: &Core, s: 
             }
         }
     }
-    gitops::clean_applied_lane(top, path, &task.branch).await;
+    gitops::clean_unused_lane(top, path, &task.branch).await;
     if path.exists() {
         eprintln!(
             "Lumen: the unused task worktree {} was kept: it holds files the task made",
