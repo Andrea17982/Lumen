@@ -39,7 +39,6 @@ pub fn deadline(command: &str) -> std::time::Duration {
         "run_project_check"
             | "publish_task"
             | "merge_task_pr"
-            | "apply_task"
             | "discard_task"
             | "compact_session"
             | "plugin_install"
@@ -544,7 +543,6 @@ mod tests {
     fn long_commands_get_the_long_deadline() {
         let long = std::time::Duration::from_secs(15 * 60);
         for command in [
-            "apply_task",
             "login_start",
             "login_account",
             "orchestra_start",

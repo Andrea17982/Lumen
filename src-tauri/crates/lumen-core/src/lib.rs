@@ -1446,7 +1446,6 @@ pub async fn dispatch(
         "set_session_workspace" => __ipc_set_session_workspace(app, core, args).await,
         "task_worktree_status" => task_worktree::__ipc_task_worktree_status(app, core, args).await,
         "publish_task" => task_worktree::__ipc_publish_task(app, core, args).await,
-        "apply_task" => task_worktree::__ipc_apply_task(app, core, args).await,
         "discard_task" => task_worktree::__ipc_discard_task(app, core, args).await,
         "stop_watching_task" => task_worktree::__ipc_stop_watching_task(app, core, args).await,
         "merge_task_pr" => task_worktree::__ipc_merge_task_pr(app, core, args).await,

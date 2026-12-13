@@ -536,10 +536,9 @@ console.log(spawnSync(process.execPath,['ipc-probe.mjs','nested'],{encoding:'utf
     assert.equal(routed.model, 'gpt-astra-fixture');
     assert.equal(routed.effort, 'max');
     const interrupted = await waitForStatus('error');
-    const task = await client.call('task_worktree_status', { id: chat.id, preview: false });
-    assert.equal(task?.origin, project.folder);
-    assert.equal(interrupted.workspaceId, project.id);
-    assert.notEqual(interrupted.workspace, project.folder);
+    // A large task works in the project folder: only a named branch gets a worktree.
+    assert.equal(await client.call('task_worktree_status', { id: chat.id, preview: false }), null);
+    assert.equal(interrupted.workspace, project.folder);
     const previous = (await client.call('get_messages', { id: chat.id })).at(-1);
     assert.match(previous.text, /Recorded the first edit/);
     const retry = JSON.parse(previous.activity.find((step) => step.kind === 'quota-reset').text);
@@ -557,14 +556,12 @@ console.log(spawnSync(process.execPath,['ipc-probe.mjs','nested'],{encoding:'utf
     const restored = await waitForStatus('waiting');
     assert.ok(Date.now() < retry.at, 'restart must occur before the simulated reset');
     assert.equal(restored.workspace, interrupted.workspace);
-    assert.equal(restored.workspaceId, project.id);
     const health = await client.call('provider_health');
     assert.equal(health.find((entry) => entry.accountId === codex.id)?.state, 'cooldown');
     const read = async (folder, name) => (await readFile(path.join(folder, name), 'utf8')).trim();
     assert.equal(await read(restored.workspace, 'quota-attempts.txt'), 'initial');
     const finished = await waitForStatus('completed');
     assert.equal(finished.workspace, restored.workspace);
-    assert.equal(finished.workspaceId, project.id);
     checkQuotaReplay = async () => {
       const history = await client.call('get_messages', { id: chat.id });
       assert.equal(history.filter((message) => message.role === 'user').length, 2);
@@ -575,7 +572,6 @@ console.log(spawnSync(process.execPath,['ipc-probe.mjs','nested'],{encoding:'utf
     };
     await checkQuotaReplay();
     assert.equal(await read(finished.workspace, 'quota-finished.txt'), 'finished');
-    await assert.rejects(read(project.folder, 'quota-effect.txt'), { code: 'ENOENT' });
     await assert.rejects(read(workspace, 'quota-effect.txt'), { code: 'ENOENT' });
 
     // A quota stop after observed work offers an equivalent model elsewhere. Choosing it starts a
@@ -1071,7 +1067,7 @@ console.log(spawnSync(process.execPath,['ipc-probe.mjs','nested'],{encoding:'utf
             'Compact verification evidence survives repair, independent review and account handoff',
             'Auto shows its choice before sending, runs the model picked instead and proposes it next time',
             'Auto selects a sufficient model from another catalog',
-            'Auto resumes the same model, effort and worktree after quota and a daemon crash without replay',
+            'Auto resumes the same model, effort and project folder after quota and a daemon crash without replay',
             'A quota stop states the provider reset time and continues on an equivalent model elsewhere without replay',
             'Auto falls back to the OpenCode Go emergency model only when every Claude and ChatGPT account is out of quota',
           ] : []),

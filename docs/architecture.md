@@ -31,7 +31,7 @@ The local daemon owns storage, accounts, process and API execution, permissions,
 | `diagnostics.rs`, `validation.rs`, `shellfilter.rs`, `projecttools.rs` | LSP diagnostics, project checks, compact tool output |
 | `autonomy.rs` | Action classes, audit log, restore safety, untrusted-content gating |
 | `gitops.rs`, `workspace.rs`, `review.rs` | Private-index checkpoints, folder changes, diffs |
-| `task_worktree.rs`, `pr_watch.rs` | A conversation's task worktree, Publish/Apply/Discard, follow-up of published pull requests |
+| `task_worktree.rs`, `pr_watch.rs` | The worktree of a task on a named branch or pull request, Publish/Discard, follow-up of published pull requests |
 | `code_mode.rs`, `code_mcp.rs`, `rlm.rs` | Code Mode: turn-local JavaScript, its MCP helper, nested `llm()` queries |
 | `plugins.rs` | Plugin manifests, declared permissions, plugin MCP servers |
 | `quota_resume.rs`, `routines.rs`, `command_receipts.rs` | One continuation after a quota reset or on an equivalent model elsewhere, recurring tasks, command receipts |
@@ -90,7 +90,7 @@ Mutating commands carry a UUID: `create_session`, `send_message`, `cancel_run`, 
 - On Windows the transport is a named pipe. Remote clients are rejected, and client and server compare process-token SIDs.
 - On Unix it is a private socket directory with peer UID checks.
 - The handshake checks the protocol version and the daemon binary's SHA-256. This is a compatibility check, not protection against a malicious process running as the same user.
-- Each command has a reply deadline: 3 minutes, or 15 minutes for checks, Publish, Apply, installs, sign-in and Orchestra. A receipted command that times out is reported as unconfirmed, never retried.
+- Each command has a reply deadline: 3 minutes, or 15 minutes for checks, Publish, installs, sign-in and Orchestra. A receipted command that times out is reported as unconfirmed, never retried.
 - Repair may end a service that does not answer: only the process serving this data directory's pipe, after a polite stop, and only if its executable is `lumen-daemon`.
 - There is no TCP listener. Invocation-scoped loopback MCP brokers (Moli, Code Mode) use random capabilities passed through environment variables, never through prompts or files.
 

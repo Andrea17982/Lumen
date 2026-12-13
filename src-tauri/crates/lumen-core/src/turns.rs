@@ -515,33 +515,9 @@ pub(crate) async fn submit(
             plan.reason = "Complex task: Orchestra plans, splits and integrates the work".into();
         }
     }
-    // Large Auto tasks that write files run in the conversation's own worktree, and so does
-    // any task that names an existing branch or pull request to work on.
-    let lower = text.to_lowercase();
-    let analysis_only = (deep_research
-        || ["dimostra ", "prove ", "deriva ", "derive ", "calcola "]
-            .iter()
-            .any(|prefix| lower.trim_start().starts_with(prefix)))
-        && !lower.split(|c: char| !c.is_alphanumeric()).any(|word| {
-            [
-                "implement",
-                "implementa",
-                "edit",
-                "modifica",
-                "apply",
-                "applica",
-                "publish",
-                "pubblica",
-                "scrivi",
-                "write",
-                "correggi",
-                "fix",
-                "commit",
-            ]
-            .contains(&word)
-        });
-    let big_task = !analysis_only
-        && crate::task_worktree::wanted(verdict.complex, verdict.task.tier, options.access());
+    // Work happens in the project folder, where checkpoints let Rewind undo it. Only a request
+    // that names an existing branch or pull request runs in its own worktree, so the folder's
+    // branch never changes under the user.
     let named = (options.access() != AccessMode::ReadOnly)
         .then(|| crate::task_worktree::reference(&text))
         .flatten();
@@ -549,7 +525,7 @@ pub(crate) async fn submit(
         && options.audit_of.is_none()
         && requested.is_none()
         && plan.strategy != "orchestra"
-        && (big_task || named.is_some());
+        && named.is_some();
     {
         let jobs = core.jobs.lock().map_err(|_| "Jobs lock failed")?;
         let owned = jobs
@@ -669,7 +645,7 @@ pub(crate) async fn submit(
                             &text,
                             options.access(),
                             named.clone(),
-                            big_task,
+                            false,
                             rx.clone(),
                         )
                         .await

@@ -31,7 +31,6 @@ export function App() {
     const saved = remembered('lumen.language');
     return saved === 'en' || saved === 'it' ? saved : 'system';
   });
-  const [taskActions, chooseTaskActions] = useState(() => remembered('lumen.taskActions') === 'on');
   // Tests pin the language in the URL; otherwise the saved choice or the system's.
   const query = new URLSearchParams(location.search).get('locale');
   const locale: Locale = query === 'it' || query === 'en' ? query : language === 'system' ? systemLocale() : language;
@@ -44,10 +43,7 @@ export function App() {
   };
   return (
     <I18nProvider locale={locale}>
-      <Shell preferences={{ appearance, setAppearance, language, setLanguage, taskActions, setTaskActions: (on) => {
-        chooseTaskActions(on);
-        remember('lumen.taskActions', on ? 'on' : null);
-      } }} />
+      <Shell preferences={{ appearance, setAppearance, language, setLanguage }} />
     </I18nProvider>
   );
 }
@@ -239,7 +235,8 @@ function Shell({ preferences }: { preferences: Preferences }) {
                 }}
               />
             </header>
-            <WorktreeBar key={session.id} session={session} publishing={preferences.taskActions} />
+            {/* Shown only for work on a branch or pull request the user named. */}
+            <WorktreeBar key={session.id} session={session} />
             {error && (
               <p className={s.headerError} role="alert">
                 {error}

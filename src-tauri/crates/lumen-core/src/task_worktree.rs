@@ -37,20 +37,6 @@ pub struct Task {
     /// The open pull request the task continues: its URL and base branch.
     #[serde(default)]
     pub continues: Option<(String, String)>,
-    /// The worktree tree Apply copied into the project. A retry with the same tree only removes
-    /// the worktree; a tree that changed since is refused, so later work is never dropped.
-    #[serde(default)]
-    pub applied: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pending_apply: Option<PendingApply>,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-#[serde(rename_all = "camelCase")]
-struct PendingApply {
-    before: String,
-    after: String,
-    task_tree: String,
 }
 
 impl Task {
@@ -195,11 +181,6 @@ fn slug(text: &str) -> String {
     } else {
         s
     }
-}
-
-/// Large Auto tasks that write files get a worktree; everything else stays in the folder.
-pub(crate) fn wanted(complex: bool, tier: i32, access: AccessMode) -> bool {
-    access != AccessMode::ReadOnly && (complex || tier >= 2)
 }
 
 /// An existing branch or pull request the request asks to work on.
@@ -601,8 +582,6 @@ pub(crate) async fn create(
         pr: None,
         remote: from.as_ref().map(|f| f.remote.clone()),
         continues: from.as_ref().and_then(|f| f.pr.clone()),
-        applied: None,
-        pending_apply: None,
     };
     save(core, &s.id, &task)?;
     // The user's uncommitted work becomes the branch's first commit, so the pull request
@@ -1316,88 +1295,6 @@ pub async fn publish_task(
     Ok(Published { session: s, url })
 }
 
-/// The tree Apply measures the task's changes from: the project as it was when the task
-/// started, or, once the task branch has merged the project's newer commits, the project's
-/// current commit, so changes the project already has are not applied a second time.
-async fn apply_base(t: &Task, path: &Path, top: &Path) -> String {
-    let Ok(head) = gitops::run(top, &["rev-parse", "HEAD"], None).await else {
-        return t.base.clone();
-    };
-    let head = head.trim();
-    let start_tree = format!("{}^{{tree}}", t.start);
-    // Only a local task that started from a clean commit, on a project that only moved
-    // forward and whose new commits the branch merged: anything else (a pull request branch,
-    // a rewound project, carried uncommitted work) keeps the task's own base, so Apply never
-    // brings in changes the task did not make.
-    let forward = t.remote.is_none()
-        && head != t.start
-        && !t.start.is_empty()
-        && gitops::run(top, &["rev-parse", &start_tree], None)
-            .await
-            .is_ok_and(|start| start.trim() == t.base)
-        && gitops::run(top, &["merge-base", "--is-ancestor", &t.start, head], None)
-            .await
-            .is_ok()
-        && gitops::run(path, &["merge-base", "--is-ancestor", head, "HEAD"], None)
-            .await
-            .is_ok();
-    if !forward {
-        return t.base.clone();
-    }
-    gitops::run(path, &["rev-parse", &format!("{head}^{{tree}}")], None)
-        .await
-        .map(|tree| tree.trim().to_string())
-        .unwrap_or_else(|_| t.base.clone())
-}
-
-#[crate::command]
-pub async fn apply_task(core: crate::CoreRef<'_>, id: String) -> Result<Session, String> {
-    let _job = crate::turns::PreparingJob::reserve_soon(core.inner(), &id).await?;
-    let (s, mut t) = require(&core, &id)?;
-    let path = Path::new(&t.path);
-    let top = Path::new(&t.top);
-    let mut origin = s.clone();
-    origin.workspace.clone_from(&t.top);
-    let project_lock = crate::turns::workspace_lock(&core, &origin).await?;
-    let _project = project_lock.lock().await;
-    free(path).await?;
-    let tree = gitops::write_tree(path).await?;
-    match &t.applied {
-        // A retry after the folder was in use: the changes are already in the project.
-        Some(applied) if *applied == tree => return detach(&core, &s, &t),
-        Some(_) => return Err("This task changed after Lumen copied its earlier changes into the project. Review the project folder, then Discard the task or apply the new changes by hand.".into()),
-        None => {
-            let base = apply_base(&t, path, top).await;
-            let patch = gitops::task_patch(path, &base, &tree).await?;
-            if patch.is_empty() {
-                return Err("This version has no file changes".into());
-            }
-            let current = gitops::write_tree(top).await?;
-            if t.pending_apply.is_none() {
-                let after = gitops::patched_tree(top, &current, &patch).await.map_err(|e| {
-                    format!("The project changed since this version was produced, so it cannot be applied cleanly: {e}")
-                })?;
-                t.pending_apply = Some(PendingApply { before: current.clone(), after, task_tree: tree.clone() });
-                save(&core, &id, &t)?;
-            }
-            let uncertain = "Lumen could not confirm the interrupted Apply. Review the project and task folders before proceeding.";
-            let pending = t.pending_apply.as_ref().ok_or(uncertain)?;
-            if pending.task_tree != tree || (current != pending.before && current != pending.after) {
-                return Err(uncertain.into());
-            }
-            if current != pending.after {
-                gitops::apply_task_tree(top, &pending.before, &pending.after, &patch).await?;
-                if gitops::write_tree(top).await? != pending.after {
-                    return Err(uncertain.into());
-                }
-            }
-        }
-    }
-    let moved = detach(&core, &s, &t)?;
-    gitops::clean_applied_lane(top, path, &t.branch).await;
-    Ok(moved)
-}
-
 #[crate::command]
 pub async fn discard_task(core: crate::CoreRef<'_>, id: String) -> Result<Session, String> {
     let _job = crate::turns::PreparingJob::reserve_soon(core.inner(), &id).await?;
@@ -1963,110 +1860,7 @@ error: expected 1 got 2".into()),
     }
 
     #[tokio::test]
-    async fn apply_never_brings_back_commits_the_project_dropped() {
-        if gitops::toplevel(&std::env::temp_dir()).await.is_some() {
-            return;
-        }
-        let _serial = SERIAL.lock().await;
-        let f = crate::test_support::Fixture::new();
-        let app = crate::host::EventHub::default();
-        let project = f.directory("project");
-        git(&project, &["init", "-q", "-b", "main"]).await;
-        std::fs::write(project.join("a.txt"), "one\n").unwrap();
-        std::fs::write(project.join("b.txt"), "one\n").unwrap();
-        git(&project, &["add", "."]).await;
-        git(&project, &["commit", "-qm", "init"]).await;
-        std::fs::write(project.join("a.txt"), "dropped later\n").unwrap();
-        git(&project, &["commit", "-qam", "later dropped"]).await;
-        let s = f
-            .core
-            .store
-            .create(project.to_string_lossy().into())
-            .unwrap();
-        let moved = create(
-            &app,
-            &f.core,
-            &s,
-            &mut message(),
-            "Change b",
-            AccessMode::FileEdits,
-            None,
-            true,
-            watch::channel(false).1,
-        )
-        .await
-        .unwrap()
-        .expect("worktree");
-        let t = active(&f.core, &moved).expect("active");
-        let wt = PathBuf::from(&t.path);
-        std::fs::write(wt.join("b.txt"), "task\n").unwrap();
-        git(&wt, &["commit", "-qam", "task change"]).await;
-        // The user drops the project's last commit: still an ancestor of the task branch.
-        git(&project, &["reset", "-q", "--hard", "HEAD~1"]).await;
-        let _ = apply_task(crate::CoreRef(&f.core), s.id.clone()).await;
-        let read = |name: &str| {
-            std::fs::read_to_string(project.join(name))
-                .unwrap()
-                .replace("\r\n", "\n")
-        };
-        assert_eq!(read("a.txt"), "one\n", "the dropped commit stays dropped");
-    }
-
-    #[tokio::test]
-    async fn apply_after_the_branch_merged_newer_project_commits() {
-        if gitops::toplevel(&std::env::temp_dir()).await.is_some() {
-            return;
-        }
-        let _serial = SERIAL.lock().await;
-        let f = crate::test_support::Fixture::new();
-        let app = crate::host::EventHub::default();
-        let project = f.directory("project");
-        git(&project, &["init", "-q", "-b", "main"]).await;
-        std::fs::write(project.join("a.txt"), "one\n").unwrap();
-        std::fs::write(project.join("b.txt"), "one\n").unwrap();
-        git(&project, &["add", "."]).await;
-        git(&project, &["commit", "-qm", "init"]).await;
-        let s = f
-            .core
-            .store
-            .create(project.to_string_lossy().into())
-            .unwrap();
-        let moved = create(
-            &app,
-            &f.core,
-            &s,
-            &mut message(),
-            "Change b",
-            AccessMode::FileEdits,
-            None,
-            true,
-            watch::channel(false).1,
-        )
-        .await
-        .unwrap()
-        .expect("worktree");
-        let t = active(&f.core, &moved).expect("active");
-        let wt = PathBuf::from(&t.path);
-        // The project moves on while the task works; the task then merges it.
-        std::fs::write(project.join("a.txt"), "two\n").unwrap();
-        git(&project, &["commit", "-qam", "project change"]).await;
-        std::fs::write(wt.join("b.txt"), "task\n").unwrap();
-        git(&wt, &["commit", "-qam", "task change"]).await;
-        git(&wt, &["merge", "-q", "--no-edit", "main"]).await;
-        apply_task(crate::CoreRef(&f.core), s.id.clone())
-            .await
-            .expect("the task applies on top of the project it merged");
-        let read = |name: &str| {
-            std::fs::read_to_string(project.join(name))
-                .unwrap()
-                .replace("\r\n", "\n")
-        };
-        assert_eq!(read("a.txt"), "two\n");
-        assert_eq!(read("b.txt"), "task\n");
-    }
-
-    #[tokio::test]
-    async fn worktree_commit_publish_apply_and_discard() {
+    async fn worktree_commit_publish_and_discard() {
         if gitops::toplevel(&std::env::temp_dir()).await.is_some() {
             return;
         }
@@ -2416,105 +2210,12 @@ node_modules/
             .await
             .contains(&t.branch));
 
-        // Apply brings the task's changes into the folder and deletes the branch.
-        let mut out = message();
-        let moved = create(
-            &app,
-            &f.core,
-            &published_session,
-            &mut out,
-            "Rename things",
-            AccessMode::FileEdits,
-            None,
-            true,
-            watch::channel(false).1,
-        )
-        .await
-        .unwrap()
-        .unwrap();
-        let t = active(&f.core, &moved).unwrap();
-        std::fs::write(
-            Path::new(&t.path).join("b.txt"),
-            "b
-",
-        )
-        .unwrap();
-        let legacy = b"caf\xe8\n";
-        std::fs::write(Path::new(&t.path).join("legacy.txt"), legacy).unwrap();
-        let back = apply_task(crate::CoreRef(&f.core), s.id.clone())
-            .await
-            .unwrap();
-        assert_eq!(back.workspace, project.to_string_lossy());
-        assert_eq!(std::fs::read(project.join("legacy.txt")).unwrap(), legacy);
-        assert_eq!(
-            std::fs::read_to_string(project.join("b.txt"))
-                .unwrap()
-                .replace('\r', ""),
-            "b
-"
-        );
-        assert!(Path::new(&t.path).join("legacy.txt").is_file());
-
-        let moved = create(
-            &app,
-            &f.core,
-            &back,
-            &mut out,
-            "Recover interrupted Apply",
-            AccessMode::FileEdits,
-            None,
-            true,
-            watch::channel(false).1,
-        )
-        .await
-        .unwrap()
-        .unwrap();
-        let t = active(&f.core, &moved).unwrap();
-        let lane = Path::new(&t.path);
-        let before = gitops::write_tree(&project).await.unwrap();
-        std::fs::write(lane.join("interrupted.txt"), "applied once").unwrap();
-        let tree = gitops::write_tree(lane).await.unwrap();
-        let patch = gitops::task_patch(lane, &t.base, &tree).await.unwrap();
-        gitops::apply_task_tree(&project, &before, &tree, &patch)
-            .await
-            .unwrap();
-        // Simulate the daemon stopping after Git updated the project, before Apply completed.
-        let mut saved = serde_json::to_value(&t).unwrap();
-        saved["pendingApply"] =
-            serde_json::json!({"before": before, "after": tree, "taskTree": tree});
-        std::fs::write(
-            dir(&f.core, &s.id).join("task.json"),
-            serde_json::to_vec(&saved).unwrap(),
-        )
-        .unwrap();
-        let intervening = project.join("intervening.txt");
-        std::fs::write(&intervening, "external edit").unwrap();
-        let error = apply_task(crate::CoreRef(&f.core), s.id.clone())
-            .await
-            .unwrap_err();
-        assert!(error.contains("could not confirm"));
-        assert_eq!(
-            std::fs::read_to_string(&intervening).unwrap(),
-            "external edit"
-        );
-        assert!(lane.join("interrupted.txt").is_file());
-        std::fs::remove_file(intervening).unwrap();
-        let back = apply_task(crate::CoreRef(&f.core), s.id.clone())
-            .await
-            .unwrap();
-        assert_eq!(back.id, s.id);
-        assert_eq!(back.workspace, project.to_string_lossy());
-        assert_eq!(
-            std::fs::read(project.join("interrupted.txt")).unwrap(),
-            b"applied once"
-        );
-
         // Discard leaves the folder as it was.
         let moved = create(
             &app,
             &f.core,
-            &back,
-            &mut out,
+            &published_session,
+            &mut message(),
             "Try something",
             AccessMode::FileEdits,
             None,
@@ -2537,8 +2238,6 @@ node_modules/
         assert!(active(&f.core, &f.core.store.session(&s.id).unwrap()).is_none());
     }
 
-    /// Apply and Discard while a program holds the task folder: nothing is copied or deleted,
-    /// the task stays, and once the folder is free each completes exactly once.
     /// A check interrupted between its renames leaves the folder under the probe name: the next
     /// check puts it back, and refuses when both names exist rather than pick one.
     #[cfg(windows)]
@@ -2567,7 +2266,7 @@ node_modules/
 
     #[cfg(windows)]
     #[tokio::test]
-    async fn apply_waits_but_discard_keeps_a_folder_in_use() {
+    async fn discard_keeps_a_folder_in_use() {
         use std::os::windows::fs::OpenOptionsExt;
         if gitops::toplevel(&std::env::temp_dir()).await.is_some() {
             return;
@@ -2615,33 +2314,7 @@ node_modules/
             }
         };
 
-        let t = task(s.clone(), "Add the b file").await;
-        let wt = PathBuf::from(&t.path);
-        std::fs::write(wt.join("b.txt"), "b\n").unwrap();
-        let lock = hold(&wt.join("a.txt"));
-        for _ in 0..2 {
-            let error = apply_task(crate::CoreRef(&f.core), s.id.clone())
-                .await
-                .unwrap_err();
-            assert_eq!(error, IN_USE);
-            assert!(!project.join("b.txt").exists(), "nothing is copied");
-            assert!(wt.join("b.txt").is_file() && wt.join("a.txt").is_file());
-            assert!(active(&f.core, &f.core.store.session(&s.id).unwrap()).is_some());
-        }
-        drop(lock);
-        std::fs::rename(&wt, wt.with_extension("lumen-probe")).unwrap();
-        let back = apply_task(crate::CoreRef(&f.core), s.id.clone())
-            .await
-            .unwrap();
-        assert_eq!(
-            std::fs::read_to_string(project.join("b.txt"))
-                .unwrap()
-                .replace('\r', ""),
-            "b\n"
-        );
-        assert!(wt.join("b.txt").is_file());
-
-        let t = task(back, "Try the c file").await;
+        let t = task(s.clone(), "Try the c file").await;
         let wt = PathBuf::from(&t.path);
         std::fs::write(wt.join("c.txt"), "c").unwrap();
         let lock = hold(&wt.join("c.txt"));
@@ -2668,10 +2341,6 @@ node_modules/
         assert!(!needed("node_modules/x/.env"));
         assert!(!needed(".lumen/"));
         assert!(!needed("src/main.rs"));
-        assert!(wanted(true, 0, AccessMode::FileEdits));
-        assert!(wanted(false, 2, AccessMode::Ask));
-        assert!(!wanted(false, 1, AccessMode::Autopilot));
-        assert!(!wanted(true, 2, AccessMode::ReadOnly));
     }
 
     #[test]
@@ -2749,8 +2418,6 @@ node_modules/
             }),
             remote: None,
             continues: None,
-            applied: None,
-            pending_apply: None,
         };
         *FAKE_GH.lock().unwrap() = Some(fake_reviews_flaky);
         REVIEWS_READ.store(false, std::sync::atomic::Ordering::SeqCst);
