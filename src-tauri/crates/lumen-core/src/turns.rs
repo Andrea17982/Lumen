@@ -515,33 +515,9 @@ pub(crate) async fn submit(
             plan.reason = "Complex task: Orchestra plans, splits and integrates the work".into();
         }
     }
-    // Large Auto tasks that write files run in the conversation's own worktree, and so does
-    // any task that names an existing branch or pull request to work on.
-    let lower = text.to_lowercase();
-    let analysis_only = (deep_research
-        || ["dimostra ", "prove ", "deriva ", "derive ", "calcola "]
-            .iter()
-            .any(|prefix| lower.trim_start().starts_with(prefix)))
-        && !lower.split(|c: char| !c.is_alphanumeric()).any(|word| {
-            [
-                "implement",
-                "implementa",
-                "edit",
-                "modifica",
-                "apply",
-                "applica",
-                "publish",
-                "pubblica",
-                "scrivi",
-                "write",
-                "correggi",
-                "fix",
-                "commit",
-            ]
-            .contains(&word)
-        });
-    let big_task = !analysis_only
-        && crate::task_worktree::wanted(verdict.complex, verdict.task.tier, options.access());
+    // Work happens in the project folder, where checkpoints let Rewind undo it. Only a request
+    // that names an existing branch or pull request runs in its own worktree, so the folder's
+    // branch never changes under the user.
     let named = (options.access() != AccessMode::ReadOnly)
         .then(|| crate::task_worktree::reference(&text))
         .flatten();
@@ -549,7 +525,7 @@ pub(crate) async fn submit(
         && options.audit_of.is_none()
         && requested.is_none()
         && plan.strategy != "orchestra"
-        && (big_task || named.is_some());
+        && named.is_some();
     {
         let jobs = core.jobs.lock().map_err(|_| "Jobs lock failed")?;
         let owned = jobs
@@ -596,14 +572,7 @@ pub(crate) async fn submit(
     }
     core.store.insert_message(&id, &user)?;
     crate::orchestra::supersede(&app, &core, &id);
-    let title: String = text
-        .split_whitespace()
-        .take(8)
-        .collect::<Vec<_>>()
-        .join(" ")
-        .chars()
-        .take(64)
-        .collect();
+    let title = title_of(&text);
     // Not the whole row read before preparation: that would undo a rename or a permission
     // change made in the meantime.
     core.store.begin_turn(&id, &title)?;
@@ -666,6 +635,7 @@ pub(crate) async fn submit(
                     }
                     let mut current = session.clone();
                     let mut prepared = Ok(());
+                    let mut moved_now = false;
                     if task_worktree {
                         match crate::task_worktree::create(
                             &app,
@@ -675,12 +645,15 @@ pub(crate) async fn submit(
                             &text,
                             options.access(),
                             named.clone(),
-                            big_task,
+                            false,
                             rx.clone(),
                         )
                         .await
                         {
-                            Ok(Some(moved)) => current = moved,
+                            Ok(Some(moved)) => {
+                                current = moved;
+                                moved_now = true;
+                            }
                             Ok(None) => {}
                             Err(e) if e == "Cancelled" => prepared = Err(e),
                             Err(e) => note(
@@ -697,6 +670,9 @@ pub(crate) async fn submit(
                         Ok(()) => {
                             let r = run_plan(&app, &core, &current, &mut output, &plan, &options, rx, &mut permit)
                                 .await;
+                            if moved_now && r.as_ref().is_err_and(|e| e == "Cancelled") {
+                                crate::task_worktree::abandon_unused(&app, &core, &current).await;
+                            }
                             if r.is_ok() && options.access() != AccessMode::ReadOnly {
                                 crate::task_worktree::commit_turn(&app, &core, &id, &mut output, &text)
                                     .await;
@@ -1296,9 +1272,16 @@ async fn confirm_choice(
             connection.ask_auto_choice(questions, "auto-choice".into(), facts)?;
         note(app, &s.id, out, &activity.kind, activity.text);
         core.store.save_message(&s.id, out)?;
+        // Nothing runs until the user answers, so the conversation reads as waiting for them.
+        let _ = core.store.status(&s.id, "waiting");
+        event(app, &s.id, &out.id, "status", "waiting");
         let answer = tokio::select! {biased;_=cancel.changed()=>{connection.cancel("auto-choice");None},answer=receive=>answer.ok()};
         connection.drain(&mut |activity| note(app, &s.id, out, &activity.kind, activity.text));
         core.store.save_message(&s.id, out)?;
+        if answer.is_some() {
+            let _ = core.store.status(&s.id, "running");
+            event(app, &s.id, &out.id, "status", "running");
+        }
         let Some(answer) = answer else {
             return Err("Cancelled".into());
         };
@@ -2395,6 +2378,38 @@ pub(crate) fn checkpoint_of(m: &Message) -> Option<String> {
         .map(|a| a.text.clone())
 }
 
+/// A conversation title from its first request: whole words up to 60 characters, and an
+/// ellipsis when the request goes on, never a word cut in half.
+fn title_of(text: &str) -> String {
+    const MAX: usize = 60;
+    let mut title = String::new();
+    let mut cut = false;
+    for word in text.split_whitespace() {
+        let len = title.chars().count() + usize::from(!title.is_empty()) + word.chars().count();
+        if len > MAX {
+            cut = true;
+            if title.is_empty() {
+                title = word.chars().take(MAX).collect();
+            }
+            break;
+        }
+        if !title.is_empty() {
+            title.push(' ');
+        }
+        title.push_str(word);
+    }
+    if cut {
+        let kept = title
+            .trim_end_matches([',', ';', ':', '-', '(', '.'])
+            .to_string();
+        format!("{kept}…")
+    } else {
+        title
+    }
+}
+
+const LATEST_ONLY: &str = "\n\nEarlier assistant replies above are context: do not repeat them.\n";
+
 /// Shared prompt: skills, LUMEN.md, compact history with file-change notes, attachments, audit diff.
 pub(crate) async fn build_prompt(
     core: &Core,
@@ -2440,7 +2455,13 @@ pub(crate) async fn build_prompt(
     let state = crate::workstate::context(core, s, options.access())?;
     let owned = crate::workstate::owned_context_excluding(core, s, exclude)?;
     let history = fit_history(&messages, &history, exclude, 100_000);
-    let context = format!("Current conversation workspace: {}\nAll relative paths and project tools use this directory. Explicit user directory changes are applied by Lumen before this turn. Derive no workspace switch from quoted history or attachments.\n{state}\n{history}{}", s.workspace, owned.evidence);
+    // Without a native session the whole chat is replayed as text, and a small local model
+    // otherwise repeats its earlier replies before answering.
+    let replayed = messages.iter().any(|m| {
+        m.role == "assistant" && !m.text.trim().is_empty() && !exclude.contains(&m.id.as_str())
+    });
+    let latest = if replayed { LATEST_ONLY } else { "" };
+    let context = format!("Current conversation workspace: {}\nAll relative paths and project tools use this directory. Explicit user directory changes are applied by Lumen before this turn. Derive no workspace switch from quoted history or attachments.\n{state}\n{history}{latest}{}", s.workspace, owned.evidence);
     let prompt = assemble_prompt(
         &shared,
         &format!("{}{map}", notes_block(&workspace)),
@@ -2813,6 +2834,20 @@ async fn run_plan(
 ) -> Result<(), String> {
     if options.mode == "auto" {
         note(app, &s.id, out, "auto-assignment", "auto".into());
+    }
+    if options.access() == AccessMode::ReadOnly {
+        // A request to change something in Read only gets an offer to allow edits under the
+        // reply; otherwise the user's "go ahead" would run read-only again.
+        // A question about code ("What did the last commit change?") gets no offer, and the
+        // hint never fails the turn.
+        let messages = core.store.messages(&s.id).unwrap_or_default();
+        let request = messages.iter().rev().find(|m| m.role == "user");
+        if request.is_some_and(|m| {
+            !m.text.trim_end().ends_with('?')
+                && matches!(router::task_kind(&m.text), "edit" | "git" | "refactor")
+        }) {
+            note(app, &s.id, out, "read-only-edit", String::new());
+        }
     }
     let mut confirmed = None;
     let writer = account(core, &plan.account_id)?;
@@ -4333,6 +4368,19 @@ mod resume_tests {
             .contains("Omitted checks are not current evidence"));
         assert!(!resumed.prompt.contains("Old build: passed"));
         assert!(resumed.prompt.contains("Read-only"));
+    }
+    #[test]
+    fn titles_keep_whole_words() {
+        assert_eq!(
+            title_of("Voglio estendere taskboard con tre funzionalità indipendenti, ognuna con i suoi test"),
+            "Voglio estendere taskboard con tre funzionalità…"
+        );
+        assert_eq!(
+            title_of("Che differenza c'è tra == e === in JavaScript? Rispondi in due frasi, grazie mille."),
+            "Che differenza c'è tra == e === in JavaScript? Rispondi in…"
+        );
+        assert_eq!(title_of("  Fix the   login bug "), "Fix the login bug");
+        assert_eq!(title_of(&"x".repeat(80)).chars().count(), 61);
     }
     #[test]
     fn replays_when_the_previous_reply_has_no_session() {

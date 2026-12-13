@@ -337,3 +337,26 @@ test('a conversation continues in a new one seeded from it', async ({ page }) =>
   await expect(page.locator('main').getByRole('status').filter({ hasText: 'conversation continues in' })).toContainText('The conversation continues in');
   expect((await list()).some((x) => x.title === 'Compact me')).toBe(true);
 });
+
+test('a change asked in Read only offers to allow file edits, once', async ({ page }) => {
+  test.setTimeout(90_000);
+  const chat = await open(page, CLAUDE, 'read-only');
+  await send(page, 'Fix the typo in the README');
+  await expect(reply(page).getByRole('heading', { name: 'A small, thoughtful plan' })).toBeVisible({ timeout: 30_000 });
+  const offer = attention(page).getByText('This conversation is Read only, so nothing was changed.');
+  await expect(offer).toBeVisible();
+  expect(await seriousViolations(page)).toEqual([]);
+  await attention(page).getByRole('button', { name: 'Allow file edits' }).click();
+  await expect(offer).toHaveCount(0);
+  const sessions = (await daemon.client.call('list_sessions', { search: '', offset: 0 })) as { id: string; accessMode: string }[];
+  expect(sessions.find((x) => x.id === chat.id)?.accessMode).toBe('file-edits');
+  await expect(page.getByRole('button', { name: /Access/ })).toContainText('File edits');
+});
+
+test('a question in Read only gets no offer to allow edits', async ({ page }) => {
+  test.setTimeout(90_000);
+  await open(page, CLAUDE, 'read-only');
+  await send(page, 'What does this project do?');
+  await expect(reply(page).getByRole('heading', { name: 'A small, thoughtful plan' })).toBeVisible({ timeout: 30_000 });
+  await expect(attention(page)).toHaveCount(0);
+});

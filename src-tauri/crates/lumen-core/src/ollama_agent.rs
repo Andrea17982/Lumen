@@ -201,6 +201,14 @@ async fn execute_at(
                             return Err("Ollama response exceeds 512 KB".into());
                         }
                         if native {
+                            // Text from an earlier tool round stays readable apart from this one.
+                            if !delta.is_empty() && content.len() == delta.len() && !text.is_empty()
+                            {
+                                emit(Activity {
+                                    kind: "delta".into(),
+                                    text: "\n\n".into(),
+                                });
+                            }
                             emit(Activity {
                                 kind: "delta".into(),
                                 text: delta.into(),
@@ -251,7 +259,13 @@ async fn execute_at(
                 }];
             }
             if calls.is_empty() {
-                return Ok(text);
+                // Like the other agents, the answer is the last message: text written before
+                // a tool call is narration, and keeping it would repeat what the model restates.
+                return Ok(if content.trim().is_empty() {
+                    text
+                } else {
+                    content
+                });
             }
             if native {
                 messages.push(json!({"role":"assistant","content":content,"tool_calls":calls}));
@@ -306,6 +320,7 @@ async fn execute_at(
                             true,
                         )
                     } else {
+                        // Moli records its own calls as browser steps.
                         if !crate::browser::tools()
                             .as_array()
                             .unwrap()
@@ -577,14 +592,15 @@ mod tests {
               let message=if step==0 {
                   let name=if shared {if native {body["tools"].as_array().unwrap().iter().find_map(|tool|tool["function"]["name"].as_str().filter(|name|name.starts_with("shared_"))).unwrap().to_owned()}else{body["format"]["properties"]["tool"]["enum"].as_array().unwrap().iter().find_map(|name|name.as_str().filter(|name|name.starts_with("shared_"))).unwrap().to_owned()}}else{"web_fetch".into()};
                   let arguments=if shared{json!({"count":3,"enabled":false})}else{json!({"url":format!("{base}page")})};
-                  if native {assert_eq!(body["tools"].as_array().unwrap().len(),if shared{10}else{8});json!({"role":"assistant","content":"","tool_calls":[{"function":{"name":name,"arguments":arguments}}]})}
+                  if native {assert_eq!(body["tools"].as_array().unwrap().len(),if shared{10}else{8});json!({"role":"assistant","content":"Let me check.","tool_calls":[{"function":{"name":name,"arguments":arguments}}]})}
                   else {assert_eq!(body["format"]["type"],"object");json!({"role":"assistant","content":json!({"action":"tool","tool":name,"arguments":arguments,"text":""}).to_string()})}
               } else {
                   assert_eq!(step,1);let result=body["messages"].as_array().unwrap().last().unwrap();assert_eq!(result["role"],if native{"tool"}else{"user"});assert!(result["content"].as_str().unwrap().contains(if shared{"ollama-shared-result"}else{"ollama-moli-real-result"}),"{body}");
                   if shared {let result:Value=serde_json::from_str(result["content"].as_str().unwrap()).unwrap();let echoed:Value=serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();assert_eq!(echoed["arguments"],json!({"count":3,"enabled":false}));assert_eq!(result["structuredContent"]["preserved"],true);}
                   json!({"role":"assistant","content":if native{"Verified answer".into()}else{json!({"action":"final","text":"Verified answer"}).to_string()}})
               };
-              format!("{}\n",json!({"message":message,"done":true}))
+              // Ollama also streams empty content frames; they add no separator.
+              format!("{}\n{}\n",json!({"message":{"role":"assistant","content":""},"done":false}),json!({"message":message,"done":true}))
           }})).with_state(count);
         let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
         let events = fixture_turn(
@@ -606,8 +622,17 @@ mod tests {
                 .filter(|a| a.kind == "delta")
                 .map(|a| a.text.as_str())
                 .collect::<String>(),
-            "Verified answer"
+            // A tool round's narration streams apart but is not part of the answer.
+            if native {
+                "Let me check.\n\nVerified answer"
+            } else {
+                "Verified answer"
+            }
         );
+        // A shared integration is a tool step; Moli records its own calls as browser steps,
+        // so the adapter adds no second row for them.
+        let tools = events.iter().filter(|a| a.kind == "tool").count();
+        assert_eq!(tools, usize::from(shared));
         server.abort();
     }
     async fn code_loop_falls_back(native: bool) {

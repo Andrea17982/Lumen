@@ -564,24 +564,6 @@ pub async fn lane_patch(path: &Path, base: &str) -> Result<String, String> {
     .await
 }
 
-pub(crate) async fn task_patch(path: &Path, base: &str, tree: &str) -> Result<Vec<u8>, String> {
-    run_io(
-        path,
-        &[
-            "diff",
-            "--binary",
-            "--no-color",
-            "--no-ext-diff",
-            "--no-textconv",
-            base,
-            tree,
-        ],
-        None,
-        None,
-    )
-    .await
-}
-
 pub async fn apply_patch(top: &Path, patch: &str) -> Result<(), String> {
     if patch.trim().is_empty() {
         return Err("This version has no file changes".into());
@@ -599,66 +581,24 @@ pub async fn apply_patch(top: &Path, patch: &str) -> Result<(), String> {
     result
 }
 
-pub(crate) async fn apply_task_tree(
-    top: &Path,
-    before: &str,
-    after: &str,
-    patch: &[u8],
-) -> Result<(), String> {
-    // Git detects incompatible files. The raw checkout preserves bytes even under attributes.
-    run_io(
-        top,
-        &["-c", "core.autocrlf=false", "apply", "--check", "-"],
-        None,
-        Some(patch.to_vec()),
-    )
-    .await
-    .map_err(|e| format!("The project changed since this version was produced, so it cannot be applied cleanly: {e}"))?;
-    if write_tree(top).await? != before {
-        return Err("The project changed while Lumen was preparing Apply. The task folder is kept for review.".into());
-    }
-    checkout_changes(top, before, after).await.map(|_| ())
-}
-
-/// Apply to a private index to predict the resulting project tree without touching its files.
-pub(crate) async fn patched_tree(top: &Path, before: &str, patch: &[u8]) -> Result<String, String> {
-    let index = temp_index(top);
-    let result = async {
-        run(top, &["read-tree", before], Some(&index)).await?;
-        run_io(
-            top,
-            &["apply", "--cached", "--whitespace=nowarn", "-"],
-            Some(&index),
-            Some(patch.to_vec()),
-        )
-        .await?;
-        run(top, &["write-tree"], Some(&index))
-            .await
-            .map(|tree| tree.trim().to_string())
-    }
-    .await;
-    let _ = std::fs::remove_file(index);
-    result
-}
-
 pub async fn remove_lane(top: &Path, path: &Path, branch: &str) {
     remove_worktree(top, path).await;
     let _ = run(top, &["branch", "-D", branch], None).await;
     let _ = run(top, &["worktree", "prune"], None).await;
 }
 
-/// Applied worktrees may still contain ignored files. Keep those for explicit recovery.
-pub(crate) async fn clean_applied_lane(top: &Path, path: &Path, branch: &str) {
+/// Removes a worktree and its branch, unless it still holds ignored files: those stay for recovery.
+pub(crate) async fn clean_unused_lane(top: &Path, path: &Path, branch: &str) {
     if ignored_paths(path).await != Ok(0) {
         return;
     }
     if let Err(error) = run(top, &["worktree", "remove", &path.to_string_lossy()], None).await {
         eprintln!(
-            "Could not clean up applied worktree {}: {error}",
+            "Could not clean up the unused worktree {}: {error}",
             path.display()
         );
     } else if let Err(error) = run(top, &["branch", "-D", branch], None).await {
-        eprintln!("Could not remove applied task branch {branch}: {error}");
+        eprintln!("Could not remove the unused task branch {branch}: {error}");
     }
 }
 
@@ -855,24 +795,6 @@ mod tests {
 
     fn bytes(top: &Path, p: &str) -> Vec<u8> {
         std::fs::read(top.join(p)).unwrap()
-    }
-
-    #[tokio::test]
-    async fn task_apply_preserves_bytes_under_checkout_attributes() {
-        let Some(top) = setup().await else { return };
-        std::fs::write(top.join(".gitattributes"), "*.txt text eol=crlf\n").unwrap();
-        let before = write_tree(&top).await.unwrap();
-        std::fs::write(top.join("legacy.txt"), b"caf\xe8\n").unwrap();
-        let tree = write_tree(&top).await.unwrap();
-        let patch = task_patch(&top, &before, &tree).await.unwrap();
-        std::fs::remove_file(top.join("legacy.txt")).unwrap();
-        let after = patched_tree(&top, &before, &patch).await.unwrap();
-        apply_task_tree(&top, &before, &after, &patch)
-            .await
-            .unwrap();
-        assert_eq!(bytes(&top, "legacy.txt"), b"caf\xe8\n");
-        assert_eq!(write_tree(&top).await.unwrap(), after);
-        let _ = std::fs::remove_dir_all(top);
     }
 
     /// Scale probe for T3 Code's checkpoint timeouts: checkpoint, preview and restore on a

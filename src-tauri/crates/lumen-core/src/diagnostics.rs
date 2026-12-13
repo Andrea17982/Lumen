@@ -105,6 +105,21 @@ impl Default for Server {
     }
 }
 
+/// A project folder relative to the repository root, as the validation labels show it: "." for the
+/// root itself rather than an empty pair of parentheses.
+fn shown_project(project: &std::path::Path, root: &std::path::Path) -> String {
+    let relative = project
+        .strip_prefix(root)
+        .unwrap_or(project)
+        .display()
+        .to_string();
+    if relative.is_empty() {
+        ".".into()
+    } else {
+        relative
+    }
+}
+
 fn servers(root: &Path) -> Result<Vec<Server>, String> {
     let path = root.join(".lumen/diagnostics.json");
     if path.exists() {
@@ -556,7 +571,7 @@ async fn collect(
         label: format!(
             "LSP {} ({})",
             server.name,
-            project.strip_prefix(root).unwrap_or(project).display()
+            shown_project(project, root)
         ),
         status: status.into(),
         detail: format!(
@@ -676,11 +691,7 @@ pub async fn run(
             ));
         }
         for (project, files) in projects.into_iter().take(4) {
-            let label = format!(
-                "LSP {} ({})",
-                server.name,
-                project.strip_prefix(&root).unwrap_or(&project).display()
-            );
+            let label = format!("LSP {} ({})", server.name, shown_project(&project, &root));
             if server.command.is_empty() && server.address.is_none() {
                 reports.push(Report::unavailable(
                     label,

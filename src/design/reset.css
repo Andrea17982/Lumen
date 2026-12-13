@@ -34,10 +34,33 @@ select {
 button {
   cursor: default;
 }
-/* Thin scrollbars that take their colour from the theme. */
-* {
-  scrollbar-width: thin;
-  scrollbar-color: color-mix(in oklch, var(--text-tertiary) 45%, transparent) transparent;
+/* Thin scrollbars that take their colour from the theme. WebView2 and WebKit read the pseudo
+   elements, which also drop the arrow buttons that thin Windows scrollbars keep; the standard
+   properties would switch them off, so they apply only where the pseudo elements do not exist. */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-thumb {
+  background: color-mix(in oklch, var(--text-tertiary) 45%, transparent) padding-box;
+  border: 3px solid transparent;
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background-color: color-mix(in oklch, var(--text-tertiary) 70%, transparent);
+}
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+::-webkit-scrollbar-button {
+  display: none;
+}
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in oklch, var(--text-tertiary) 45%, transparent) transparent;
+  }
 }
 :focus-visible {
   outline: none;

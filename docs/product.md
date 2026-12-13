@@ -58,17 +58,15 @@ Every Orchestra run ends with **Team result by Lumen**. Lumen writes this summar
 - **Continuation.** Requests such as “Prosegui” or a request to finish after the previous agent ran out of quota inherit the original task class. Auto asks before using a weaker model.
 - **Codex Autopilot.** Lumen continues unfinished work in the same native thread while it observes new tool evidence. Repeated operations with the same outcome do not extend the run. It tries once to recover when progress stalls and pauses for your answer to any structured question. A run stops after 10 attempts at most. When the agent reports a blocker, progress stalls or the limit is reached, the reply and its work are kept, a note says why it stopped and the conversation is marked **Partial**: send a message to continue. Errors are reserved for real failures of Lumen or the provider.
 
-## Task worktree and Publish
+## Project folder, branches and Publish
 
-A large Auto task that writes files runs in the conversation's own worktree. Small tasks, Read only conversations and Orchestra runs stay in the project folder.
+Every task works in the project folder, large ones and Orchestra runs included. Before each writing turn Lumen takes a checkpoint, so **Rewind** returns the files to how they were (see [Recoverable autonomy](#recoverable-autonomy)).
 
-- **Setup.**
-  - The branch is named `lumen/<first words>-<id>`.
-  - Uncommitted changes become its first commit.
-  - `.env*` and `*.local*` files up to 1 MB are copied in.
-  - Dependencies are installed from the lockfile, in Autopilot only.
+A request that names an existing branch or pull request (`work on branch feat/x`, `fix PR 12`) is the one exception: it runs in the conversation's own worktree on that branch, so the folder's checked-out branch never changes under you.
+
+- **Setup.** The worktree starts from the branch's commit; the folder's uncommitted work stays in the folder. `.env*` and `*.local*` files up to 1 MB are copied in, and dependencies are installed from the lockfile in Autopilot only.
 - **Commit after checks.** Every turn that ends without failing checks is committed. The message ends with `Generated-by: Lumen`.
-- Enable **Show Publish PR and Undo changes** in **Settings › General**. **Publish PR** pushes the task branch to the GitHub repository configured as `origin` and opens or updates its pull request. **Undo changes** returns the conversation to the project and shows where the branch and task files are kept for recovery.
+- **The bar above the composer** shows the branch and its commits. **Publish PR** pushes to that branch on the GitHub repository configured as `origin` and opens or updates its pull request. **Undo changes** returns the conversation to the project and shows where the branch and task files are kept for recovery. Stopping before the task changed anything removes the worktree.
 - **After Publish**, Lumen checks the pull request every minute.
   - Failed CI and change requests from people with write access come back as a correction turn. CI logs and review text are passed as data, not instructions.
   - Lumen stops after three rounds or after a correction that produces no commit.

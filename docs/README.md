@@ -2,7 +2,7 @@
 
 | Guide | What it covers |
 | --- | --- |
-| [How Lumen works](product.md) | Auto, Orchestra, Compete, worktree and Publish, memory, checks, autonomy and rollback, Moli |
+| [How Lumen works](product.md) | Auto, Orchestra, Compete, branches and Publish, memory, checks, autonomy and rollback, Moli |
 | [Providers](providers.md) | Accounts, permission profiles, adapter capabilities, shared integrations, API budgets, Code Mode |
 | [Plugins](plugins.md) | Manifest, permissions, themes, commands, skills, MCP tools, sandboxed panels |
 | [Architecture](architecture.md) | Crates, modules, turn lifecycle, persistence, recovery, IPC security, daemon CLI |

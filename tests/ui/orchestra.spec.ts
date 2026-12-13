@@ -34,7 +34,7 @@ async function open(page: Page) {
   return chat;
 }
 async function send(page: Page, text: string, priority = 'Best quality') {
-  // Auto is the composer's default route; the priority is chosen for each new composer.
+  // Auto is the composer's default route. The priority is remembered across composers, so each send picks it.
   await page.getByRole('button', { name: /Priority/ }).click();
   await page.getByRole('option', { name: priority, exact: true }).click();
   const box = page.getByRole('textbox', { name: 'Describe what you want to do' });

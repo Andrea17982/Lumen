@@ -910,6 +910,21 @@ pub fn select_model<'a>(
 pub fn task_tier(prompt: &str) -> i32 {
     profile(prompt).tier
 }
+/// Items numbered on one line, as in "1) export, 2) stats, 3) priorities": how many follow
+/// each other from 1.
+fn inline_items(prompt: &str) -> usize {
+    let bytes = prompt.as_bytes();
+    let numbered = |n: u8| {
+        bytes.windows(3).enumerate().any(|(i, w)| {
+            w[0] == b'0' + n
+                && matches!(w[1], b')' | b'.')
+                && w[2].is_ascii_whitespace()
+                && (i == 0 || matches!(bytes[i - 1], b' ' | b'\t' | b'\n' | b'(' | b':'))
+        })
+    };
+    (1..=9).take_while(|n| numbered(*n)).count()
+}
+
 /// The keyword fallback identifies parallel deliverables or implementation across distinct
 /// areas. Difficulty or length alone does not justify Orchestra's task-graph overhead.
 pub fn complex(prompt: &str) -> bool {
@@ -942,8 +957,16 @@ pub fn complex(prompt: &str) -> bool {
                     && matches!(line.as_bytes()[1], b'.' | b')')
                     && line.as_bytes()[2].is_ascii_whitespace())
         })
-        .count();
+        .count()
+        .max(inline_items(prompt));
     let explicit_parallel = [
+        "independent features",
+        "independent tasks",
+        "independent parts",
+        "funzionalità indipendenti",
+        "attività indipendenti",
+        "parti indipendenti",
+        "task indipendenti",
         "multiple tasks",
         "several tasks",
         "many tasks",
@@ -1188,6 +1211,19 @@ mod tests {
         assert_ne!(plan.account_id, plan.partner_account.unwrap());
         options.mode = "auto".into();
         assert!(route("Fai un cross-audit di questo fix", &options, &same[..1]).is_err());
+    }
+    #[test]
+    fn independent_parts_numbered_on_one_line_are_complex() {
+        assert!(complex("Voglio tre funzionalità indipendenti, ognuna con i suoi test: 1) export CSV, 2) stats, 3) priorità. Aggiorna il README."));
+        assert!(complex(
+            "Build three independent features: 1. export 2. stats 3. priorities"
+        ));
+        // One numbered item, or numbers that are not a list, are not several deliverables.
+        assert!(!complex(
+            "Fix the bug in step 1) of the parser, it has independent parts"
+        ));
+        assert!(!complex("Aggiorna la versione 1.2 e il changelog"));
+        assert_eq!(inline_items("a: 1) x, 2) y, 4) z"), 2);
     }
     #[test]
     fn quality_calibration_corpus() {

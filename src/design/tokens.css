@@ -11,7 +11,8 @@
   --font-display: 'Segoe UI Variable Display', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
   /* The wordmark keeps the system serif in every style. */
   --font-wordmark: 'Iowan Old Style', 'Charter', 'Sitka Text', 'Sitka', Georgia, serif;
-  --font-mono: ui-monospace, 'Cascadia Code', 'SF Mono', Menlo, Consolas, monospace;
+  /* Cascadia Mono, not Cascadia Code: ligatures would draw `===` as one bar and `=>` as an arrow. */
+  --font-mono: ui-monospace, 'Cascadia Mono', 'SF Mono', Menlo, Consolas, monospace;
   --text-xs: 11px;
   --text-s: 12px;
   --text-m: 13px;
@@ -88,6 +89,8 @@
   --status-warning-subtle: color-mix(in oklch, var(--p-warning) 16%, transparent);
   --status-danger-subtle: color-mix(in oklch, var(--p-danger) 14%, transparent);
   --focus-ring: 0 0 0 2px var(--p-canvas), 0 0 0 4px color-mix(in oklch, var(--p-accent) 70%, transparent);
+  /* For items inside a scrolling list, where an outer ring would be cut. */
+  --focus-ring-inset: inset 0 0 0 2px color-mix(in oklch, var(--p-accent) 70%, transparent);
   --shadow-raised: var(--p-shadow);
 }
 
@@ -223,6 +226,7 @@
     --border-control: ButtonBorder;
     --control-off: ButtonBorder;
     --focus-ring: 0 0 0 2px Highlight;
+    --focus-ring-inset: inset 0 0 0 2px Highlight;
     --shadow-raised: none;
   }
 }

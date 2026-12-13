@@ -48,11 +48,13 @@ A Claude Code login from the terminal renews itself like any CLI sign-in and cou
 | Profile | Behavior |
 | --- | --- |
 | Read only | Initial profile. Read-only provider controls; Moli does not reach the web (no fetch, search or navigation) and can only read or capture a page already open. |
-| File edits | Workspace edits through native controls. Antigravity's headless profile also allows shell commands. |
+| File edits | Workspace edits through native controls. Shell access differs by agent: Claude Code runs only check commands (tests, builds, linters, read-only Git); Codex runs commands in its sandbox; Antigravity's headless profile allows every command; OpenCode edits files without a shell. |
 | Autopilot | All available tools under the OS user, without approval prompts. Not administrator, not an OS sandbox. |
 | Ask first | Native callbacks (Claude, Codex, OpenCode) or one-shot host decisions (APIs). Google print runners have no equivalent. |
 
 - Reviewers and analysis workers are always read-only.
+- When you ask for a change in a Read only conversation, the reply offers **Allow file edits**. Nothing is switched without that press.
+- **Codex File edits on Windows.** Codex's unelevated sandbox can refuse a command that starts child processes, such as `node --test` (`spawn EPERM`, seen in December 2026). Codex says so in its reply; run the command yourself or use Autopilot.
 - **Antigravity in Read only.** The graph MCP server is not offered in this profile: the CLI denies its MCP reads, so Lumen points the model at project-only built-in search, list and read tools. Its shell commands are refused too, by the CLI itself rather than by Lumen: its plan mode asks before each command, and in print mode nobody can answer (seen with agy 1.5.28). Workspace hooks still run, as described below. File edits and Autopilot keep the graph and the shell.
 - A profile change applies from the next action.
 - Questions, clarified requirements and past approvals never raise the profile.

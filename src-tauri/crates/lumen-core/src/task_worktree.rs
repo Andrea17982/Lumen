@@ -1,6 +1,6 @@
-//! A conversation's own git worktree for large Auto tasks: Lumen commits there after a
-//! turn whose checks pass, and the user publishes it as a pull request, applies it to the
-//! project folder or discards it.
+//! A conversation's own git worktree for work on a branch or pull request the user named:
+//! Lumen commits there after a turn whose checks pass, and the user publishes it to that
+//! branch or discards it. Everything else works in the project folder.
 use crate::{
     autonomy, gitops,
     models::{AccessMode, Message, Session},
@@ -37,20 +37,6 @@ pub struct Task {
     /// The open pull request the task continues: its URL and base branch.
     #[serde(default)]
     pub continues: Option<(String, String)>,
-    /// The worktree tree Apply copied into the project. A retry with the same tree only removes
-    /// the worktree; a tree that changed since is refused, so later work is never dropped.
-    #[serde(default)]
-    pub applied: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pending_apply: Option<PendingApply>,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-#[serde(rename_all = "camelCase")]
-struct PendingApply {
-    before: String,
-    after: String,
-    task_tree: String,
 }
 
 impl Task {
@@ -195,11 +181,6 @@ fn slug(text: &str) -> String {
     } else {
         s
     }
-}
-
-/// Large Auto tasks that write files get a worktree; everything else stays in the folder.
-pub(crate) fn wanted(complex: bool, tier: i32, access: AccessMode) -> bool {
-    access != AccessMode::ReadOnly && (complex || tier >= 2)
 }
 
 /// An existing branch or pull request the request asks to work on.
@@ -509,7 +490,9 @@ async fn install(cmd: &str, dir: &Path, mut cancel: watch::Receiver<bool>) -> Re
 
 /// Creates the session's worktree, moves the session into it and returns the updated session.
 /// `named` is a branch or pull request the request asked for: the worktree starts there and
-/// Publish pushes back to it. Without `big`, only a usable `named` gets a worktree.
+/// Publish pushes back to it. Production passes `big = false`, so only a usable `named` gets a
+/// worktree; `big` starts a fresh `lumen/…` branch from the project's state, which the tests
+/// use and worktrees from 0.25 still follow.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn create(
     app: &crate::host::EventHub,
@@ -601,8 +584,6 @@ pub(crate) async fn create(
         pr: None,
         remote: from.as_ref().map(|f| f.remote.clone()),
         continues: from.as_ref().and_then(|f| f.pr.clone()),
-        applied: None,
-        pending_apply: None,
     };
     save(core, &s.id, &task)?;
     // The user's uncommitted work becomes the branch's first commit, so the pull request
@@ -752,6 +733,68 @@ pub(crate) async fn commit_turn(
         ),
         Ok(None) => {}
         Err(e) => note(app, session, out, "error", format!("Commit failed: {e}")),
+    }
+}
+
+/// Stop before the task changed anything, at Auto's confirmation for example: an untouched
+/// worktree and its branch are removed and the conversation goes back to the project. Anything
+/// else (a commit, a change, a file the agent or an install created) keeps the task and its bar,
+/// so nothing is lost and Undo changes stays available.
+pub(crate) async fn abandon_unused(app: &crate::host::EventHub, core: &Core, s: &Session) {
+    let Some(task) = active(core, s) else {
+        return;
+    };
+    let path = Path::new(&task.path);
+    let top = Path::new(&task.top);
+    let head = gitops::run(path, &["rev-parse", "HEAD"], None)
+        .await
+        .map(|h| h.trim().to_string());
+    // The setup commit (the project's uncommitted work) or any commit keeps the task.
+    if !head.is_ok_and(|h| !task.start.is_empty() && h == task.start)
+        || !gitops::changed_paths(path)
+            .await
+            .is_ok_and(|changed| changed.is_empty())
+    {
+        return;
+    }
+    // The local files `create` copied in are identical to the project's: remove those copies,
+    // so only files the task itself made can keep the worktree.
+    if let Ok(out) = gitops::run(
+        path,
+        &[
+            "ls-files",
+            "-z",
+            "--others",
+            "--ignored",
+            "--exclude-standard",
+        ],
+        None,
+    )
+    .await
+    {
+        for entry in out.split('\0').filter(|e| !e.is_empty()) {
+            let copy = path.join(entry);
+            let same = std::fs::read(&copy)
+                .ok()
+                .is_some_and(|c| std::fs::read(top.join(entry)).ok().as_ref() == Some(&c));
+            if same {
+                let _ = std::fs::remove_file(&copy);
+            }
+        }
+    }
+    gitops::clean_unused_lane(top, path, &task.branch).await;
+    if path.exists() {
+        eprintln!(
+            "Lumen: the unused task worktree {} was kept: it holds files the task made",
+            path.display()
+        );
+        return;
+    }
+    let Ok(moved) = detach(core, s, &task) else {
+        return;
+    };
+    if let Ok(json) = serde_json::to_string(&moved) {
+        crate::event(app, &s.id, "", "workspace", &json);
     }
 }
 
@@ -1255,53 +1298,6 @@ pub async fn publish_task(
 }
 
 #[crate::command]
-pub async fn apply_task(core: crate::CoreRef<'_>, id: String) -> Result<Session, String> {
-    let _job = crate::turns::PreparingJob::reserve_soon(core.inner(), &id).await?;
-    let (s, mut t) = require(&core, &id)?;
-    let path = Path::new(&t.path);
-    let top = Path::new(&t.top);
-    let mut origin = s.clone();
-    origin.workspace.clone_from(&t.top);
-    let project_lock = crate::turns::workspace_lock(&core, &origin).await?;
-    let _project = project_lock.lock().await;
-    free(path).await?;
-    let tree = gitops::write_tree(path).await?;
-    match &t.applied {
-        // A retry after the folder was in use: the changes are already in the project.
-        Some(applied) if *applied == tree => return detach(&core, &s, &t),
-        Some(_) => return Err("This task changed after Lumen copied its earlier changes into the project. Review the project folder, then Discard the task or apply the new changes by hand.".into()),
-        None => {
-            let patch = gitops::task_patch(path, &t.base, &tree).await?;
-            if patch.is_empty() {
-                return Err("This version has no file changes".into());
-            }
-            let current = gitops::write_tree(top).await?;
-            if t.pending_apply.is_none() {
-                let after = gitops::patched_tree(top, &current, &patch).await.map_err(|e| {
-                    format!("The project changed since this version was produced, so it cannot be applied cleanly: {e}")
-                })?;
-                t.pending_apply = Some(PendingApply { before: current.clone(), after, task_tree: tree.clone() });
-                save(&core, &id, &t)?;
-            }
-            let uncertain = "Lumen could not confirm the interrupted Apply. Review the project and task folders before proceeding.";
-            let pending = t.pending_apply.as_ref().ok_or(uncertain)?;
-            if pending.task_tree != tree || (current != pending.before && current != pending.after) {
-                return Err(uncertain.into());
-            }
-            if current != pending.after {
-                gitops::apply_task_tree(top, &pending.before, &pending.after, &patch).await?;
-                if gitops::write_tree(top).await? != pending.after {
-                    return Err(uncertain.into());
-                }
-            }
-        }
-    }
-    let moved = detach(&core, &s, &t)?;
-    gitops::clean_applied_lane(top, path, &t.branch).await;
-    Ok(moved)
-}
-
-#[crate::command]
 pub async fn discard_task(core: crate::CoreRef<'_>, id: String) -> Result<Session, String> {
     let _job = crate::turns::PreparingJob::reserve_soon(core.inner(), &id).await?;
     let (s, t) = require(&core, &id)?;
@@ -1783,7 +1779,90 @@ error: expected 1 got 2".into()),
     }
 
     #[tokio::test]
-    async fn worktree_commit_publish_apply_and_discard() {
+    async fn stop_before_any_work_removes_the_new_worktree() {
+        if gitops::toplevel(&std::env::temp_dir()).await.is_some() {
+            return;
+        }
+        let _serial = SERIAL.lock().await;
+        let f = crate::test_support::Fixture::new();
+        let app = crate::host::EventHub::default();
+        let project = f.directory("project");
+        git(&project, &["init", "-q", "-b", "main"]).await;
+        std::fs::write(project.join("a.txt"), "one\n").unwrap();
+        std::fs::write(project.join(".gitignore"), ".env\n").unwrap();
+        git(&project, &["add", "."]).await;
+        git(&project, &["commit", "-qm", "init"]).await;
+        // Copied into every worktree: the copy alone must not keep an unused one.
+        std::fs::write(project.join(".env"), "KEY=1\n").unwrap();
+        let s = f
+            .core
+            .store
+            .create(project.to_string_lossy().into())
+            .unwrap();
+        let moved = create(
+            &app,
+            &f.core,
+            &s,
+            &mut message(),
+            "Add three features",
+            AccessMode::FileEdits,
+            None,
+            true,
+            watch::channel(false).1,
+        )
+        .await
+        .unwrap()
+        .expect("worktree");
+        let t = active(&f.core, &moved).expect("active");
+        abandon_unused(&app, &f.core, &moved).await;
+        let back = f.core.store.session(&s.id).unwrap();
+        assert_eq!(back.workspace, project.to_string_lossy());
+        assert!(active(&f.core, &back).is_none());
+        assert!(
+            !Path::new(&t.path).exists(),
+            "the empty worktree is removed"
+        );
+        let branches = gitops::run(&project, &["branch", "--list", "lumen/*"], None)
+            .await
+            .unwrap();
+        assert!(branches.trim().is_empty(), "{branches}");
+        assert!(
+            project.join(".env").is_file(),
+            "the project's own file stays"
+        );
+
+        // A worktree that already holds work keeps the conversation where it is.
+        let moved = create(
+            &app,
+            &f.core,
+            &back,
+            &mut message(),
+            "Add three features",
+            AccessMode::FileEdits,
+            None,
+            true,
+            watch::channel(false).1,
+        )
+        .await
+        .unwrap()
+        .expect("worktree");
+        let t = active(&f.core, &moved).expect("active");
+        std::fs::write(Path::new(&t.path).join("b.txt"), "work\n").unwrap();
+        abandon_unused(&app, &f.core, &moved).await;
+        assert!(active(&f.core, &f.core.store.session(&s.id).unwrap()).is_some());
+        assert!(Path::new(&t.path).join("b.txt").is_file());
+
+        // Committed work, with nothing left uncommitted, keeps the task too.
+        let wt = Path::new(&t.path);
+        git(wt, &["add", "b.txt"]).await;
+        git(wt, &["commit", "-qm", "work"]).await;
+        abandon_unused(&app, &f.core, &moved).await;
+        assert!(active(&f.core, &f.core.store.session(&s.id).unwrap()).is_some());
+        assert!(wt.join("b.txt").is_file());
+    }
+
+    #[tokio::test]
+    async fn worktree_commit_publish_and_discard() {
         if gitops::toplevel(&std::env::temp_dir()).await.is_some() {
             return;
         }
@@ -2133,105 +2212,12 @@ node_modules/
             .await
             .contains(&t.branch));
 
-        // Apply brings the task's changes into the folder and deletes the branch.
-        let mut out = message();
-        let moved = create(
-            &app,
-            &f.core,
-            &published_session,
-            &mut out,
-            "Rename things",
-            AccessMode::FileEdits,
-            None,
-            true,
-            watch::channel(false).1,
-        )
-        .await
-        .unwrap()
-        .unwrap();
-        let t = active(&f.core, &moved).unwrap();
-        std::fs::write(
-            Path::new(&t.path).join("b.txt"),
-            "b
-",
-        )
-        .unwrap();
-        let legacy = b"caf\xe8\n";
-        std::fs::write(Path::new(&t.path).join("legacy.txt"), legacy).unwrap();
-        let back = apply_task(crate::CoreRef(&f.core), s.id.clone())
-            .await
-            .unwrap();
-        assert_eq!(back.workspace, project.to_string_lossy());
-        assert_eq!(std::fs::read(project.join("legacy.txt")).unwrap(), legacy);
-        assert_eq!(
-            std::fs::read_to_string(project.join("b.txt"))
-                .unwrap()
-                .replace('\r', ""),
-            "b
-"
-        );
-        assert!(Path::new(&t.path).join("legacy.txt").is_file());
-
-        let moved = create(
-            &app,
-            &f.core,
-            &back,
-            &mut out,
-            "Recover interrupted Apply",
-            AccessMode::FileEdits,
-            None,
-            true,
-            watch::channel(false).1,
-        )
-        .await
-        .unwrap()
-        .unwrap();
-        let t = active(&f.core, &moved).unwrap();
-        let lane = Path::new(&t.path);
-        let before = gitops::write_tree(&project).await.unwrap();
-        std::fs::write(lane.join("interrupted.txt"), "applied once").unwrap();
-        let tree = gitops::write_tree(lane).await.unwrap();
-        let patch = gitops::task_patch(lane, &t.base, &tree).await.unwrap();
-        gitops::apply_task_tree(&project, &before, &tree, &patch)
-            .await
-            .unwrap();
-        // Simulate the daemon stopping after Git updated the project, before Apply completed.
-        let mut saved = serde_json::to_value(&t).unwrap();
-        saved["pendingApply"] =
-            serde_json::json!({"before": before, "after": tree, "taskTree": tree});
-        std::fs::write(
-            dir(&f.core, &s.id).join("task.json"),
-            serde_json::to_vec(&saved).unwrap(),
-        )
-        .unwrap();
-        let intervening = project.join("intervening.txt");
-        std::fs::write(&intervening, "external edit").unwrap();
-        let error = apply_task(crate::CoreRef(&f.core), s.id.clone())
-            .await
-            .unwrap_err();
-        assert!(error.contains("could not confirm"));
-        assert_eq!(
-            std::fs::read_to_string(&intervening).unwrap(),
-            "external edit"
-        );
-        assert!(lane.join("interrupted.txt").is_file());
-        std::fs::remove_file(intervening).unwrap();
-        let back = apply_task(crate::CoreRef(&f.core), s.id.clone())
-            .await
-            .unwrap();
-        assert_eq!(back.id, s.id);
-        assert_eq!(back.workspace, project.to_string_lossy());
-        assert_eq!(
-            std::fs::read(project.join("interrupted.txt")).unwrap(),
-            b"applied once"
-        );
-
         // Discard leaves the folder as it was.
         let moved = create(
             &app,
             &f.core,
-            &back,
-            &mut out,
+            &published_session,
+            &mut message(),
             "Try something",
             AccessMode::FileEdits,
             None,
@@ -2254,8 +2240,6 @@ node_modules/
         assert!(active(&f.core, &f.core.store.session(&s.id).unwrap()).is_none());
     }
 
-    /// Apply and Discard while a program holds the task folder: nothing is copied or deleted,
-    /// the task stays, and once the folder is free each completes exactly once.
     /// A check interrupted between its renames leaves the folder under the probe name: the next
     /// check puts it back, and refuses when both names exist rather than pick one.
     #[cfg(windows)]
@@ -2284,7 +2268,7 @@ node_modules/
 
     #[cfg(windows)]
     #[tokio::test]
-    async fn apply_waits_but_discard_keeps_a_folder_in_use() {
+    async fn discard_keeps_a_folder_in_use() {
         use std::os::windows::fs::OpenOptionsExt;
         if gitops::toplevel(&std::env::temp_dir()).await.is_some() {
             return;
@@ -2332,33 +2316,7 @@ node_modules/
             }
         };
 
-        let t = task(s.clone(), "Add the b file").await;
-        let wt = PathBuf::from(&t.path);
-        std::fs::write(wt.join("b.txt"), "b\n").unwrap();
-        let lock = hold(&wt.join("a.txt"));
-        for _ in 0..2 {
-            let error = apply_task(crate::CoreRef(&f.core), s.id.clone())
-                .await
-                .unwrap_err();
-            assert_eq!(error, IN_USE);
-            assert!(!project.join("b.txt").exists(), "nothing is copied");
-            assert!(wt.join("b.txt").is_file() && wt.join("a.txt").is_file());
-            assert!(active(&f.core, &f.core.store.session(&s.id).unwrap()).is_some());
-        }
-        drop(lock);
-        std::fs::rename(&wt, wt.with_extension("lumen-probe")).unwrap();
-        let back = apply_task(crate::CoreRef(&f.core), s.id.clone())
-            .await
-            .unwrap();
-        assert_eq!(
-            std::fs::read_to_string(project.join("b.txt"))
-                .unwrap()
-                .replace('\r', ""),
-            "b\n"
-        );
-        assert!(wt.join("b.txt").is_file());
-
-        let t = task(back, "Try the c file").await;
+        let t = task(s.clone(), "Try the c file").await;
         let wt = PathBuf::from(&t.path);
         std::fs::write(wt.join("c.txt"), "c").unwrap();
         let lock = hold(&wt.join("c.txt"));
@@ -2385,10 +2343,6 @@ node_modules/
         assert!(!needed("node_modules/x/.env"));
         assert!(!needed(".lumen/"));
         assert!(!needed("src/main.rs"));
-        assert!(wanted(true, 0, AccessMode::FileEdits));
-        assert!(wanted(false, 2, AccessMode::Ask));
-        assert!(!wanted(false, 1, AccessMode::Autopilot));
-        assert!(!wanted(true, 2, AccessMode::ReadOnly));
     }
 
     #[test]
@@ -2466,8 +2420,6 @@ node_modules/
             }),
             remote: None,
             continues: None,
-            applied: None,
-            pending_apply: None,
         };
         *FAKE_GH.lock().unwrap() = Some(fake_reviews_flaky);
         REVIEWS_READ.store(false, std::sync::atomic::Ordering::SeqCst);

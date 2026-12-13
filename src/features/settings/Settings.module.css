@@ -113,7 +113,14 @@
   gap: var(--space-2);
   font-size: var(--text-s);
 }
+/* The window's name stays on one line; the long status wraps at the right edge. */
+.windowHead span:first-child {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
 .windowHead span:last-child {
+  min-width: 0;
+  text-align: right;
   color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
 }

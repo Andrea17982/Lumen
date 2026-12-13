@@ -28,6 +28,7 @@ export function Attention({ session, choosing, onChoose, onPick }: { session: Se
   const questions = useMemo(() => openQuestions(messages, pending), [messages, pending]);
   const requests = approvals?.requests ?? EMPTY;
   const stopped = useMemo(() => recovery(messages, session.status), [messages, session.status]);
+  const last = messages.at(-1);
 
   // Requests seen open here stay as an outcome line until the turn ends.
   const seen = useRef(new Set<string>());
@@ -37,6 +38,8 @@ export function Attention({ session, choosing, onChoose, onPick }: { session: Se
     if (!active) seen.current.clear();
   }, [active]);
   const visible = shown(requests, active ? seen.current : new Set(), session.id);
+  // The daemon marks a reply to a change request that ran Read only; the offer ends once allowed.
+  const offerEdits = session.status === 'completed' && session.accessMode === 'read-only' && last?.role === 'assistant' && last.activity.some((a) => a.kind === 'read-only-edit');
 
   // The countdown is the only timer, and only while something is open.
   const [now, setNow] = useState(Date.now);
@@ -48,7 +51,7 @@ export function Attention({ session, choosing, onChoose, onPick }: { session: Se
     return () => clearInterval(id);
   }, [counting]);
 
-  if (!approvals?.error && visible.length === 0 && questions.length === 0 && (!stopped || choosing)) return null;
+  if (!approvals?.error && visible.length === 0 && questions.length === 0 && (!stopped || choosing) && !offerEdits) return null;
   return (
     <section className={s.attention} aria-label={t.attention.label}>
       {approvals?.error && (
@@ -80,9 +83,52 @@ export function Attention({ session, choosing, onChoose, onPick }: { session: Se
         />
         );
       })}
+      {offerEdits && <EditsOffer key={last.id} session={session} />}
       {/* A new key per offer: the one-press latch of one action never disables the next one. */}
       {stopped && !choosing && <RecoveryCard key={stopped.kind === 'quota' ? `quota:${stopped.messageId}` : stopped.kind === 'scheduled' ? `scheduled:${stopped.at}` : stopped.kind} recovery={stopped} session={session} onChoose={onChoose} />}
     </section>
+  );
+}
+
+/** One press switches the conversation to File edits; the user then sends the go-ahead. */
+function EditsOffer({ session }: { session: Session }) {
+  const t = useT();
+  const sync = useSyncClient();
+  const [working, setWorking] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const allow = () => {
+    setWorking(true);
+    setError(null);
+    sync
+      .call('set_session_access_mode', { id: session.id, mode: 'file-edits' })
+      .then(
+        () => {
+          // The offer goes once the session reads File edits; the go-ahead is typed next.
+          document.querySelector<HTMLTextAreaElement>('main form textarea')?.focus();
+          // A failed refresh is caught up by the event stream; the switch itself succeeded.
+          sync.resync().catch(() => {});
+        },
+        (e) => setError(visibleText(String(e))),
+      )
+      .finally(() => setWorking(false));
+  };
+  return (
+    <div className={s.card}>
+      <div className={s.head}>
+        <Icon name="info" />
+        <p className={s.reason} role="status">
+          {t.attention.readOnly}
+        </p>
+        <Button variant="primary" isDisabled={working} onPress={allow}>
+          {t.attention.allowEdits}
+        </Button>
+      </div>
+      {error && (
+        <p className={s.error} role="alert">
+          {error}
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -116,8 +162,8 @@ function RecoveryCard({ recovery, session, onChoose }: { recovery: Recovery; ses
     <div className={s.card}>
       {recovery.kind === 'interrupted' ? (
         <>
-          <p className={s.reason}>{t.recovery.interrupted}</p>
-          <p className={s.meta}>{t.recovery.interruptedHelp}</p>
+          <p className={s.reason}>{recovery.nothingRan ? t.recovery.nothingRan : t.recovery.interrupted}</p>
+          {!recovery.nothingRan && <p className={s.meta}>{t.recovery.interruptedHelp}</p>}
         </>
       ) : recovery.kind === 'scheduled' ? (
         <div className={s.head}>

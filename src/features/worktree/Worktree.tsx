@@ -10,6 +10,7 @@ interface WorktreeStatus {
   branch: string;
   path: string;
   ahead: number;
+  dirty: boolean;
   base: string;
   upstream: string;
   blocked: string | null;
@@ -110,7 +111,7 @@ export function WorktreeBar({ session }: { session: Session }) {
         {t.worktree.on}
         <code>{visibleText(status.branch)}</code>
       </span>
-      <span className={s.quiet}>{t.worktree.commits(status.ahead)}</span>
+      <span className={s.quiet}>{status.ahead === 0 && status.dirty ? t.worktree.uncommitted : t.worktree.commits(status.ahead)}</span>
       <span className={s.spacer} />
       {status.pr ? (
         <PullRequest session={session} status={status} onChange={() => void load()} onStart={() => setError(null)} onError={(e) => setError(visibleText(String(e)))} />

@@ -1,6 +1,6 @@
-// M10 against the real daemon: a task that names a branch runs in its own worktree; the bar shows
-// it when enabled, Publish asks for a GitHub remote, Apply via IPC copies files into the folder and
-// Discard returns to the project and keeps the task files.
+// M10 against the real daemon: only a task that names a branch runs in its own worktree; the bar
+// shows it with Publish and Undo, Publish asks for a GitHub remote, and Discard returns to the
+// project and keeps the task files.
 import { expect, test, type Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -36,38 +36,34 @@ async function start(page: Page, branch: string) {
   await box.fill(`Work on branch ${branch}: WRITE_FIXTURE`);
   await box.press('Enter');
   await expect(page.locator('main header')).toContainText('Done', { timeout: 60_000 });
-  await expect(bar(page)).toHaveCount(0);
-  await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  await page.getByRole('radio', { name: 'General' }).click({ force: true });
-  await page.getByRole('switch', { name: 'Show Publish PR and Undo changes' }).click({ force: true });
-  await page.getByRole('button', { name: 'Back to the conversation' }).click();
   await expect(bar(page)).toContainText(branch, { timeout: 60_000 });
+  await expect(bar(page).getByRole('button', { name: 'Publish PR' })).toBeVisible();
+  await expect(bar(page).getByRole('button', { name: /Apply/ })).toHaveCount(0);
   await expect(page.locator('main header')).not.toContainText(/Running|Queued/, { timeout: 60_000 });
   return chat;
 }
 
 test('a task on a named branch shows its bar, and Publish explains what it needs', async ({ page }) => {
   test.setTimeout(150_000);
-  const chat = await start(page, 'feat-apply');
-  await expect(bar(page)).toContainText(/\d+ commits?/);
+  const chat = await start(page, 'feat-publish');
+  await expect(bar(page)).toContainText(/[1-9]\d* commits?/);
+  const task = (await daemon.client.call('task_worktree_status', { id: chat.id, preview: false })) as { path: string; ahead: number } | null;
+  expect(task?.ahead).toBeGreaterThan(0);
+  expect(existsSync(path.join(task!.path, 'fixture-claude.txt'))).toBe(true);
   await daemon.stop();
   await daemon.restart();
   await page.reload();
-  await expect(page.getByRole('navigation').getByRole('button', { name: /^Work on branch feat-apply/ })).toHaveAttribute('aria-current', 'page');
-  await expect(bar(page)).toContainText('feat-apply');
+  await expect(page.getByRole('navigation').getByRole('button', { name: /^Work on branch feat-publish/ })).toHaveAttribute('aria-current', 'page');
+  await expect(bar(page)).toContainText('feat-publish');
   await bar(page).getByRole('button', { name: 'Publish PR' }).click();
   await expect(bar(page).getByRole('alert')).toContainText('Configure a GitHub origin');
-  await expect(bar(page).getByRole('button', { name: 'Apply to the folder' })).toHaveCount(0);
 
-  await daemon.client.call('apply_task', { id: chat.id });
-  await page.reload();
-  await expect(bar(page)).toHaveCount(0, { timeout: 30_000 });
-  expect(existsSync(path.join(daemon.workspace, 'fixture-claude.txt'))).toBe(true);
+  // The work stays on the branch: the project folder is not touched.
+  expect(existsSync(path.join(daemon.workspace, 'fixture-claude.txt'))).toBe(false);
 });
 
 test('Discard retains the task files and returns the same chat to the project', async ({ page }) => {
   test.setTimeout(150_000);
-  git('stash', '-u', '-q');
   const chat = await start(page, 'feat-discard');
   const task = (await daemon.client.call('task_worktree_status', { id: chat.id, preview: false })) as { path: string } | null;
   if (!task) throw new Error('Expected an active task');

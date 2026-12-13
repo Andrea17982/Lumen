@@ -122,6 +122,8 @@ export function Accounts() {
   );
 }
 
+const USAGE_FRESH_MS = 5 * 60_000;
+
 function AccountCard({ account, signInNow, usage, health, contract, onError, openClaudeModels }: { account: Account; signInNow: boolean; usage?: AccountUsage; health?: Health; contract?: Contract; onError: (e: string) => void; openClaudeModels: (account: Account, userInitiated: boolean) => Promise<boolean> }) {
   const t = useT();
   const locale = useLocale();
@@ -175,6 +177,17 @@ function AccountCard({ account, signInNow, usage, health, contract, onError, ope
   }
   useEffect(() => {
     void askStatus();
+    // Codex, OpenCode and Antigravity report quota only when asked: read it when the card opens,
+    // so the bars show today's figures and not the ones from the last Check.
+    // Figures read a moment ago are not read again, so going back and forth starts no CLI.
+    const stale = !usage || Date.now() - usage.updatedAt > USAGE_FRESH_MS;
+    if (stale && !api && account.provider !== 'ollama' && account.provider !== 'claude') {
+      // A failed read leaves the last figures with their date; Check shows the error.
+      sync
+        .call('refresh_usage', { id: account.id })
+        .then(() => sync.loadAccounts())
+        .catch(() => {});
+    }
     // A reply for a previous account must not land on this one.
     return () => {
       statusRequest.current++;

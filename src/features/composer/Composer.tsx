@@ -12,6 +12,15 @@ import s from './Composer.module.css';
 const AUTO = 'auto';
 const ACCESS: AccessMode[] = ['read-only', 'file-edits', 'autopilot', 'ask'];
 const POLICIES: AutoPolicy[] = ['budget', 'default', 'quality'];
+const POLICY_KEY = 'lumen.autoPolicy';
+function rememberedPolicy(): AutoPolicy {
+  try {
+    const saved = localStorage.getItem(POLICY_KEY);
+    return POLICIES.find((p) => p === saved) ?? 'default';
+  } catch {
+    return 'default';
+  }
+}
 const MAX_IMAGE = 24 * 1024 * 1024;
 // /every <interval> [HH:MM] <task>: the daemon parses the interval and the time.
 const EVERY = /^\/every(?:\s+(\S+))?(?:\s+(\d{1,2}:\d{2})(?=\s))?(?:\s+([\s\S]+))?$/i;
@@ -32,7 +41,17 @@ export function Composer({ session, draft, continuation, onContinuationDone, pic
   const [text, setText] = useState('');
   const [route, setRoute] = useState<string>(AUTO);
   const [health, setHealth] = useState<Health[] | null>(null);
-  const [policy, setPolicy] = useState<AutoPolicy>('default');
+  const [policy, setPolicyState] = useState<AutoPolicy>(rememberedPolicy);
+  // The priority is a habit, not a per-message choice: Best quality stays chosen across
+  // conversations and restarts, so a big task can still reach Orchestra.
+  const setPolicy = (next: AutoPolicy) => {
+    setPolicyState(next);
+    try {
+      localStorage.setItem(POLICY_KEY, next);
+    } catch {
+      // Storage can be unavailable; the choice then lasts for this window only.
+    }
+  };
   const accounts = useSyncState((st) => st.accounts);
   const [models, setModels] = useState<ModelInfo[]>([]);
   const [model, setModel] = useState<string | null>(null);

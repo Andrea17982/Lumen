@@ -3,6 +3,7 @@ import { en } from './en';
 import { it as itCatalog } from './it';
 import { plural } from './plural';
 import { formatNumber, formatPercent, formatRelative } from './format';
+import { daemonText, lumenText } from './index';
 
 type Leaf = string | ((...args: never[]) => string);
 function leaves(obj: object, prefix = ''): [string, Leaf][] {
@@ -22,7 +23,58 @@ describe('catalogs', () => {
   const italian = new Map(leaves(itCatalog));
 
   it('have the same keys', () => {
-    expect([...italian.keys()].sort()).toEqual([...english.keys()].sort());
+    // The service's English phrases are translated only where the language differs.
+    const own = (keys: Iterable<string>) => [...keys].filter((k) => !k.startsWith('daemon.')).sort();
+    expect(own(italian.keys())).toEqual(own(english.keys()));
+  });
+
+  it('translate the service phrases part by part and keep unknown ones', () => {
+    expect(daemonText(itCatalog, 'Bounded task: balanced model with proportional reasoning · personalized from your choices')).toBe('Compito circoscritto: modello bilanciato, con ragionamento proporzionato · adattata alle tue scelte');
+    expect(daemonText(itCatalog, 'agy · Gemini 4 · provider default reasoning')).toBe('agy · Gemini 4 · ragionamento predefinito del provider');
+    expect(daemonText(en, 'Cancelled')).toBe('Cancelled');
+    expect(daemonText(itCatalog, 'Something new')).toBe('Something new');
+  });
+
+  it('translate only the summary lines Lumen writes', () => {
+    const reply = [
+      'Done: 3 of 4 done',
+      '',
+      '**Team result by Lumen**',
+      '- Mode: Parallel',
+      '- Subtasks: 4 of 4 done',
+      '- Independent audit: not run',
+      '',
+      '**Verification by Lumen**',
+      '- JavaScript test (.): passed',
+    ].join('\n');
+    expect(lumenText(itCatalog, reply)).toBe(
+      [
+        'Done: 3 of 4 done',
+        '',
+        '**Risultato del team, verificato da Lumen**',
+        '- Modalità: in parallelo',
+        '- Sottotask: 4 di 4 completate',
+        '- Revisione indipendente: non eseguita',
+        '',
+        '**Verifica di Lumen**',
+        '- JavaScript test (.): superato',
+      ].join('\n'),
+    );
+    expect(lumenText(en, reply)).toBe(reply);
+    expect(lumenText(itCatalog, '- Mode: Parallel')).toBe('- Mode: Parallel');
+  });
+
+  it('leave the agent own lines and code blocks as written', () => {
+    const reply = ['- Build: passed', '```', 'failed', '```', '', '**Verification by Lumen**', '- JavaScript test (.): passed'].join('\n');
+    expect(lumenText(itCatalog, reply)).toBe(['- Build: passed', '```', 'failed', '```', '', '**Verifica di Lumen**', '- JavaScript test (.): superato'].join('\n'));
+  });
+
+  it('translate the Orchestra plan headline and difficulties, in the old and new format', () => {
+    const plan = ['**Orchestra plan** · Three features', '', '- **Export** — Gemini 4 Hydrogen (High) (trivial)', '- **Stats** — Claude Code · normal'].join('\n');
+    expect(lumenText(itCatalog, plan)).toBe(
+      ['**Piano di Orchestra** · Three features', '', '- **Export** — Gemini 4 Hydrogen (High) · semplice', '- **Stats** — Claude Code · normale'].join('\n'),
+    );
+    expect(lumenText(en, plan)).toBe(plan);
   });
 
   it('have no empty messages', () => {

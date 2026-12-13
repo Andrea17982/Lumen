@@ -50,6 +50,10 @@
 .spacer {
   flex: 1;
 }
+/* Send or Stop stays at the right end, also when the controls wrap to a second line. */
+.toolbar > :last-child {
+  margin-left: auto;
+}
 .tokens {
   color: var(--text-tertiary);
   font-size: var(--text-s);

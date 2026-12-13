@@ -22,6 +22,40 @@ pub const SIGN_IN_SECRETS: [&str; 10] = [
     "FACTORY_API_KEY",
 ];
 
+/// Inherited variables that change where a CLI sends the account's requests, which model an
+/// alias means, or which signed-in identity it believes it runs as. Lumen runs each account
+/// against its provider's official endpoint, so none of them reaches the CLI.
+const INHERITED_ROUTING: &[&str] = &[
+    "ANTHROPIC_BASE_URL",
+    "ANTHROPIC_CUSTOM_HEADERS",
+    "ANTHROPIC_MODEL",
+    "ANTHROPIC_SMALL_FAST_MODEL",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+    "ANTHROPIC_DEFAULT_SONNET_MODEL",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL",
+    "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_VERTEX",
+    "CLAUDE_CODE_USE_FOUNDRY",
+    // Set by a Claude Code session for the processes it starts.
+    "CLAUDECODE",
+    "CLAUDE_CODE_ENTRYPOINT",
+    "CLAUDE_CODE_SESSION_ID",
+    "CLAUDE_CODE_CHILD_SESSION",
+    "CLAUDE_CODE_ACCOUNT_UUID",
+    "CLAUDE_CODE_ORGANIZATION_UUID",
+    "CLAUDE_CODE_USER_EMAIL",
+    "CLAUDE_CODE_OAUTH_SCOPES",
+    // Tie a child to the parent session's IDE bridge.
+    "CLAUDE_CODE_SSE_PORT",
+    "ENABLE_IDE_INTEGRATION",
+    "OPENAI_BASE_URL",
+    "OPENAI_API_BASE",
+    "CODEX_OSS_BASE_URL",
+    "GOOGLE_GEMINI_BASE_URL",
+    "GOOGLE_VERTEX_BASE_URL",
+    "GOOGLE_GENAI_USE_VERTEXAI",
+];
+
 pub fn executable(p: &Provider) -> Result<PathBuf, String> {
     which::which(p.binary()).map_err(|_| {
         format!(
@@ -67,6 +101,13 @@ pub fn isolate(c: &mut Command, p: &Provider, dir: &Path) {
         "CURSOR_API_KEY",
         "FACTORY_API_KEY",
     ] {
+        c.env_remove(key);
+    }
+    // Variables that silently move a CLI to another endpoint or model: a proxy such as
+    // claude-code-router, or the session variables of a Claude Code that launched Lumen. Claude
+    // Code would send the account's sign-in to that endpoint and resolve `haiku` or `sonnet`
+    // to the proxy's model ids, so the turn and Auto's classifier stop working or bill elsewhere.
+    for key in INHERITED_ROUTING {
         c.env_remove(key);
     }
     // The account's own one-year sign-in, when Lumen made one (`claude setup-token`). It never
@@ -1131,11 +1172,17 @@ pub fn invocation_args(
             // and in Read only its plan mode does the same to its own commands. agy
             // 1.5.28 documents per-command rules (`command(git status)`), but how they
             // match is unverified, so File edits still gets all commands; the interface
-            // warns about this when File edits is chosen.
+            // warns about this when File edits is chosen. Lumen's own MCP servers are
+            // read-only; headless agy denies any MCP call it would ask about, and the agent
+            // then ends the turn with no answer, so they are allowed by name.
             if access == AccessMode::FileEdits {
                 args.extend([
                     "--settings".into(),
-                    r#"{"permissions":{"allow":["command(*)"]}}"#.into(),
+                    format!(
+                        r#"{{"permissions":{{"allow":["command(*)","mcp({}/*)","mcp({}/*)"]}}}}"#,
+                        crate::graph_mcp::SERVER,
+                        crate::browser::SERVER
+                    ),
                 ]);
             }
             if *p == Provider::Antigravity && !effort.is_empty() {
@@ -1460,6 +1507,47 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    #[test]
+    fn isolation_drops_inherited_endpoints_and_session_markers() {
+        let mut c = Command::new("claude");
+        isolate(&mut c, &Provider::Claude, Path::new("account"));
+        let removed: Vec<_> = c
+            .as_std()
+            .get_envs()
+            .filter(|(_, value)| value.is_none())
+            .map(|(key, _)| key.to_string_lossy().into_owned())
+            .collect();
+        for key in INHERITED_ROUTING
+            .iter()
+            .copied()
+            .chain(["ANTHROPIC_API_KEY"])
+        {
+            assert!(removed.iter().any(|k| k == key), "{key} reaches the CLI");
+        }
+        // Every agent runs against its own official endpoint.
+        for provider in [Provider::Gpt, Provider::Antigravity, Provider::Opencode] {
+            let mut other = Command::new("agent");
+            isolate(&mut other, &provider, Path::new("account"));
+            let removed: Vec<_> = other
+                .as_std()
+                .get_envs()
+                .filter(|(_, value)| value.is_none())
+                .map(|(key, _)| key.to_string_lossy().into_owned())
+                .collect();
+            for key in INHERITED_ROUTING {
+                assert!(
+                    removed.iter().any(|k| k == key),
+                    "{key} reaches {provider:?}"
+                );
+            }
+        }
+        // The account's own configuration directory is still set.
+        assert!(c
+            .as_std()
+            .get_envs()
+            .any(|(key, value)| key == "CLAUDE_CONFIG_DIR" && value.is_some()));
+    }
+
     #[cfg(windows)]
     #[tokio::test]
     async fn antigravity_keeps_stdin_open_until_terminal_result() {
@@ -1695,7 +1783,7 @@ mod tests {
                 "stream-json",
                 "--mode=accept-edits",
                 "--settings",
-                r#"{"permissions":{"allow":["command(*)"]}}"#,
+                r#"{"permissions":{"allow":["command(*)","mcp(lumen_graph/*)","mcp(lumen_browser/*)"]}}"#,
                 "--model",
                 "gemini-3.8-flash-low"
             ]
