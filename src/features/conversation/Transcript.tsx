@@ -54,6 +54,18 @@ export function Transcript({ messages, running, outgoing, onDismiss }: { message
     previous.current = { id: first, last };
   }, [messages, outgoing]);
 
+  // A card that opens below (Auto's choice, an approval) shrinks the transcript without a new
+  // message: a reader at the bottom stays at the bottom instead of losing the last lines under it.
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      if (pinned.current) el.scrollTop = el.scrollHeight;
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
   const onScroll = () => {
     const el = scroller.current!;
     pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;

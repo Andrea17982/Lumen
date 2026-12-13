@@ -247,6 +247,10 @@ textarea.input {
 .item[data-focused] {
   background: var(--surface-hover);
 }
+/* The list scrolls, so an outer ring would be cut down to a line under the item. */
+.item:focus-visible {
+  box-shadow: var(--focus-ring-inset);
+}
 .item[data-selected] {
   font-weight: var(--weight-medium);
 }

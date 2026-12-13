@@ -238,7 +238,8 @@ function Lane({ task, live, waiting }: { task: Subtask; live: string; waiting: s
         <Badge tone={tones[task.status] ?? 'neutral'}>{t.orchestra.status[task.status] ?? task.status}</Badge>
         <strong>{visibleText(task.title)}</strong>
         <span className={s.spacer} />
-        {task.agent && <span className={s.quiet}>{[task.agent, task.model].filter(Boolean).join(' · ')}</span>}
+        {/* The agent already names its model ("ChatGPT · GPT-6.1 Terra"); the raw id would repeat it. */}
+        {task.agent && <span className={s.quiet}>{task.agent.includes(' · ') ? task.agent : [task.agent, task.model].filter(Boolean).join(' · ')}</span>}
       </div>
       {waiting && !running && task.status !== 'done' && <p className={s.quiet}>{waiting}</p>}
       {text && (

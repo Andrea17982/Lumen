@@ -150,7 +150,16 @@ describe('recovery', () => {
   });
 
   it('says an interrupted reply was kept and not continued', () => {
-    expect(recovery(stopped([]), 'interrupted')).toEqual({ kind: 'interrupted' });
+    const ran = [{ kind: 'execution', text: '{}' }];
+    expect(recovery(stopped(ran), 'interrupted')).toEqual({ kind: 'interrupted' });
+    expect(recovery([{ ...message('m2', []), text: 'Partial answer' }], 'interrupted')).toEqual({ kind: 'interrupted' });
+    // Stopped at Auto's card: no agent ran, so nothing was kept.
+    const atCard = ['plan', 'auto-assignment', 'interaction', 'interaction-result'].map((kind) => ({ kind, text: '{}' }));
+    expect(recovery(stopped(atCard), 'interrupted')).toEqual({ kind: 'interrupted', nothingRan: true });
+    // A worktree, Orchestra, a tool or an error without text still means work may have run.
+    for (const kind of ['task-worktree', 'orchestra', 'tool', 'error', 'something-new']) {
+      expect(recovery(stopped([...atCard, { kind, text: '{}' }]), 'interrupted'), kind).toEqual({ kind: 'interrupted' });
+    }
     expect(recovery(stopped([]), 'completed')).toBeNull();
     expect(recovery([{ ...message('m1', []), role: 'user' }], 'interrupted')).toBeNull();
   });

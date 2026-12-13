@@ -700,7 +700,7 @@ fn plan_markdown(st: &State) -> String {
     );
     for t in &st.subtasks {
         s.push_str(&format!(
-            "- **{}** — {} ({})\n",
+            "- **{}** — {} · {}\n",
             t.title, t.agent, t.difficulty
         ));
     }

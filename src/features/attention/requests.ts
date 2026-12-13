@@ -106,11 +106,13 @@ export type Recovery =
       resume: { at: number; estimated: boolean } | null;
     }
   | { kind: 'scheduled'; at: number }
-  | { kind: 'interrupted' };
+  | { kind: 'interrupted'; nothingRan?: boolean };
 
 /**
  * What the latest reply offers after it stopped. Continuing always requires an explicit choice.
  */
+const BEFORE_RUN = new Set(['plan', 'route', 'auto-assignment', 'auto-choice', 'interaction', 'interaction-result', 'read-only-edit']);
+
 export function recovery(messages: readonly Message[], status: string): Recovery | null {
   const last = messages.at(-1);
   if (!last || last.role !== 'assistant') return null;
@@ -127,5 +129,9 @@ export function recovery(messages: readonly Message[], status: string): Recovery
   const native = last.activity.some((a) => a.kind === 'native');
   const resume = (native || reset?.workspace) && reset && typeof reset.at === 'number' && reset.at > 0 ? { at: reset.at, estimated: reset.estimated === true } : null;
   if (stoppedOnQuota && (resume || quotaStopOf(latest('quota-stop')))) return { kind: 'quota', messageId: last.id, resume };
-  return status === 'interrupted' ? { kind: 'interrupted' } : null;
+  if (status !== 'interrupted') return null;
+  // Stopped at Auto's card, before anything started: only Lumen's own planning steps are
+  // recorded. Any other step (a worktree, Orchestra, a tool, an error) means work may have run.
+  const ran = last.text.trim() !== '' || last.activity.some((a) => !BEFORE_RUN.has(a.kind));
+  return ran ? { kind: 'interrupted' } : { kind: 'interrupted', nothingRan: true };
 }

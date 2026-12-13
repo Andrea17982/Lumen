@@ -60,7 +60,7 @@ Every Orchestra run ends with **Team result by Lumen**. Lumen writes this summar
 
 ## Task worktree and Publish
 
-A large Auto task that writes files runs in the conversation's own worktree. Small tasks, Read only conversations and Orchestra runs stay in the project folder.
+A large Auto task that writes files runs in the conversation's own worktree. Small tasks and Read only conversations stay in the project folder. An Orchestra run starts in the project folder; when the conversation is already on its task branch, the run works there. The worktree is created only after you confirm Auto's choice, and removed again if you stop before anything changed.
 
 - **Setup.**
   - The branch is named `lumen/<first words>-<id>`.
@@ -68,7 +68,8 @@ A large Auto task that writes files runs in the conversation's own worktree. Sma
   - `.env*` and `*.local*` files up to 1 MB are copied in.
   - Dependencies are installed from the lockfile, in Autopilot only.
 - **Commit after checks.** Every turn that ends without failing checks is committed. The message ends with `Generated-by: Lumen`.
-- Enable **Show Publish PR and Undo changes** in **Settings › General**. **Publish PR** pushes the task branch to the GitHub repository configured as `origin` and opens or updates its pull request. **Undo changes** returns the conversation to the project and shows where the branch and task files are kept for recovery.
+- **The bar above the composer** shows the branch and its commits. **Apply to the folder** asks for confirmation, then copies the task's changes into the project folder, also after the branch merged newer project commits. When the project changed in a way that conflicts, it says so and changes nothing. **Undo changes** returns the conversation to the project and shows where the branch and task files are kept for recovery.
+- Enable **Show Publish PR** in **Settings › General** for **Publish PR**: it pushes the task branch to the GitHub repository configured as `origin` and opens or updates its pull request.
 - **After Publish**, Lumen checks the pull request every minute.
   - Failed CI and change requests from people with write access come back as a correction turn. CI logs and review text are passed as data, not instructions.
   - Lumen stops after three rounds or after a correction that produces no commit.

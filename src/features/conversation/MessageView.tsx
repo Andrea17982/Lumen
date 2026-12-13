@@ -1,5 +1,5 @@
 import { createContext, memo, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { useT } from '../../i18n';
+import { daemonText, lumenText, useT } from '../../i18n';
 import { Icon } from '../../design/icons';
 import type { Catalog } from '../../i18n/en';
 import type { Activity, Message } from '../../protocol/types';
@@ -30,6 +30,8 @@ const useHost = () => useContext(ConversationContext)!;
 export const MessageView = memo(function MessageView({ message, live }: { message: Message; live: boolean }) {
   const t = useT();
   const parts = useMemo(() => partsOf(message), [message]);
+  // While the turn runs, an open Auto choice is asked on its card above the composer only.
+  const asked = useMemo(() => (live ? parts.asked.filter((a) => a.result || !autoChoiceOf(a.request)) : parts.asked), [parts.asked, live]);
   const orchestra = useMemo(() => orchestraOf(message), [message.activity]);
   const host = useHost();
   const user = message.role === 'user';
@@ -37,9 +39,9 @@ export const MessageView = memo(function MessageView({ message, live }: { messag
     <article className={s.message} data-role={message.role} aria-label={`${user ? t.you : t.appName}: ${opening(parts.answer)}`}>
       <h2 id={`author-${message.id}`} className={s.author}>
         {user ? t.you : t.appName}
-        {parts.model && <span className={s.model}>{parts.model}</span>}
+        {parts.model && <span className={s.model}>{daemonText(t, parts.model)}</span>}
       </h2>
-      {parts.why && <p className={s.why}>{t.composer.why(parts.why)}</p>}
+      {parts.why && <p className={s.why}>{t.composer.why(daemonText(t, parts.why))}</p>}
       {parts.attachments.length > 0 && (
         <ul className={s.attachments} aria-label={t.conversationText.attachments}>
           {parts.attachments.map((a) => (
@@ -59,7 +61,7 @@ export const MessageView = memo(function MessageView({ message, live }: { messag
       {orchestra && <OrchestraCard sessionId={host.sessionId} message={message} state={orchestra} />}
       {message.activity.some((a) => a.kind === 'orchestra-nogit') && <NoGitCard sessionId={host.sessionId} />}
       {parts.steps.length > 0 && <Steps message={message} steps={parts.steps} live={live} />}
-      {parts.asked.length > 0 && <Asked asked={parts.asked} />}
+      {asked.length > 0 && <Asked asked={asked} />}
       {user ? <p className={s.userText}>{parts.answer}</p> : <Answer text={parts.answer} live={live} />}
       {user && (
         <div className={s.messageActions}>
@@ -81,9 +83,10 @@ export const MessageView = memo(function MessageView({ message, live }: { messag
         </p>
       ))}
       {parts.quota && <QuotaNote stop={parts.quota} />}
+      {/* A stop stays visible in history, in the reader's language. */}
       {parts.errors.map((e, i) => (
         <p key={i} className={s.error} role="note">
-          {e}
+          {e.trim() === 'Cancelled' ? t.status.cancelled : daemonText(t, e)}
         </p>
       ))}
     </article>
@@ -127,7 +130,8 @@ function Asked({ asked }: { asked: MessageParts['asked'] }) {
           // Auto's choice reads as what ran: kept, or the model picked instead. A pick the daemon
           // refused is followed by another card, so it reads as asked again.
           const refused = asked.slice(index + 1).some((later) => later.request.kind === 'auto-choice');
-          const answer = result?.cancelled ? t.attention.closed : !result ? '…' : result.answers.choice?.[0] === 'Use' ? t.autoChoice.used : refused ? t.autoChoice.refused : t.autoChoice.chose(pickedLabel(t, result.answers.route?.[0]));
+          // An open choice reaches here only after the turn ended without an answer (a restart).
+          const answer = !result ? t.attention.closed : result.cancelled ? t.status.cancelled : result.answers.choice?.[0] === 'Use' ? t.autoChoice.used : refused ? t.autoChoice.refused : t.autoChoice.chose(pickedLabel(t, result.answers.route?.[0]));
           return [
             <div key={request.id}>
               <dt>{t.autoChoice.choice(autoChoiceLabel(t, choice), visibleText(choice.account))}</dt>
@@ -151,7 +155,11 @@ function Asked({ asked }: { asked: MessageParts['asked'] }) {
   );
 }
 
-function Answer({ text, live }: { text: string; live: boolean }) {
+function Answer({ text: written, live }: { text: string; live: boolean }) {
+  const t = useT();
+  // A streaming reply stays exactly as it arrives; a finished one shows Lumen's own lines translated.
+  // An Orchestra plan arrives whole while the turn is still live, so it is translated too.
+  const text = live && !written.startsWith('**Orchestra plan') ? written : lumenText(t, written);
   const stream = useRef<StreamingBlocks | null>(null);
   if (live && !stream.current) stream.current = new StreamingBlocks();
   const list = live ? stream.current!.update(text) : blocks(text);

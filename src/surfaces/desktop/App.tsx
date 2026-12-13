@@ -239,7 +239,7 @@ function Shell({ preferences }: { preferences: Preferences }) {
                 }}
               />
             </header>
-            {preferences.taskActions && <WorktreeBar key={session.id} session={session} />}
+            <WorktreeBar key={session.id} session={session} publishing={preferences.taskActions} />
             {error && (
               <p className={s.headerError} role="alert">
                 {error}

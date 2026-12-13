@@ -10,6 +10,7 @@ interface WorktreeStatus {
   branch: string;
   path: string;
   ahead: number;
+  dirty: boolean;
   base: string;
   upstream: string;
   blocked: string | null;
@@ -18,11 +19,20 @@ interface WorktreeStatus {
 
 const WATCH_REFRESH_MS = 30_000;
 
-export function WorktreeBar({ session }: { session: Session }) {
+/**
+ * A large task runs on its own branch in its own worktree. The bar says so and offers the ways out:
+ * apply the changes to the project folder, undo (return to the project and keep the task files),
+ * or, when enabled in Settings, publish a pull request.
+ */
+export function WorktreeBar({ session, publishing: canPublish }: { session: Session; publishing: boolean }) {
   const t = useT();
   const sync = useSyncClient();
   const [status, setStatus] = useState<WorktreeStatus | null>(null);
   const [discard, setDiscard] = useState(false);
+  const [apply, setApply] = useState(false);
+  const [applying, setApplying] = useState(false);
+  const [applied, setApplied] = useState(false);
+  const applyingRef = useRef(false);
   const [publishing, setPublishing] = useState(false);
   const [configure, setConfigure] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -59,7 +69,11 @@ export function WorktreeBar({ session }: { session: Session }) {
     const timer = setInterval(() => void load(true), WATCH_REFRESH_MS);
     return () => clearInterval(timer);
   }, [sync, session.id, watching]);
-  if (!status) return error && <p className={s.error} role="alert">{error}</p>;
+  if (!status) {
+    if (error) return <p className={s.error} role="alert">{error}</p>;
+    // The bar goes once the changes are in the project folder; this line says so.
+    return applied ? <p className={s.quiet} role="status">{t.worktree.applied}</p> : null;
+  }
   const undo = () => {
     if (discardingRef.current) return;
     if (busy || unconfirmed) {
@@ -80,6 +94,29 @@ export function WorktreeBar({ session }: { session: Session }) {
     ).finally(() => {
       discardingRef.current = false;
       setDiscarding(false);
+    });
+  };
+  const applyToFolder = () => {
+    if (applyingRef.current) return;
+    if (busy || unconfirmed) {
+      setApply(false);
+      setError(t.worktree.wait);
+      return;
+    }
+    applyingRef.current = true;
+    setApplying(true);
+    setError(null);
+    sync.mutate('apply_task', { id: session.id }).then(
+      () => {
+        // A poll that started before Apply must not bring the bar back.
+        reads.current++;
+        setApplied(true);
+        setStatus(null);
+      },
+      (e) => setError(String(e).includes('cannot be applied cleanly') ? t.worktree.conflict : visibleText(String(e))),
+    ).finally(() => {
+      applyingRef.current = false;
+      setApplying(false);
     });
   };
   async function publish() {
@@ -104,22 +141,30 @@ export function WorktreeBar({ session }: { session: Session }) {
       setPublishing(false);
     }
   }
+  const working = busy || publishing || discarding || applying || unconfirmed;
   return (
     <div className={s.bar} role="region" aria-label={t.worktree.label} data-tour-target="task">
       <span className={s.branch}>
         {t.worktree.on}
         <code>{visibleText(status.branch)}</code>
       </span>
-      <span className={s.quiet}>{t.worktree.commits(status.ahead)}</span>
+      <span className={s.quiet}>{status.ahead === 0 && status.dirty ? t.worktree.uncommitted : t.worktree.commits(status.ahead)}</span>
       <span className={s.spacer} />
       {status.pr ? (
         <PullRequest session={session} status={status} onChange={() => void load()} onStart={() => setError(null)} onError={(e) => setError(visibleText(String(e)))} />
       ) : (
-        <Button variant="secondary" isDisabled={busy || publishing || discarding || unconfirmed} onPress={() => void publish()}>
-          {t.worktree.publish}
-        </Button>
+        <>
+          <Button variant="primary" isDisabled={working} onPress={() => setApply(true)}>
+            {t.worktree.apply}
+          </Button>
+          {canPublish && (
+            <Button variant="secondary" isDisabled={working} onPress={() => void publish()}>
+              {t.worktree.publish}
+            </Button>
+          )}
+        </>
       )}
-      <Button variant="plain" isDisabled={busy || publishing || discarding || unconfirmed} onPress={() => setDiscard(true)}>
+      <Button variant="plain" isDisabled={working} onPress={() => setDiscard(true)}>
         {t.worktree.discard}
       </Button>
       {error && (
@@ -128,6 +173,7 @@ export function WorktreeBar({ session }: { session: Session }) {
         </p>
       )}
       {configure && <p className={s.error} role="alert">{t.worktree.configure} {configure}</p>}
+      <ConfirmDialog isOpen={apply} onOpenChange={setApply} title={t.worktree.applyTitle} body={t.worktree.applyBody} confirmLabel={t.worktree.apply} cancelLabel={t.cancel} onConfirm={applyToFolder} />
       <ConfirmDialog isOpen={discard} onOpenChange={setDiscard} title={t.worktree.discardTitle} body={status.pr?.watching ? `${t.worktree.discardBody(visibleText(status.path))} ${t.worktree.discardPr(visibleText(status.pr.url))}` : t.worktree.discardBody(visibleText(status.path))} confirmLabel={t.worktree.discard} cancelLabel={t.cancel} onConfirm={undo} />
     </div>
   );

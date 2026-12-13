@@ -755,6 +755,68 @@ pub(crate) async fn commit_turn(
     }
 }
 
+/// Stop before the task changed anything, at Auto's confirmation for example: an untouched
+/// worktree and its branch are removed and the conversation goes back to the project. Anything
+/// else (a commit, a change, a file the agent or an install created) keeps the task and its bar,
+/// so nothing is lost and Undo changes stays available.
+pub(crate) async fn abandon_unused(app: &crate::host::EventHub, core: &Core, s: &Session) {
+    let Some(task) = active(core, s) else {
+        return;
+    };
+    let path = Path::new(&task.path);
+    let top = Path::new(&task.top);
+    let head = gitops::run(path, &["rev-parse", "HEAD"], None)
+        .await
+        .map(|h| h.trim().to_string());
+    // The setup commit (the project's uncommitted work) or any commit keeps the task.
+    if !head.is_ok_and(|h| !task.start.is_empty() && h == task.start)
+        || !gitops::changed_paths(path)
+            .await
+            .is_ok_and(|changed| changed.is_empty())
+    {
+        return;
+    }
+    // The local files `create` copied in are identical to the project's: remove those copies,
+    // so only files the task itself made can keep the worktree.
+    if let Ok(out) = gitops::run(
+        path,
+        &[
+            "ls-files",
+            "-z",
+            "--others",
+            "--ignored",
+            "--exclude-standard",
+        ],
+        None,
+    )
+    .await
+    {
+        for entry in out.split('\0').filter(|e| !e.is_empty()) {
+            let copy = path.join(entry);
+            let same = std::fs::read(&copy)
+                .ok()
+                .is_some_and(|c| std::fs::read(top.join(entry)).ok().as_ref() == Some(&c));
+            if same {
+                let _ = std::fs::remove_file(&copy);
+            }
+        }
+    }
+    gitops::clean_applied_lane(top, path, &task.branch).await;
+    if path.exists() {
+        eprintln!(
+            "Lumen: the unused task worktree {} was kept: it holds files the task made",
+            path.display()
+        );
+        return;
+    }
+    let Ok(moved) = detach(core, s, &task) else {
+        return;
+    };
+    if let Ok(json) = serde_json::to_string(&moved) {
+        crate::event(app, &s.id, "", "workspace", &json);
+    }
+}
+
 /// Return after a completed task whose Git state has nothing left to integrate.
 pub(crate) async fn return_if_integrated(
     app: &crate::host::EventHub,
@@ -1254,6 +1316,40 @@ pub async fn publish_task(
     Ok(Published { session: s, url })
 }
 
+/// The tree Apply measures the task's changes from: the project as it was when the task
+/// started, or, once the task branch has merged the project's newer commits, the project's
+/// current commit, so changes the project already has are not applied a second time.
+async fn apply_base(t: &Task, path: &Path, top: &Path) -> String {
+    let Ok(head) = gitops::run(top, &["rev-parse", "HEAD"], None).await else {
+        return t.base.clone();
+    };
+    let head = head.trim();
+    let start_tree = format!("{}^{{tree}}", t.start);
+    // Only a local task that started from a clean commit, on a project that only moved
+    // forward and whose new commits the branch merged: anything else (a pull request branch,
+    // a rewound project, carried uncommitted work) keeps the task's own base, so Apply never
+    // brings in changes the task did not make.
+    let forward = t.remote.is_none()
+        && head != t.start
+        && !t.start.is_empty()
+        && gitops::run(top, &["rev-parse", &start_tree], None)
+            .await
+            .is_ok_and(|start| start.trim() == t.base)
+        && gitops::run(top, &["merge-base", "--is-ancestor", &t.start, head], None)
+            .await
+            .is_ok()
+        && gitops::run(path, &["merge-base", "--is-ancestor", head, "HEAD"], None)
+            .await
+            .is_ok();
+    if !forward {
+        return t.base.clone();
+    }
+    gitops::run(path, &["rev-parse", &format!("{head}^{{tree}}")], None)
+        .await
+        .map(|tree| tree.trim().to_string())
+        .unwrap_or_else(|_| t.base.clone())
+}
+
 #[crate::command]
 pub async fn apply_task(core: crate::CoreRef<'_>, id: String) -> Result<Session, String> {
     let _job = crate::turns::PreparingJob::reserve_soon(core.inner(), &id).await?;
@@ -1271,7 +1367,8 @@ pub async fn apply_task(core: crate::CoreRef<'_>, id: String) -> Result<Session,
         Some(applied) if *applied == tree => return detach(&core, &s, &t),
         Some(_) => return Err("This task changed after Lumen copied its earlier changes into the project. Review the project folder, then Discard the task or apply the new changes by hand.".into()),
         None => {
-            let patch = gitops::task_patch(path, &t.base, &tree).await?;
+            let base = apply_base(&t, path, top).await;
+            let patch = gitops::task_patch(path, &base, &tree).await?;
             if patch.is_empty() {
                 return Err("This version has no file changes".into());
             }
@@ -1780,6 +1877,192 @@ error: expected 1 got 2".into()),
             .await
             .contains("more.txt"));
         *FAKE_GH.lock().unwrap() = None;
+    }
+
+    #[tokio::test]
+    async fn stop_before_any_work_removes_the_new_worktree() {
+        if gitops::toplevel(&std::env::temp_dir()).await.is_some() {
+            return;
+        }
+        let _serial = SERIAL.lock().await;
+        let f = crate::test_support::Fixture::new();
+        let app = crate::host::EventHub::default();
+        let project = f.directory("project");
+        git(&project, &["init", "-q", "-b", "main"]).await;
+        std::fs::write(project.join("a.txt"), "one\n").unwrap();
+        std::fs::write(project.join(".gitignore"), ".env\n").unwrap();
+        git(&project, &["add", "."]).await;
+        git(&project, &["commit", "-qm", "init"]).await;
+        // Copied into every worktree: the copy alone must not keep an unused one.
+        std::fs::write(project.join(".env"), "KEY=1\n").unwrap();
+        let s = f
+            .core
+            .store
+            .create(project.to_string_lossy().into())
+            .unwrap();
+        let moved = create(
+            &app,
+            &f.core,
+            &s,
+            &mut message(),
+            "Add three features",
+            AccessMode::FileEdits,
+            None,
+            true,
+            watch::channel(false).1,
+        )
+        .await
+        .unwrap()
+        .expect("worktree");
+        let t = active(&f.core, &moved).expect("active");
+        abandon_unused(&app, &f.core, &moved).await;
+        let back = f.core.store.session(&s.id).unwrap();
+        assert_eq!(back.workspace, project.to_string_lossy());
+        assert!(active(&f.core, &back).is_none());
+        assert!(
+            !Path::new(&t.path).exists(),
+            "the empty worktree is removed"
+        );
+        let branches = gitops::run(&project, &["branch", "--list", "lumen/*"], None)
+            .await
+            .unwrap();
+        assert!(branches.trim().is_empty(), "{branches}");
+        assert!(
+            project.join(".env").is_file(),
+            "the project's own file stays"
+        );
+
+        // A worktree that already holds work keeps the conversation where it is.
+        let moved = create(
+            &app,
+            &f.core,
+            &back,
+            &mut message(),
+            "Add three features",
+            AccessMode::FileEdits,
+            None,
+            true,
+            watch::channel(false).1,
+        )
+        .await
+        .unwrap()
+        .expect("worktree");
+        let t = active(&f.core, &moved).expect("active");
+        std::fs::write(Path::new(&t.path).join("b.txt"), "work\n").unwrap();
+        abandon_unused(&app, &f.core, &moved).await;
+        assert!(active(&f.core, &f.core.store.session(&s.id).unwrap()).is_some());
+        assert!(Path::new(&t.path).join("b.txt").is_file());
+
+        // Committed work, with nothing left uncommitted, keeps the task too.
+        let wt = Path::new(&t.path);
+        git(wt, &["add", "b.txt"]).await;
+        git(wt, &["commit", "-qm", "work"]).await;
+        abandon_unused(&app, &f.core, &moved).await;
+        assert!(active(&f.core, &f.core.store.session(&s.id).unwrap()).is_some());
+        assert!(wt.join("b.txt").is_file());
+    }
+
+    #[tokio::test]
+    async fn apply_never_brings_back_commits_the_project_dropped() {
+        if gitops::toplevel(&std::env::temp_dir()).await.is_some() {
+            return;
+        }
+        let _serial = SERIAL.lock().await;
+        let f = crate::test_support::Fixture::new();
+        let app = crate::host::EventHub::default();
+        let project = f.directory("project");
+        git(&project, &["init", "-q", "-b", "main"]).await;
+        std::fs::write(project.join("a.txt"), "one\n").unwrap();
+        std::fs::write(project.join("b.txt"), "one\n").unwrap();
+        git(&project, &["add", "."]).await;
+        git(&project, &["commit", "-qm", "init"]).await;
+        std::fs::write(project.join("a.txt"), "dropped later\n").unwrap();
+        git(&project, &["commit", "-qam", "later dropped"]).await;
+        let s = f
+            .core
+            .store
+            .create(project.to_string_lossy().into())
+            .unwrap();
+        let moved = create(
+            &app,
+            &f.core,
+            &s,
+            &mut message(),
+            "Change b",
+            AccessMode::FileEdits,
+            None,
+            true,
+            watch::channel(false).1,
+        )
+        .await
+        .unwrap()
+        .expect("worktree");
+        let t = active(&f.core, &moved).expect("active");
+        let wt = PathBuf::from(&t.path);
+        std::fs::write(wt.join("b.txt"), "task\n").unwrap();
+        git(&wt, &["commit", "-qam", "task change"]).await;
+        // The user drops the project's last commit: still an ancestor of the task branch.
+        git(&project, &["reset", "-q", "--hard", "HEAD~1"]).await;
+        let _ = apply_task(crate::CoreRef(&f.core), s.id.clone()).await;
+        let read = |name: &str| {
+            std::fs::read_to_string(project.join(name))
+                .unwrap()
+                .replace("\r\n", "\n")
+        };
+        assert_eq!(read("a.txt"), "one\n", "the dropped commit stays dropped");
+    }
+
+    #[tokio::test]
+    async fn apply_after_the_branch_merged_newer_project_commits() {
+        if gitops::toplevel(&std::env::temp_dir()).await.is_some() {
+            return;
+        }
+        let _serial = SERIAL.lock().await;
+        let f = crate::test_support::Fixture::new();
+        let app = crate::host::EventHub::default();
+        let project = f.directory("project");
+        git(&project, &["init", "-q", "-b", "main"]).await;
+        std::fs::write(project.join("a.txt"), "one\n").unwrap();
+        std::fs::write(project.join("b.txt"), "one\n").unwrap();
+        git(&project, &["add", "."]).await;
+        git(&project, &["commit", "-qm", "init"]).await;
+        let s = f
+            .core
+            .store
+            .create(project.to_string_lossy().into())
+            .unwrap();
+        let moved = create(
+            &app,
+            &f.core,
+            &s,
+            &mut message(),
+            "Change b",
+            AccessMode::FileEdits,
+            None,
+            true,
+            watch::channel(false).1,
+        )
+        .await
+        .unwrap()
+        .expect("worktree");
+        let t = active(&f.core, &moved).expect("active");
+        let wt = PathBuf::from(&t.path);
+        // The project moves on while the task works; the task then merges it.
+        std::fs::write(project.join("a.txt"), "two\n").unwrap();
+        git(&project, &["commit", "-qam", "project change"]).await;
+        std::fs::write(wt.join("b.txt"), "task\n").unwrap();
+        git(&wt, &["commit", "-qam", "task change"]).await;
+        git(&wt, &["merge", "-q", "--no-edit", "main"]).await;
+        apply_task(crate::CoreRef(&f.core), s.id.clone())
+            .await
+            .expect("the task applies on top of the project it merged");
+        let read = |name: &str| {
+            std::fs::read_to_string(project.join(name))
+                .unwrap()
+                .replace("\r\n", "\n")
+        };
+        assert_eq!(read("a.txt"), "two\n");
+        assert_eq!(read("b.txt"), "task\n");
     }
 
     #[tokio::test]
