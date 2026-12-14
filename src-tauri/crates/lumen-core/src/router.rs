@@ -1162,6 +1162,7 @@ mod tests {
             audit_of: None,
             resume_only: false,
             route_chosen: false,
+            remote_project: None,
         }
     }
     fn accounts() -> Vec<Account> {

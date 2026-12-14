@@ -192,9 +192,15 @@ pub struct RunOptions {
     /// so Auto does not ask to confirm its choice. Never read from a client.
     #[serde(skip)]
     pub route_chosen: bool,
+    /// Set only by the authenticated remote gateway. Never deserialized from a client.
+    #[serde(skip)]
+    pub remote_project: Option<String>,
 }
 impl RunOptions {
     pub fn access(&self) -> AccessMode {
+        if self.remote_project.is_some() {
+            return AccessMode::ReadOnly;
+        }
         self.access_mode.unwrap_or(if self.write_access {
             AccessMode::FileEdits
         } else {

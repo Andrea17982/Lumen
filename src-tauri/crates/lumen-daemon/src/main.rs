@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod ownership;
+mod remote;
 use lumen_core::{host::EventHub, Core};
 use lumen_ipc::{write, Reply, Request};
 use std::{
@@ -15,6 +16,7 @@ type Peer = tokio::net::windows::named_pipe::NamedPipeServer;
 type Peer = tokio::net::UnixStream;
 
 struct Service {
+    remote: remote::Manager,
     core: Arc<Core>,
     events: EventHub,
     build: String,
@@ -164,6 +166,7 @@ async fn run() -> Result<(), String> {
     let events = EventHub::default();
     let core = lumen_core::open(root.clone(), resources, events.clone())?;
     let service = Arc::new(Service {
+        remote: remote::Manager::default(),
         core,
         events,
         build,
@@ -250,6 +253,7 @@ fn spawn_peer(io: Peer, service: Arc<Service>) {
 }
 async fn serve_peer(mut io: Peer, service: Arc<Service>) -> Result<(), String> {
     let Service {
+        remote,
         core,
         events,
         build,
@@ -379,7 +383,9 @@ async fn serve_peer(mut io: Peer, service: Arc<Service>) -> Result<(), String> {
         } else {
             let mut cancelled = cancel.subscribe();
             let dispatch = async {
-                if lumen_ipc::receipted(&request.command) {
+                if request.command.starts_with("remote_") {
+                    remote.local(&service, &request.command, request.args).await
+                } else if lumen_ipc::receipted(&request.command) {
                     let id = request.command_id.as_deref().ok_or("Missing command ID")?;
                     let fingerprint = lumen_ipc::digest(
                         &serde_json::to_vec(&(&request.command, &request.args))

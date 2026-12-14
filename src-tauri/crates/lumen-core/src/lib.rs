@@ -72,6 +72,7 @@ mod metadata_windows;
 mod migrations;
 mod models;
 mod native_mcp;
+pub mod remote;
 pub async fn serve_native_account(
     profile: PathBuf,
     workspace: PathBuf,
