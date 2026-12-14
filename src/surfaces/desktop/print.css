@@ -1,0 +1,14 @@
+#lumen-print { display: none; }
+@media print {
+  html:has(#lumen-print), body:has(> #lumen-print) {
+    display: block;
+    height: auto;
+    overflow: visible;
+    background: white;
+  }
+  body:has(> #lumen-print) > :not(#lumen-print) { display: none !important; }
+  #lumen-print { display: block; color: black; font: 11pt/1.5 system-ui; overflow-wrap: anywhere; }
+  #lumen-print :is(h1, h2, h3) { break-after: avoid; margin: 1em 0 .4em; }
+  #lumen-print h1:not(:first-child) { break-before: page; }
+  #lumen-print pre { white-space: pre-wrap; font: 10pt/1.5 monospace; overflow: visible; }
+}
