@@ -5,6 +5,12 @@ export const en = {
   appName: 'Lumen',
   newTask: 'New task',
   search: 'Search',
+  usageLog: {
+    title: 'Usage and quota', days: 'days', account: 'Account', project: 'Project', period: 'Period',
+    reported: 'Reported input', estimated: 'Estimated prompt', missing: 'Missing', quota: 'Peak quota used',
+    note: 'Daily totals use the last input count per run, or a separate prompt estimate. Quota covers the whole account. OpenCode has no comparable tokens.',
+    empty: 'No samples in this period.', error: 'Could not load usage history.',
+  },
   archive: { title: 'Search all chats', agent: 'Agent', from: 'From', to: 'Through', failed: 'Search failed. Check the filters and try again.', missing: 'The message could not be opened.' },
   today: 'Today',
   yesterday: 'Yesterday',

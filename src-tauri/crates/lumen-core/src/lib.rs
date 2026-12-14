@@ -114,6 +114,7 @@ mod task_worktree;
 mod test_support;
 mod turns;
 mod usage;
+mod usage_history;
 mod validation;
 mod wire;
 mod workspace;
@@ -1099,6 +1100,9 @@ fn write_usage(core: &Core, mut usage: AccountUsage) -> Result<AccountUsage, Str
         serde_json::to_vec_pretty(&data).map_err(|e| e.to_string())?,
     )
     .map_err(|e| e.to_string())?;
+    if let Err(error) = usage_history::quota(core, &usage) {
+        eprintln!("Could not record local quota history: {error}");
+    }
     Ok(usage)
 }
 #[crate::command]
@@ -1347,6 +1351,7 @@ pub async fn dispatch(
         "auto_choices_count" => personal::__ipc_auto_choices_count(app, core, args).await,
         "reset_auto_choices" => personal::__ipc_reset_auto_choices(app, core, args).await,
         "account_cli" => __ipc_account_cli(app, core, args).await,
+        "usage_history" => usage_history::__ipc_usage_history(app, core, args).await,
         "search_chats" => chat_search::__ipc_search_chats(app, core, args).await,
         "export_session" => export::__ipc_export_session(app, core, args).await,
         "onboarding_state" => onboarding::__ipc_onboarding_state(app, core, args).await,
