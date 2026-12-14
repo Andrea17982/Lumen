@@ -5,6 +5,7 @@ export const it: Catalog = {
   appName: 'Lumen',
   newTask: 'Nuovo task',
   search: 'Cerca',
+  archive: { title: 'Cerca in tutte le chat', agent: 'Agente', from: 'Dal', to: 'Al', failed: 'Ricerca non riuscita. Controlla i filtri e riprova.', missing: 'Impossibile aprire il messaggio.' },
   today: 'Oggi',
   yesterday: 'Ieri',
   projects: 'Progetti',

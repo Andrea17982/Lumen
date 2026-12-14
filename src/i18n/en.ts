@@ -5,6 +5,7 @@ export const en = {
   appName: 'Lumen',
   newTask: 'New task',
   search: 'Search',
+  archive: { title: 'Search all chats', agent: 'Agent', from: 'From', to: 'Through', failed: 'Search failed. Check the filters and try again.', missing: 'The message could not be opened.' },
   today: 'Today',
   yesterday: 'Yesterday',
   projects: 'Projects',

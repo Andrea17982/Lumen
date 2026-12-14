@@ -36,7 +36,7 @@ export const MessageView = memo(function MessageView({ message, live }: { messag
   const host = useHost();
   const user = message.role === 'user';
   return (
-    <article className={s.message} data-role={message.role} aria-label={`${user ? t.you : t.appName}: ${opening(parts.answer)}`}>
+    <article id={`message-${message.id}`} className={s.message} data-role={message.role} aria-label={`${user ? t.you : t.appName}: ${opening(parts.answer)}`}>
       <h2 id={`author-${message.id}`} className={s.author}>
         {user ? t.you : t.appName}
         {parts.model && <span className={s.model}>{daemonText(t, parts.model)}</span>}
