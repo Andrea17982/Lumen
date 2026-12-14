@@ -45,6 +45,11 @@ export const it: Catalog = {
   cancel: 'Annulla',
   moreActions: 'Altre azioni',
   exportConversation: 'Esporta conversazione…',
+  share: {
+    chatMd: 'Conversazione · Markdown', chatPdf: 'Conversazione · Stampa in PDF…',
+    projectMd: 'Progetto · Markdown', projectPdf: 'Progetto · Stampa in PDF…',
+    failed: 'Esportazione non riuscita. Riprova.', large: 'Esportazione troppo grande. Esporta le singole chat.',
+  },
   exported: (path) => `Conversazione salvata in ${path}`,
   rename: 'Rinomina',
   pin: 'Fissa',

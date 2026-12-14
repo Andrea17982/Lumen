@@ -45,6 +45,11 @@ export const en = {
   cancel: 'Cancel',
   moreActions: 'More actions',
   exportConversation: 'Export conversation…',
+  share: {
+    chatMd: 'Chat · Markdown', chatPdf: 'Chat · Print to PDF…',
+    projectMd: 'Project · Markdown', projectPdf: 'Project · Print to PDF…',
+    failed: 'Export failed. Try again.', large: 'Export too large. Export individual chats.',
+  },
   exported: (path: string) => `Conversation saved to ${path}`,
   rename: 'Rename',
   pin: 'Pin',

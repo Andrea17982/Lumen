@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Badge, Button, IconButton, Menu, type Tone } from '../../design/components';
 import { useAppearance } from '../../design/appearance';
-import { I18nProvider, systemLocale, useT, type Locale } from '../../i18n';
+import { I18nProvider, systemLocale, useLocale, useT, type Locale } from '../../i18n';
+import { downloadMarkdown, printPdf } from './exportChat';
 import { Conversation } from '../../features/conversation/Conversation';
 import { ProjectPanel } from '../../features/sessions/ProjectPanel';
 import { LogoButton } from '../../brand/Logo';
@@ -71,6 +72,9 @@ function Shell({ preferences }: { preferences: Preferences }) {
   useNotifications();
   const sync = useSyncClient();
   const sessions = useSyncState((st) => st.sessions);
+  const pro = useSyncState((st) => st.license?.active);
+  const locale = useLocale();
+  const [exporting, setExporting] = useState(false);
   const workspaces = useSyncState((st) => st.workspaces);
   const [selected, setSelected] = useState<string | null>(() => remembered('lumen.session'));
   const [outsideList, setOutsideList] = useState<Session | null>(null);
@@ -180,6 +184,21 @@ function Shell({ preferences }: { preferences: Preferences }) {
     }
   }
 
+  async function exportPro(scope: string, pdf: boolean, whole: boolean) {
+    if (!pro || exporting) return;
+    setExporting(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const text = await sync.call<string>('export_markdown', { id: scope, project: whole, it: locale === 'it' });
+      if (!sync.getState().license?.active) return setError(t.share.failed);
+      if (pdf) printPdf(text);
+      else downloadMarkdown(text);
+    } catch (e) {
+      setError(errorText(e).includes('Export too large') ? t.share.large : t.share.failed);
+    } finally { setExporting(false); }
+  }
+
   function closeWelcome(startTour: boolean) {
     setWelcome(false);
     setSettings(false);
@@ -227,16 +246,29 @@ function Shell({ preferences }: { preferences: Preferences }) {
               <IconButton icon="folder" label={t.project.open} onPress={() => setDetails(details === 'project' ? null : 'project')} />
               <Menu
                 label={t.moreActions}
-                items={[{ id: 'compact', label: t.recovery.compact, isDisabled: !connected || busy }, { id: 'routines', label: t.routines.title }, { id: 'export', label: t.exportConversation, isDisabled: !connected }]}
+                items={[
+                  { id: 'compact', label: t.recovery.compact, isDisabled: !connected || busy },
+                  { id: 'routines', label: t.routines.title },
+                  { id: 'export', label: t.exportConversation, isDisabled: !connected },
+                  ...(pro ? [
+                    { id: 'md', label: t.share.chatMd, isDisabled: !connected || exporting },
+                    { id: 'pdf', label: t.share.chatPdf, isDisabled: !connected || exporting },
+                    { id: 'project-md', label: t.share.projectMd, isDisabled: !connected || exporting || !project },
+                    { id: 'project-pdf', label: t.share.projectPdf, isDisabled: !connected || exporting || !project },
+                  ] : []),
+                ]}
                 onAction={(id) => {
                   if (id === 'routines') setDetails(details === 'routines' ? null : 'routines');
                   else if (id === 'export') void exportConversation(session);
                   else if (id === 'compact') void compact(session.id);
+                  else if (id === 'md' || id === 'pdf') void exportPro(session.id, id === 'pdf', false);
+                  else if (project && (id === 'project-md' || id === 'project-pdf')) void exportPro(project.id, id === 'project-pdf', true);
                 }}
               />
             </header>
             {/* Shown for work on a branch or pull request the user named, and for worktrees left by 0.25. */}
             <WorktreeBar key={session.id} session={session} />
+            {exporting && <span role="status">{t.loading}</span>}
             {error && (
               <p className={s.headerError} role="alert">
                 {error}

@@ -128,6 +128,7 @@ use std::{
 use tokio::sync::{watch, Semaphore};
 
 mod export;
+mod markdown_export;
 mod onboarding;
 
 pub struct Core {
@@ -1353,6 +1354,7 @@ pub async fn dispatch(
         "account_cli" => __ipc_account_cli(app, core, args).await,
         "usage_history" => usage_history::__ipc_usage_history(app, core, args).await,
         "search_chats" => chat_search::__ipc_search_chats(app, core, args).await,
+        "export_markdown" => markdown_export::__ipc_export_markdown(app, core, args).await,
         "export_session" => export::__ipc_export_session(app, core, args).await,
         "onboarding_state" => onboarding::__ipc_onboarding_state(app, core, args).await,
         "onboarding_agents" => onboarding::__ipc_onboarding_agents(app, core, args).await,
