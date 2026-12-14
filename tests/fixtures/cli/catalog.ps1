@@ -62,6 +62,13 @@ while ($null -ne ($line=[Console]::In.ReadLine())) {
             & "$PSScriptRoot/provider.ps1" -Provider gpt -PromptText $prompt -AppServer
         }
         if ($request.method -eq 'model/list') {
+            if (Test-Path -LiteralPath (Join-Path $env:CODEX_HOME 'astra-refresh-fixture')) {
+                Emit @{id=$request.id;result=@{data=@(
+                    @{model='gpt-6.3-astra';displayName='GPT-6.3-Astra';isDefault=$true},
+                    @{model='gpt-fixture';displayName='GPT Sol fixture';supportedReasoningEfforts=@(@{reasoningEffort='medium'})}
+                );nextCursor=$null}}
+                continue
+            }
             # The downgrade-consent scenario pins one Codex account to a catalog with no tier-two model.
             if (Test-Path -LiteralPath (Join-Path $env:CODEX_HOME 'small-catalog-fixture')) {
                 Emit @{id=$request.id;result=@{data=@(
