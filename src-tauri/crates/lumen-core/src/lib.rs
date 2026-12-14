@@ -79,6 +79,7 @@ pub async fn serve_native_account(
 ) -> Result<(), String> {
     native_mcp::serve(profile, workspace, read_only).await
 }
+mod chat_search;
 #[cfg(test)]
 mod compete_corpus;
 #[cfg(test)]
@@ -1346,6 +1347,7 @@ pub async fn dispatch(
         "auto_choices_count" => personal::__ipc_auto_choices_count(app, core, args).await,
         "reset_auto_choices" => personal::__ipc_reset_auto_choices(app, core, args).await,
         "account_cli" => __ipc_account_cli(app, core, args).await,
+        "search_chats" => chat_search::__ipc_search_chats(app, core, args).await,
         "export_session" => export::__ipc_export_session(app, core, args).await,
         "onboarding_state" => onboarding::__ipc_onboarding_state(app, core, args).await,
         "onboarding_agents" => onboarding::__ipc_onboarding_agents(app, core, args).await,

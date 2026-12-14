@@ -6,6 +6,7 @@ import type { Session, Workspace } from '../../protocol/types';
 import { useSyncClient, useSyncState } from '../../sync/react';
 import { daemonAnchor, folderName, groups, inProject, moved, sessionTitle, toneOf } from './sessions';
 import s from './Sidebar.module.css';
+import { ChatSearch } from './ChatSearch';
 
 type Dialog = { kind: 'delete' | 'move'; session: Session } | { kind: 'renameProject' | 'removeProject'; project: Workspace } | null;
 
@@ -16,6 +17,7 @@ type Dialog = { kind: 'delete' | 'move'; session: Session } | { kind: 'renamePro
 export function Sidebar({ project, selected, onSelect, onProject, hidden, onSettings, footer }: { project: Workspace | null; selected: string | null; onSelect: (id: string | null) => void; onProject: (id: string | null) => void; hidden: boolean; onSettings: () => void; footer: ReactNode }) {
   const t = useT();
   const sync = useSyncClient();
+  const pro = useSyncState((st) => st.license?.active);
   const all = useSyncState((st) => st.sessions);
   const workspaces = useSyncState((st) => st.workspaces);
   const complete = useSyncState((st) => st.sessionsComplete);
@@ -99,6 +101,7 @@ export function Sidebar({ project, selected, onSelect, onProject, hidden, onSett
         {t.newTask}
       </Button>
       <SearchField label={t.search} clearLabel={t.clearSearch} value={search} onChange={setSearch} />
+      {pro && <ChatSearch onSelect={onSelect} selected={selected} />}
       <nav className={s.sessions} aria-label={t.sessions} aria-describedby="reorder-help">
         <p id="reorder-help" className={s.hidden}>
           {t.sidebar.reorderHelp}

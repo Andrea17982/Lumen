@@ -9,6 +9,25 @@
   background: var(--surface-chrome);
   border-right: 1px solid var(--separator);
 }
+.archive {
+  max-height: 45vh;
+  overflow: auto;
+  font-size: var(--text-xs);
+  padding: var(--space-1);
+}
+.archive summary { cursor: pointer; }
+.archive :is(label, select, button) { display: block; margin-block: var(--space-1); }
+.archive :is(input, select, button) {
+  color: var(--text-primary);
+  background: var(--surface-raised);
+  border: 1px solid var(--separator);
+  border-radius: var(--radius-m);
+  padding: var(--space-1);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.archive button:hover { background: var(--surface-hover); }
 .brand {
   display: flex;
   align-items: center;
