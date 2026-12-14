@@ -451,7 +451,7 @@ if ($Provider -eq 'claude' -and $promptText.Contains('APPROVAL_FIXTURE')) {
     exit 0
 }
 if ($Provider -eq 'gpt' -and $AppServer -and $promptText.Contains('APPROVAL_FIXTURE')) {
-    Emit @{id='fixture-approval';method='item/commandExecution/requestApproval';params=@{threadId='fixture-thread';turnId='fixture-turn';itemId='approval-item';command='fixture-only: git status --short';cwd=(Get-Location).Path;reason='Show the working tree status'}}
+    Emit @{id='fixture-approval';method='item/commandExecution/requestApproval';params=@{threadId='fixture-thread';turnId='fixture-turn';itemId='approval-item';command=$(if ($promptText.Contains('SAFE_REMOTE_FIXTURE')) {'git rev-parse --show-toplevel'} else {'fixture-only: git status --short'});cwd=(Get-Location).Path;reason='Show the working tree status'}}
     $answer = [Console]::In.ReadLine() | ConvertFrom-Json
     $decision = "$($answer.result.decision)".ToUpper()
     Emit @{method='item/completed';params=@{threadId='fixture-thread';turnId='fixture-turn';item=@{id='approval-answer';type='agentMessage';text="APPROVAL_FIXTURE_$decision"}}}

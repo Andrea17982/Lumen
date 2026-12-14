@@ -337,6 +337,14 @@ export const en = {
     close: 'Back to the conversation',
     sections: { accounts: 'Accounts', general: 'General', extensions: 'Extensions', maintenance: 'Maintenance', pro: 'Pro' } as Record<string, string>,
   },
+  remote: {
+    title: 'Remote control', explain: 'Share one project for up to 24 hours. Claude Code or ChatGPT runs read-only. Only git rev-parse --show-toplevel can be approved remotely. Stopping the server removes every device.',
+    tls: 'Use a private LAN or VPN address. Enter the DNS name on the certificate, or its IP address. Use PEM files trusted by your phone. Never skip certificate warnings.',
+    ip: 'Private IPv4 address', host: 'Certificate name', port: 'Port', cert: 'Certificate file', key: 'Private key file',
+    project: 'Shared project', account: 'Read-only account', start: 'Start remote control', stop: 'Stop server', pair: 'Show QR code · 60 seconds',
+    scan: 'Scan with your phone within 60 seconds', match: 'Confirm only if the phone shows', confirm: 'Pair this device', cancel: 'Cancel pairing', revoke: 'Revoke device', log: 'Recent actions',
+    failed: 'Check the address, TLS files and pairing status. Try again.',
+  },
   pro: {
     intro: 'Lumen Pro turns on the Pro features on up to 4 PCs. Everything else in Lumen stays free.',
     states: { free: 'Free', pro: 'Pro', offline: 'Pro, offline', expired: 'Expired', revoked: 'Not active', unverifiable: 'Not verified' },
