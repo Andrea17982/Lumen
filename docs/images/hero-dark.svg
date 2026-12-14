@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="210" viewBox="0 0 880 210" role="img" aria-label="lumen: Another AI subscription hub. This one comes with style and an automatic mode.">
+  <style>
+    .stem { transform-box: fill-box; transform-origin: 50% 100%; animation: grow 900ms cubic-bezier(.2,0,0,1) both; }
+    .point { transform-box: fill-box; transform-origin: 50% 50%; animation: drop 700ms 650ms cubic-bezier(.3,1.4,.5,1) both; }
+    .glow { transform-box: fill-box; transform-origin: 50% 50%; animation: fade 600ms 900ms both, breathe 4.2s 1.5s ease-in-out infinite; }
+    .word { animation: rise 900ms 800ms cubic-bezier(.2,0,0,1) both; }
+    .tag { animation: rise 900ms 1250ms cubic-bezier(.2,0,0,1) both; }
+    .rule { stroke-dasharray: 220; animation: draw 1200ms 1500ms cubic-bezier(.2,0,0,1) both; }
+    @keyframes grow { from { transform: scaleY(0); } to { transform: scaleY(1); } }
+    @keyframes drop { from { opacity: 0; transform: translateY(-18px) scale(.4); } to { opacity: 1; transform: none; } }
+    @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+    @keyframes breathe { 0%, 100% { transform: scale(1); opacity: .55; } 50% { transform: scale(1.45); opacity: .15; } }
+    @keyframes rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+    @keyframes draw { from { stroke-dashoffset: 220; } to { stroke-dashoffset: 0; } }
+    @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+  </style>
+  <defs>
+    <radialGradient id="g"><stop offset="0" stop-color="#d4612a" stop-opacity=".9"/><stop offset="1" stop-color="#d4612a" stop-opacity="0"/></radialGradient>
+  </defs>
+  <g transform="translate(322 0)">
+    <circle class="glow" cx="40" cy="66" r="30" fill="url(#g)"/>
+    <rect class="stem" x="0" y="52" width="22" height="70" rx="11" fill="#f7f3ec"/>
+    <circle class="point" cx="40" cy="66" r="12" fill="#d4612a"/>
+    <text class="word" x="64" y="121" font-family="'Iowan Old Style', Charter, 'Sitka Text', Georgia, serif" font-size="80" fill="#f7f3ec">lumen</text>
+  </g>
+  <line class="rule" x1="330" y1="146" x2="550" y2="146" stroke="#3a342d" stroke-width="1"/>
+  <text class="tag" x="440" y="181" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', 'Helvetica Neue', sans-serif" font-size="16" fill="#a89d90">Another AI subscription hub. This one comes with style and an automatic mode.</text>
+</svg>
