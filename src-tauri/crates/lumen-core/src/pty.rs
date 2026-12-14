@@ -211,10 +211,13 @@ impl Drop for Stopper {
 /// Types `text` and presses Enter, as a user pasting a code would.
 pub(crate) async fn type_line(input: Input, text: String) -> std::io::Result<()> {
     tokio::task::spawn_blocking(move || {
-        let mut w = input
-            .lock()
-            .map_err(|_| std::io::Error::other("terminal input lock failed"))?;
-        w.write_all(text.as_bytes())?;
+        let Ok(mut w) = input.lock() else {
+            crate::claude_token::wipe(text);
+            return Err(std::io::Error::other("terminal input lock failed"));
+        };
+        let written = w.write_all(text.as_bytes());
+        crate::claude_token::wipe(text);
+        written?;
         w.flush()?;
         drop(w);
         // A separate Enter, so the screen reads the code as a paste and not as one keystroke.
