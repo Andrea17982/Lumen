@@ -47,7 +47,7 @@ Provati e lasciati fuori, con i numeri nella stessa pagina: Code Mode per Codex,
 
 ## Download
 
-Consulta la [release 0.26.0](https://github.com/Andrea17982/Lumen/releases/tag/v0.26.0) per i pacchetti disponibili e i checksum SHA-256. La distribuzione prevede Windows x64 (setup e portable), macOS universale e Linux x64 (Debian e Ubuntu). Windows può mostrare un avviso perché i pacchetti non sono firmati.
+Consulta la [release 0.27.0](https://github.com/Andrea17982/Lumen/releases/tag/v0.27.0) per i pacchetti disponibili e i checksum SHA-256. La distribuzione prevede Windows x64 (setup e portable), macOS universale e Linux x64 (Debian e Ubuntu). Windows può mostrare un avviso perché i pacchetti non sono firmati.
 
 Per compilare Lumen dai sorgenti, segui la [guida di sviluppo](docs/development.md).
 
