@@ -5,6 +5,12 @@ export const it: Catalog = {
   appName: 'Lumen',
   newTask: 'Nuovo task',
   search: 'Cerca',
+  usageLog: {
+    title: 'Uso e quota', days: 'giorni', account: 'Tutti gli account', project: 'Progetto', period: 'Periodo',
+    reported: 'Input riportato', estimated: 'Prompt stimato', missing: 'Dati assenti', quota: 'Picco di quota usata',
+    note: 'Totali giornalieri dall’ultimo conteggio di input per esecuzione o da una stima separata del prompt. La quota riguarda tutto l’account. OpenCode non offre token confrontabili.',
+    empty: 'Nessun dato nel periodo.', error: 'Impossibile caricare lo storico.',
+  },
   archive: { title: 'Cerca in tutte le chat', agent: 'Agente', from: 'Dal', to: 'Al', failed: 'Ricerca non riuscita. Controlla i filtri e riprova.', missing: 'Impossibile aprire il messaggio.' },
   today: 'Oggi',
   yesterday: 'Ieri',

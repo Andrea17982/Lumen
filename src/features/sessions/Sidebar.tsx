@@ -7,6 +7,7 @@ import { useSyncClient, useSyncState } from '../../sync/react';
 import { daemonAnchor, folderName, groups, inProject, moved, sessionTitle, toneOf } from './sessions';
 import s from './Sidebar.module.css';
 import { ChatSearch } from './ChatSearch';
+import { UsageHistory } from './UsageHistory';
 
 type Dialog = { kind: 'delete' | 'move'; session: Session } | { kind: 'renameProject' | 'removeProject'; project: Workspace } | null;
 
@@ -102,6 +103,7 @@ export function Sidebar({ project, selected, onSelect, onProject, hidden, onSett
       </Button>
       <SearchField label={t.search} clearLabel={t.clearSearch} value={search} onChange={setSearch} />
       {pro && <ChatSearch onSelect={onSelect} selected={selected} />}
+      {pro && <UsageHistory />}
       <nav className={s.sessions} aria-label={t.sessions} aria-describedby="reorder-help">
         <p id="reorder-help" className={s.hidden}>
           {t.sidebar.reorderHelp}

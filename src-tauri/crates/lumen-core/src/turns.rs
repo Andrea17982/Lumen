@@ -1697,6 +1697,7 @@ async fn stage_observed(
     if visible {
         let _ = core.store.save_message(&s.id, out);
     }
+    let mut reported = None;
     let mut measured = Measured {
         provider: Some(a.provider.clone()),
         ..Default::default()
@@ -1823,6 +1824,7 @@ async fn stage_observed(
                             .overhead
                             .get_or_insert(n.saturating_sub(prompt_tokens));
                     }
+                    reported = Some(n);
                     measured.latest = n;
                 }
                 // Only the latest measurement matters: each request replaces the last one.
@@ -1857,6 +1859,13 @@ async fn stage_observed(
         },
     )
     .await;
+    crate::usage_history::stage(
+        core,
+        a,
+        s,
+        reported,
+        if result.is_ok() { prompt_tokens } else { 0 },
+    );
     trace.finish(&result);
     trace.publish(app, &s.id, out, true);
     if let (Some(_), Err(e)) = (resume, &result) {
