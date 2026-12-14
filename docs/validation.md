@@ -28,6 +28,10 @@ Automated checks, live observations and open limits. Evidence for earlier versio
 
 ## Current release evidence
 
+- **0.27.0.** Windows checks on the feature branches passed 524 Rust tests (17 ignored), 144 Vitest tests and eight targeted Playwright tests for guided sign-in, setup and repair using offline CLI fixtures. The real WebView2 app restored a masked OpenCode sign-in and removed the field after cancellation. A separate metadata-only Codex catalog check returned GPT-6.3 Astra. No live login or payment was tested.
+
+## Previous release evidence
+
 - **0.26.0 checks.** Workspace tests (lumen-core 478 passed on Windows), Clippy, formatting, the daemon smoke test, documentation and version checks, 141 Vitest tests and 97 Playwright tests passed before the tag. The daemon-crash test failed once in the full Playwright run on a loaded machine (connection timeout) and passed alone, as in 0.25.
 - **0.26.0 live alpha test.** On an isolated data folder, Claude Code, Codex, Antigravity, OpenCode and Ollama each held three or more multi-message conversations, mostly in Auto. An Orchestra run shared four subtasks among Claude Code, Codex and Antigravity and finished all four. Its result passed the project's 25 tests. The fixes in this release come from that run and were checked again live, except the change to work in the project folder, which the daemon smoke test and the browser tests cover with fixtures. Cursor, Factory Droid and the APIs were not tested (no sign-in, installation or keys).
 - **Antigravity read-only.** A live read-only turn answered after the graph server and its prompt hint were removed; the same task failed before the change. One repetition, so the result is descriptive.
