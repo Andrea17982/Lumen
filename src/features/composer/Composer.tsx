@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from 'react';
+import { useEffect, useEffectEvent, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from 'react';
 import { Button, IconButton, ModelSelect, Select } from '../../design/components';
 import { Icon } from '../../design/icons';
 import { formatNumber } from '../../i18n/format';
@@ -143,13 +143,30 @@ ${text}` : text));
     setRoute(AUTO);
     requestAnimationFrame(() => input.current?.focus());
   }, [pick]);
+  const [reload, setReload] = useState(0);
+  const [loadingModels, setLoadingModels] = useState(false);
+  const requested = useRef(false);
+  const preserve = useEffectEvent((list: ModelInfo[]) => {
+    const selected = list.find((m) => m.id === model);
+    if (!selected) {
+      setNotice(t.composer.checkModel);
+      return false;
+    }
+    setNotice(t.composer.refreshed);
+    if (effort && !selected.efforts.includes(effort)) setEffort(selected.defaultEffort ?? '');
+    return true;
+  });
   useEffect(() => {
+    const refresh = requested.current && account?.provider === 'gpt';
+    requested.current = false;
+    setLoadingModels(!!account);
     if (!account) return setModels([]);
     let live = true;
-    sync.call<ModelInfo[]>('list_models', { id: account.id, workspace: session.workspace }).then(
+    sync.call<ModelInfo[]>('list_models', { id: account.id, workspace: session.workspace, refresh }).then(
       (list) => {
         if (!live) return;
         setModels(list);
+        if (refresh && preserve(list)) return;
         const named = list.find((m) => m.isDefault && m.id !== 'default');
         const chosen = named ?? (account.provider === 'claude' ? list.find((m) => m.id === 'sonnet') : undefined)
           ?? list.find((m) => m.id !== 'default') ?? list[0];
@@ -157,11 +174,11 @@ ${text}` : text));
         setEffort(chosen?.defaultEffort ?? '');
       },
       (e) => live && setError(String(e)),
-    );
+    ).finally(() => { if (live) setLoadingModels(false); });
     return () => {
       live = false;
     };
-  }, [sync, account, session.workspace]);
+  }, [sync, account, session.workspace, reload]);
 
   // The token estimate follows the text, after a short pause.
   useEffect(() => {
@@ -449,6 +466,12 @@ ${current}` : sent));
               {models.length > 0 && model && <ModelSelect label={t.composer.model} value={model} options={models.map((m) => ({ id: m.id, label: m.id === 'default' && account?.provider === 'claude' ? t.composer.claudeDefault(m.resolvedId) : m.description === 'OpenCode · console credit' ? `${m.name} · ${t.composer.consoleCredit}` : m.description === 'OpenCode · free' ? `${m.name} · ${t.composer.free}` : m.name }))} onChange={(id) => {
                 setModel(id);
                 setEffort(models.find((m) => m.id === id)?.defaultEffort ?? '');
+              }} />}
+              {account?.provider === 'gpt' && <IconButton icon="repeat" label={t.composer.refreshModels} isDisabled={!connected || loadingModels} onPress={() => {
+                requested.current = true;
+                setNotice(null);
+                setError(null);
+                setReload((n) => n + 1);
               }} />}
               {current && current.efforts.length > 0 && <Select compact label={t.composer.effort} value={current.efforts.includes(effort) ? effort : 'default'} options={[{ id: 'default', label: t.composer.effortDefault }, ...current.efforts.map((e) => ({ id: e, label: e }))]} onChange={(id) => setEffort(id === 'default' ? '' : id)} />}
             </>
