@@ -215,7 +215,16 @@ pub(crate) async fn submit(
     if waited && core.store.messages(&id)?.iter().any(|m| m.id == message_id) {
         return Err("This message was already accepted; reload the conversation".into());
     }
-    let workspace_changed = crate::workspace::apply(&app, &core, &id, &text)?;
+    let workspace_changed = if let Some(project) = &options.remote_project {
+        // Check again under the job reservation. A prompt must never rebind a remote chat.
+        session = crate::remote::scoped_session(&core, project, &id)?;
+        if crate::workspace::requested_folder(&text)?.is_some() {
+            return Err("Change project on the desktop".into());
+        }
+        false
+    } else {
+        crate::workspace::apply(&app, &core, &id, &text)?
+    };
     if workspace_changed {
         session = core.store.session(&id)?;
     }
@@ -704,7 +713,7 @@ pub(crate) async fn submit(
                     serde_json::to_string(&failure).unwrap(),
                 );
                 note(&app, &id, &mut output, "error", friendly(e));
-            } else {
+            } else if options.remote_project.is_none() {
                 let proposed = context::propose_global(&mut output.text);
                 if !proposed.is_empty() {
                     note(
