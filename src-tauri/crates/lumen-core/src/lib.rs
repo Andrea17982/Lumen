@@ -591,11 +591,12 @@ fn add_account(
     Ok(a)
 }
 #[crate::command]
-fn remove_account(core: crate::CoreRef<'_>, id: String) -> Result<(), String> {
+async fn remove_account(core: crate::CoreRef<'_>, id: String) -> Result<(), String> {
     if !core.jobs.lock().map_err(|_| "Jobs lock failed")?.is_empty() {
         return Err("Stop active conversations before removing accounts".into());
     }
     let a = account(&core, &id)?;
+    crate::signin::end_before_removal(&core, &id).await?;
     let dir = config_dir(&core, &a);
     if a.provider.is_api() {
         crate::api::forget_key(&a.id)?;

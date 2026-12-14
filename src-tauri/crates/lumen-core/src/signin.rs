@@ -653,6 +653,42 @@ pub fn login_cancel(core: crate::CoreRef<'_>, id: String) -> Result<(), String> 
     Ok(())
 }
 
+/// Ends this account's sign-in and waits until its CLI has stopped. Some sign-ins run inside the
+/// account folder, and Windows cannot delete a folder a running process works in.
+pub(crate) async fn end_before_removal(core: &Core, id: &str) -> Result<(), String> {
+    let cancel = {
+        let mut map = core.sign_ins.0.lock().map_err(|_| "Sign-in lock failed")?;
+        match map.get_mut(id) {
+            Some(flow) => flow.cancel.take(),
+            None => return Ok(()),
+        }
+    };
+    if let Some(cancel) = cancel {
+        // A closed receiver means the watcher already left its loop, and the CLI with it.
+        if cancel.send(()).is_ok() {
+            let deadline = std::time::Instant::now() + Duration::from_secs(15);
+            loop {
+                let mut stopped = true;
+                core.sign_ins
+                    .update(id, |f| stopped = f.state.phase == "cancelled");
+                if stopped {
+                    break;
+                }
+                if std::time::Instant::now() > deadline {
+                    return Err("The sign-in is still stopping. Try again in a moment.".into());
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        }
+    }
+    core.sign_ins
+        .0
+        .lock()
+        .map_err(|_| "Sign-in lock failed")?
+        .remove(id);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
 

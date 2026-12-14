@@ -60,6 +60,8 @@ test('an unavailable emergency pin can be replaced with Auto', async ({ page }) 
   await card.getByRole('button', { name: 'More actions' }).click();
   await page.getByRole('menuitem', { name: 'Remove' }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Remove' }).click();
+  // Removal first stops the sign-in that adding the account started.
+  await expect(card).toHaveCount(0);
 });
 
 test('a CLI account is added, checked and shows quota as not reported', async ({ page }) => {

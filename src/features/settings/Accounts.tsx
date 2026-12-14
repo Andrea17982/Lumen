@@ -234,6 +234,8 @@ function AccountCard({ account, signInNow, usage, health, contract, onError, ope
   }, [terminal, sync, account.id]);
 
   async function signIn() {
+    // Claude and Codex always sign in here: open at once, before a status check can open the models dialog.
+    if (cli?.inAppSignIn ?? ['claude', 'gpt'].includes(account.provider)) return setSigning(true);
     try {
       const info = cli ?? await sync.call<CliInfo>('account_cli', { id: account.id });
       if (info.inAppSignIn) return setSigning(true);
