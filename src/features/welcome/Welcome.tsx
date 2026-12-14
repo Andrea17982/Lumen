@@ -184,7 +184,7 @@ export function Welcome({ preferences, project, onProject, onClose }: { preferen
               </div>
               {agent.installed && agent.accounts.map(({ account, signedIn }) => (
                 <div className={s.account} key={account.id}>
-                  <span>{account.name} · <span data-ready={signedIn === true}>{accountStatus(signedIn)}</span></span>
+                  <span>{account.name} · <span data-ready={signedIn === true}>{signedIn && agent.provider === 'droid' ? t.accounts.savedProfile : accountStatus(signedIn)}</span></span>
                   {signedIn !== true && agent.provider !== 'ollama' && (
                     <Button isDisabled={busy || scanning || !connected} variant="plain" onPress={() => void connect(agent.provider, agent.inAppSignIn, account)}>{t.accounts.signIn}</Button>
                   )}

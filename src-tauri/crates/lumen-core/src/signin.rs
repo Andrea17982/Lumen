@@ -6,11 +6,11 @@
 //! keychain (`claude_token`), is overwritten in the buffers Lumen keeps (best effort), and is
 //! never logged or shown.
 //!
-//! Claude Code and Codex support this. OpenCode reads its key only from an interactive terminal,
-//! and Antigravity signs in through its own app, so they keep the terminal sign-in.
+//! OpenCode Go reads the key directly on a hidden PTY. Droid owns its interactive /login.
+//! Never forward either screen or CLI error text to the renderer.
 use crate::*;
 use std::time::Duration;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncReadExt;
 
 /// The whole sign-in, browser included, must finish within this time.
 const LIMIT: Duration = Duration::from_secs(10 * 60);
@@ -36,16 +36,10 @@ pub struct SignIn {
 struct Flow {
     state: SignIn,
     url: Option<String>,
-    input: Option<Input>,
+    input: Option<crate::pty::Input>,
     cancel: Option<tokio::sync::oneshot::Sender<()>>,
     /// When the user's code went to the CLI.
     code_at: Option<std::time::Instant>,
-}
-
-/// Where the user's code goes: the CLI's input pipe, or the terminal `claude setup-token` draws in.
-enum Input {
-    Pipe(tokio::process::ChildStdin),
-    Terminal(crate::pty::Input),
 }
 
 /// Stops the CLI and whatever it started.
@@ -80,6 +74,7 @@ enum Ended {
     TimedOut,
     /// It kept running long after the user's code: it did not take it.
     CodeIgnored,
+    LoginInputFailed,
 }
 
 /// The running sign-in command, however it was started.
@@ -92,13 +87,12 @@ struct Running {
 }
 
 /// Runs `c` with pipes, as most sign-ins need.
-fn piped(mut c: tokio::process::Command) -> Result<(Running, Input), String> {
+fn piped(mut c: tokio::process::Command) -> Result<Running, String> {
     c.stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
     let mut child = c.spawn().map_err(|e| e.to_string())?;
-    let stdin = child.stdin.take().ok_or("Missing stdin")?;
     let (tx, output) = tokio::sync::mpsc::channel::<Vec<u8>>(16);
     fn pump(
         mut r: impl tokio::io::AsyncRead + Unpin + Send + 'static,
@@ -133,15 +127,12 @@ fn piped(mut c: tokio::process::Command) -> Result<(Running, Input), String> {
             }
         }
     });
-    Ok((
-        Running {
-            output,
-            exited,
-            stop: Stop::Pipe { stop, stopped },
-            screen: false,
-        },
-        Input::Pipe(stdin),
-    ))
+    Ok(Running {
+        output,
+        exited,
+        stop: Stop::Pipe { stop, stopped },
+        screen: false,
+    })
 }
 
 #[derive(Default)]
@@ -159,20 +150,59 @@ impl SignIns {
 
 /// Whether Lumen can run this provider's sign-in without a terminal.
 pub(crate) fn supported(provider: &Provider) -> bool {
-    matches!(provider, Provider::Claude | Provider::Gpt)
+    login_args(provider).is_some()
+}
+
+fn login_args(provider: &Provider) -> Option<&'static [&'static str]> {
+    match provider {
+        Provider::Claude => Some(&["setup-token"]),
+        Provider::Gpt | Provider::Antigravity | Provider::Cursor => Some(&["login"]),
+        Provider::Opencode => Some(&["auth", "login", "opencode-go", "--method", "key"]),
+        Provider::Droid => Some(&[]),
+        _ => None,
+    }
+}
+
+fn offers_droid_login(text: &str) -> bool {
+    text.lines().any(|line| {
+        let lower = line.to_ascii_lowercase();
+        [
+            "type /login",
+            "run /login",
+            "use /login",
+            "/login to sign in",
+        ]
+        .iter()
+        .any(|s| lower.contains(s))
+    })
+}
+
+fn asks_for_secret(provider: &Provider, screen: &str) -> bool {
+    match provider {
+        Provider::Claude => screen.contains("Paste code"),
+        Provider::Opencode => {
+            let lower = screen.to_ascii_lowercase();
+            ["enter api key", "enter your api key", "paste api key"]
+                .iter()
+                .any(|prompt| lower.contains(prompt))
+        }
+        _ => false,
+    }
 }
 
 /// The first sign-in link in the CLI output, only on the provider's own sign-in hosts.
 ///
 /// While the CLI is still printing, a link at the very end may be cut in the middle of a read,
 /// so only links followed by whitespace count until `complete`.
-fn link(output: &str, complete: bool) -> Option<String> {
-    const HOSTS: [&str; 4] = [
-        "claude.com",
-        "claude.ai",
-        "anthropic.com",
-        "auth.openai.com",
-    ];
+fn provider_link(provider: &Provider, output: &str, complete: bool) -> Option<String> {
+    let hosts: &[&str] = match provider {
+        Provider::Claude => &["claude.com", "claude.ai", "anthropic.com"],
+        Provider::Gpt => &["auth.openai.com"],
+        Provider::Antigravity => &["accounts.google.com", "antigravity.google"],
+        Provider::Cursor => &["cursor.com", "cursor.sh"],
+        Provider::Droid => &["app.factory.ai", "auth.factory.ai"],
+        _ => return None,
+    };
     let finished = if complete {
         output
     } else {
@@ -191,7 +221,7 @@ fn link(output: &str, complete: bool) -> Option<String> {
             (host
                 .chars()
                 .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '-')
-                && HOSTS
+                && hosts
                     .iter()
                     .any(|h| host == *h || host.ends_with(&format!(".{h}"))))
             .then(|| url.to_string())
@@ -227,21 +257,25 @@ fn reason(output: &str) -> Option<String> {
 #[crate::command]
 pub async fn login_start(core: crate::CoreRef<'_>, id: String) -> Result<SignIn, String> {
     let a = account(&core, &id)?;
-    if !supported(&a.provider) {
-        return Err("This agent signs in from its own terminal sign-in".into());
-    }
+    let args = login_args(&a.provider).ok_or("This provider has no CLI sign-in")?;
     let mut c = providers::command(&a.provider)?;
     providers::isolate(&mut c, &a.provider, &config_dir(&core, &a));
     for key in providers::SIGN_IN_SECRETS {
         c.env_remove(key);
     }
-    match a.provider {
-        Provider::Claude => c.arg("setup-token"),
-        _ => c.arg("login"),
-    };
+    c.args(args);
+    if !matches!(a.provider, Provider::Claude | Provider::Gpt) {
+        c.current_dir(config_dir(&core, &a));
+    }
     let state = SignIn {
-        phase: "starting".into(),
-        needs_code: a.provider == Provider::Claude,
+        // Both logins open the system browser themselves, sometimes without printing a URL.
+        phase: if matches!(a.provider, Provider::Cursor | Provider::Antigravity) {
+            "browser"
+        } else {
+            "starting"
+        }
+        .into(),
+        needs_code: matches!(a.provider, Provider::Claude | Provider::Opencode),
         has_link: false,
         message: None,
     };
@@ -258,9 +292,11 @@ pub async fn login_start(core: crate::CoreRef<'_>, id: String) -> Result<SignIn,
             return Ok(open.state.clone());
         }
         // `claude setup-token` draws an interactive screen and prints nothing without a terminal.
-        let (running, input) = if a.provider == Provider::Claude {
-            let spec =
-                crate::pty::Spec::from(providers::executable(&a.provider)?, &["setup-token"], &c);
+        let (running, input) = if matches!(
+            a.provider,
+            Provider::Claude | Provider::Opencode | Provider::Droid
+        ) {
+            let spec = crate::pty::Spec::from(providers::executable(&a.provider)?, args, &c);
             let session = crate::pty::spawn(spec)?;
             (
                 Running {
@@ -269,17 +305,17 @@ pub async fn login_start(core: crate::CoreRef<'_>, id: String) -> Result<SignIn,
                     stop: Stop::Terminal(session.stopper),
                     screen: true,
                 },
-                Input::Terminal(session.input),
+                Some(session.input),
             )
         } else {
-            piped(c)?
+            (piped(c)?, None)
         };
         map.insert(
             id.clone(),
             Flow {
                 state: state.clone(),
                 url: None,
-                input: Some(input),
+                input,
                 cancel: Some(cancel),
                 code_at: None,
             },
@@ -367,8 +403,8 @@ async fn watch(
     // Reads the screen for the link and the code prompt; false once both are known, so a long
     // animated screen is not read again on every frame.
     let seen = |output: &str, complete: bool| {
-        let url = link(output, complete);
-        let prompt = output.contains("Paste code");
+        let url = provider_link(&a.provider, output, complete);
+        let prompt = asks_for_secret(&a.provider, output);
         let mut looking = true;
         core.sign_ins.update(&id, |f| {
             if f.url.is_none() && url.is_some() {
@@ -380,20 +416,41 @@ async fn watch(
             } else if prompt && f.state.phase == "browser" {
                 f.state.phase = "code".into();
             }
-            looking = f.url.is_none() || !prompt;
+            looking = !prompt && (f.url.is_none() || a.provider == Provider::Claude);
         });
         looking
     };
     let mut looking = true;
     let mut streams = true;
+    let started = std::time::Instant::now();
+    let mut droid_login = false;
+    let mut droid_confirmed = false;
     let ended = loop {
         tokio::select! {
             chunk = rx.recv(), if streams => match chunk {
                 Some(bytes) => {
                     printed.push(&bytes);
+                    if a.provider == Provider::Droid && !droid_confirmed {
+                        let text = printed.text();
+                        droid_confirmed = ["Logged in successfully", "Successfully logged in", "Signed in successfully", "Login successful"].iter().any(|s| text.contains(s));
+                        crate::claude_token::wipe(text);
+                    }
                     if looking {
                         let text = printed.text();
                         looking = seen(&text, false);
+                        if a.provider == Provider::Droid && looking && !droid_login && offers_droid_login(&text) {
+                            // Only the fixed official slash command, never free text, goes to Droid.
+                            let mut terminal = None;
+                            core.sign_ins.update(&id, |f| terminal = f.input.take());
+                            if let Some(input) = terminal {
+                                droid_login = true;
+                                if crate::pty::type_line(input, "/login".into()).await.is_err() {
+                                    crate::claude_token::wipe(text);
+                                    stop.stop().await;
+                                    break Ended::LoginInputFailed;
+                                }
+                            }
+                        }
                         crate::claude_token::wipe(text);
                     }
                 }
@@ -431,6 +488,18 @@ async fn watch(
                 break Ended::TimedOut;
             }
             _ = tick.tick() => {
+                if droid_confirmed && crate::droid::signed_in() {
+                    stop.stop().await;
+                    break Ended::Exited(true);
+                }
+                if matches!(a.provider, Provider::Droid | Provider::Opencode) && started.elapsed() > Duration::from_secs(60) {
+                    let mut stalled = false;
+                    core.sign_ins.update(&id, |f| stalled = f.state.phase == "starting");
+                    if stalled {
+                        stop.stop().await;
+                        break Ended::TimedOut;
+                    }
+                }
                 let mut ignored = false;
                 core.sign_ins.update(&id, |f| {
                     ignored = f.code_at.is_some_and(|t| t.elapsed() > CODE_WAIT);
@@ -448,7 +517,11 @@ async fn watch(
         f.cancel = None;
     });
     let mut output = printed.text();
-    if printed.holds_token() {
+    let private = !matches!(a.provider, Provider::Claude | Provider::Gpt);
+    if private {
+        crate::claude_token::wipe(std::mem::take(&mut output));
+    }
+    if private || printed.holds_token() {
         printed.wipe();
     }
     // Claude Code printed its one-year token: into the keychain, out of everything Lumen keeps.
@@ -486,7 +559,8 @@ async fn watch(
     // abandoned earlier may still hold the account: wait for it instead of reporting a failure.
     crate::login_check::settle(&a.id).await;
     let checked = crate::signed_in(&core, &a).await;
-    let signed_in = checked.as_ref().is_ok_and(|&ok| ok);
+    let signed_in =
+        checked.as_ref().is_ok_and(|&ok| ok) && (!private || ended == Ended::Exited(true));
     core.catalogs.lock().map(|mut c| c.remove(&id)).ok();
     core.logins.forget(&id);
     core.sign_ins.update(&id, |f| {
@@ -498,6 +572,7 @@ async fn watch(
         } else {
             f.state.phase = "failed".into();
             f.state.message = match ended {
+                Ended::LoginInputFailed => Some("droid-input".into()),
                 Ended::TimedOut => Some("The sign-in did not finish in time.".into()),
                 Ended::CodeIgnored => Some(reason(&output).unwrap_or_else(|| {
                     "The sign-in did not accept the code. Try again with a new one.".into()
@@ -511,6 +586,9 @@ async fn watch(
                     "Lumen could not read how the sign-in ended. Press Check on the account."
                         .into(),
                 ),
+                Ended::Exited(false) if a.provider == Provider::Opencode => Some("go-login".into()),
+                Ended::Exited(_) if a.provider == Provider::Droid => Some("droid-login".into()),
+                Ended::Exited(_) if private => Some("cli-login".into()),
                 Ended::Exited(_) => reason(&output),
             };
         }
@@ -535,33 +613,25 @@ pub fn open_login_url(core: crate::CoreRef<'_>, id: String) -> Result<String, St
 
 #[crate::command]
 pub async fn login_code(core: crate::CoreRef<'_>, id: String, code: String) -> Result<(), String> {
-    let code = valid_code(&code)?.to_string();
+    let trimmed = valid_code(&code).map(str::to_owned);
+    crate::claude_token::wipe(code);
+    let code = trimmed?;
     let input = {
         let mut map = core.sign_ins.0.lock().map_err(|_| "Sign-in lock failed")?;
         // A terminal screen takes keys as commands until its prompt is shown: only then.
         let flow = map
             .get_mut(&id)
-            .filter(|f| {
-                f.state.phase == "code"
-                    || (f.state.phase == "browser" && matches!(f.input, Some(Input::Pipe(_))))
-            })
+            .filter(|f| f.state.needs_code && f.state.phase == "code")
+            .ok_or("This sign-in is no longer waiting for a code")?;
+        let input = flow
+            .input
+            .take()
             .ok_or("This sign-in is no longer waiting for a code")?;
         flow.state.phase = "checking".into();
         flow.code_at = Some(std::time::Instant::now());
-        flow.input.take()
+        input
     };
-    let written = match input.ok_or("This sign-in is no longer waiting for a code")? {
-        Input::Pipe(mut stdin) => {
-            async {
-                stdin.write_all(code.as_bytes()).await?;
-                stdin.write_all(b"\n").await?;
-                stdin.flush().await
-            }
-            .await
-        }
-        Input::Terminal(input) => crate::pty::type_line(input, code).await,
-    };
-    written.map_err(|_| {
+    crate::pty::type_line(input, code).await.map_err(|_| {
         // Nothing more can reach the CLI: end this sign-in, so Try again starts a new one.
         if let Ok(mut map) = core.sign_ins.0.lock() {
             if let Some(cancel) = map.get_mut(&id).and_then(|f| f.cancel.take()) {
@@ -580,6 +650,42 @@ pub fn login_cancel(core: crate::CoreRef<'_>, id: String) -> Result<(), String> 
     } else {
         map.remove(&id);
     }
+    Ok(())
+}
+
+/// Ends this account's sign-in and waits until its CLI has stopped. Some sign-ins run inside the
+/// account folder, and Windows cannot delete a folder a running process works in.
+pub(crate) async fn end_before_removal(core: &Core, id: &str) -> Result<(), String> {
+    let cancel = {
+        let mut map = core.sign_ins.0.lock().map_err(|_| "Sign-in lock failed")?;
+        match map.get_mut(id) {
+            Some(flow) => flow.cancel.take(),
+            None => return Ok(()),
+        }
+    };
+    if let Some(cancel) = cancel {
+        // A closed receiver means the watcher already left its loop, and the CLI with it.
+        if cancel.send(()).is_ok() {
+            let deadline = std::time::Instant::now() + Duration::from_secs(15);
+            loop {
+                let mut stopped = true;
+                core.sign_ins
+                    .update(id, |f| stopped = f.state.phase == "cancelled");
+                if stopped {
+                    break;
+                }
+                if std::time::Instant::now() > deadline {
+                    return Err("The sign-in is still stopping. Try again in a moment.".into());
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        }
+    }
+    core.sign_ins
+        .0
+        .lock()
+        .map_err(|_| "Sign-in lock failed")?
+        .remove(id);
     Ok(())
 }
 
@@ -626,13 +732,40 @@ Store this token securely.
 
     #[test]
     fn finds_only_the_providers_sign_in_link() {
+        let link = |text: &str, complete| provider_link(&Provider::Claude, text, complete);
+        assert!(provider_link(&Provider::Cursor, "https://cursor.com/login ", true).is_some());
+        assert!(provider_link(
+            &Provider::Cursor,
+            "https://cursor.com.evil.example/login ",
+            true
+        )
+        .is_none());
+        assert!(provider_link(&Provider::Droid, "https://app.factory.ai/login ", true).is_some());
+        assert!(provider_link(
+            &Provider::Antigravity,
+            "https://accounts.google.com/login ",
+            true
+        )
+        .is_some());
+        assert!(provider_link(
+            &Provider::Opencode,
+            "https://accounts.google.com/login ",
+            true
+        )
+        .is_none());
+        assert!(asks_for_secret(&Provider::Opencode, "Enter API key"));
+        assert!(!asks_for_secret(&Provider::Droid, "Paste code"));
+        assert!(!supported(&Provider::Ollama));
+        assert!(offers_droid_login("Run /login to sign in"));
+        assert!(!offers_droid_login("https://example.invalid/login"));
+        assert!(!asks_for_secret(&Provider::Opencode, "Press Enter key"));
         let claude = "Opening browser to sign in…\nIf the browser didn't open, visit: https://claude.com/cai/oauth/authorize?code=true&state=x\nPaste code here if prompted > ";
         assert_eq!(
             link(claude, false).as_deref(),
             Some("https://claude.com/cai/oauth/authorize?code=true&state=x")
         );
         let codex = "Starting local login server on http://localhost:1455.\n\nhttps://auth.openai.com/oauth/authorize?response_type=code&state=y\n";
-        assert!(link(codex, false)
+        assert!(provider_link(&Provider::Gpt, codex, false)
             .unwrap()
             .starts_with("https://auth.openai.com/"));
         // A read that ends inside the link waits for the rest of it.
@@ -737,7 +870,9 @@ printf 'Store this token securely. You will not be able to see it again.\n\033[?
             while let Some(chunk) = session.output.recv().await {
                 printed.push(&chunk);
                 let screen = printed.text();
-                url = url.take().or_else(|| link(&screen, false));
+                url = url
+                    .take()
+                    .or_else(|| provider_link(&Provider::Claude, &screen, false));
                 if !typed && url.is_some() && screen.contains("Paste code") {
                     typed = true;
                     crate::pty::type_line(session.input.clone(), code.into())
@@ -811,7 +946,7 @@ printf 'Store this token securely. You will not be able to see it again.\n\033[?
                     message: None,
                 },
                 url: None,
-                input: Some(Input::Terminal(session.input)),
+                input: Some(session.input),
                 cancel: Some(cancel),
                 code_at: None,
             },

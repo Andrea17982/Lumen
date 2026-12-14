@@ -234,8 +234,11 @@ function AccountCard({ account, signInNow, usage, health, contract, onError, ope
   }, [terminal, sync, account.id]);
 
   async function signIn() {
+    // Claude and Codex always sign in here: open at once, before a status check can open the models dialog.
     if (cli?.inAppSignIn ?? ['claude', 'gpt'].includes(account.provider)) return setSigning(true);
     try {
+      const info = cli ?? await sync.call<CliInfo>('account_cli', { id: account.id });
+      if (info.inAppSignIn) return setSigning(true);
       await sync.call('login_account', { id: account.id });
       setTerminal(true);
     } catch (e) {
@@ -264,7 +267,7 @@ function AccountCard({ account, signInNow, usage, health, contract, onError, ope
         ) : status === 'unknown' ? (
           <Badge>{t.accounts.unverified}</Badge>
         ) : status ? (
-          <Badge tone="success">{t.accounts.connected}</Badge>
+          <Badge tone="success">{account.provider === 'droid' ? t.accounts.savedProfile : t.accounts.connected}</Badge>
         ) : (
           <Badge tone="warning">{t.accounts.notConnected}</Badge>
         )}
@@ -488,13 +491,20 @@ export function SignInFlow({ account, onFinished, onClose }: { account: Account;
       clearTimeout(timer);
     };
   }, [active, sync, account.id]);
+  const go = account.provider === 'opencode';
   const phase = state?.phase ?? 'starting';
+  useEffect(() => { if (phase !== 'code' || error) setCode(''); }, [phase, error]);
+  const reason = state?.message;
+  const detail = reason === 'go-login' ? t.accounts.goLoginFailed
+    : reason === 'droid-input' ? t.accounts.droidInputFailed
+    : reason === 'droid-login' ? t.accounts.droidLoginFailed
+    : reason === 'cli-login' ? t.accounts.cliLoginFailed : reason;
   const text =
     phase === 'browser' ? t.accounts.finishInBrowser
-    : phase === 'code' ? t.accounts.pasteCode
+    : phase === 'code' ? (go ? t.accounts.goKeyHelp : t.accounts.pasteCode)
     : phase === 'checking' ? t.accounts.verifying
     : phase === 'done' ? t.accounts.signedIn
-    : phase === 'failed' ? t.accounts.signInFailed(state?.message ?? null)
+    : phase === 'failed' ? t.accounts.signInFailed(detail ?? null)
     : phase === 'cancelled' ? t.accounts.signInCancelled
     : t.accounts.signingIn;
   return (
@@ -518,7 +528,11 @@ export function SignInFlow({ account, onFinished, onClose }: { account: Account;
             );
           }}
         >
-          <TextField label={t.accounts.code} autoComplete="off" value={code} onChange={setCode} />
+          <TextField
+            type={go ? 'password' : 'text'}
+            label={go ? t.accounts.goKey : t.accounts.code}
+            autoComplete="off" value={code} onChange={setCode}
+          />
           <Button variant="primary" type="submit" isDisabled={!code.trim()}>
             {t.accounts.continue}
           </Button>

@@ -79,6 +79,7 @@ try {
   checks.push('after a service crash the shell restarts it, and the window shows the partial reply once and the turn interrupted');
   await app.close();
   app = undefined;
+  const go = await client.call('add_account', { name: 'Guided fixture', provider: 'opencode' });
   app = await launchApp(data);
   browser = app.browser;
   await browser.until(status, (s) => s === 'Connected' || s === 'Connesso', 'connection after reopening');
@@ -128,10 +129,17 @@ try {
   `);
   const result = await browser.until('return window.__probe', (v) => !!v, 'panel probe', 15_000);
   await sleep(1000);
-  const [renamed] = await client.call('list_accounts');
+  const renamed = (await client.call('list_accounts')).find(a => a.id === account.id);
   assert.notEqual(renamed.name, 'PANEL_REACHED_IPC', JSON.stringify(result));
   assert.notEqual(result.invoke, 'ALLOWED', JSON.stringify(result));
   checks.push(`a sandboxed plugin panel cannot call the shell (${JSON.stringify(result)})`);
+  await client.call('login_start', { id: go.id });
+  try {
+    await browser.click('button[aria-label="Settings"],button[aria-label="Impostazioni"]');
+    await browser.until("return document.querySelector('section[aria-labelledby=settings-title] input[type=password]')?.autocomplete", value => value === 'off', 'masked OpenCode sign-in', 30000);
+  } finally { await client.call('login_cancel', { id: go.id }); }
+  await browser.until("return document.querySelector('section[aria-labelledby=settings-title] input[type=password]') === null", Boolean, 'cancelled login');
+  checks.push('the desktop resumes a masked OpenCode sign-in and clears the field on cancellation');
   console.log(JSON.stringify({ passed: true, checks }, null, 2));
 } finally {
   await app?.close();
