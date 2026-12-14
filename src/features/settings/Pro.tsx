@@ -5,6 +5,7 @@ import { useLocale, useT } from '../../i18n';
 import { useSyncClient, useSyncState } from '../../sync/react';
 import { proView } from './proView';
 import s from './Settings.module.css';
+import { Remote } from './Remote';
 
 type Busy = 'activate' | 'check' | 'deactivate' | null;
 
@@ -111,6 +112,7 @@ export function Pro() {
         )}
         </div>
       </div>
+      {license.active && <Remote />}
       <ConfirmDialog
         isOpen={dialog !== null}
         onOpenChange={(open) => !open && setDialog(null)}

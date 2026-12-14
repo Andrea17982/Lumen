@@ -337,6 +337,14 @@ export const it: Catalog = {
     close: 'Torna alla conversazione',
     sections: { accounts: 'Account', general: 'Generali', extensions: 'Estensioni', maintenance: 'Manutenzione', pro: 'Pro' } as Record<string, string>,
   },
+  remote: {
+    title: 'Controllo remoto', explain: 'Condividi un progetto per 24 ore al massimo. Claude Code o ChatGPT lavora in sola lettura. Da remoto puoi approvare solo git rev-parse --show-toplevel. Fermando il server rimuovi tutti i dispositivi.',
+    tls: 'Usa un indirizzo privato LAN o VPN. Indica il nome DNS o l’indirizzo IP del certificato. Usa file PEM attendibili per il telefono. Non ignorare gli avvisi sul certificato.',
+    ip: 'Indirizzo IPv4 privato', host: 'Nome del certificato', port: 'Porta', cert: 'File certificato', key: 'File chiave privata',
+    project: 'Progetto condiviso', account: 'Account in sola lettura', start: 'Avvia controllo remoto', stop: 'Ferma server', pair: 'Mostra codice QR · 60 secondi',
+    scan: 'Scansiona con il telefono entro 60 secondi', match: 'Conferma solo se sul telefono leggi', confirm: 'Associa dispositivo', cancel: 'Annulla abbinamento', revoke: 'Revoca dispositivo', log: 'Azioni recenti',
+    failed: 'Controlla indirizzo, file TLS e stato dell’abbinamento. Riprova.',
+  },
   pro: {
     intro: 'Lumen Pro attiva le funzioni Pro su un massimo di 4 PC. Tutto il resto di Lumen resta gratuito.',
     states: { free: 'Gratuito', pro: 'Pro', offline: 'Pro, offline', expired: 'Scaduta', revoked: 'Non attiva', unverifiable: 'Non verificata' },

@@ -33,7 +33,9 @@ pub(super) async fn serve(listener: TcpListener, tls: TlsAcceptor, state: Arc<St
             _=tick.tick()=>{
                 let Some(service)=state.service.upgrade() else{break};
                 if !active(&service.core){
-                    let _=audit(&service.core,"desktop","stop","","inactive");
+                    if audit(&service.core,"desktop","stop","","inactive").is_err() {
+                        eprintln!("Could not journal automatic remote shutdown");
+                    }
                     break
                 }
             },
@@ -208,6 +210,20 @@ async fn handle(
     result.map(json_reply).map_err(|_| S::CONFLICT)
 }
 
-fn asset(_path: &str) -> Option<Reply> {
-    None
+fn asset(path: &str) -> Option<Reply> {
+    let (mime, data) = match path {
+        "/" => ("text/html; charset=utf-8", include_str!("pwa/index.html")),
+        "/remote.js" => (
+            "text/javascript; charset=utf-8",
+            include_str!("pwa/remote.js"),
+        ),
+        "/remote.css" => ("text/css", include_str!("pwa/remote.css")),
+        "/manifest.webmanifest" => (
+            "application/manifest+json",
+            include_str!("pwa/manifest.webmanifest"),
+        ),
+        "/icon.svg" => ("image/svg+xml", include_str!("pwa/icon.svg")),
+        _ => return None,
+    };
+    Some(reply(StatusCode::OK, mime, data))
 }

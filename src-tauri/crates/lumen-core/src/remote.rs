@@ -78,6 +78,8 @@ fn safe(r: &lumen_gatekeeper::ApprovalRequest, folder: &str) -> bool {
         && r.kind == lumen_gatekeeper::RequestKind::Command
         && r.scope.provider == lumen_gatekeeper::Provider::Codex
         && r.cwd == folder
+        // No diff, pager, worktree filters or fsmonitor on the remote approval path.
+        && r.command.as_deref() == Some("git rev-parse --show-toplevel")
         && r.command
             .as_deref()
             .is_some_and(|c| lumen_gatekeeper::WHITELIST_COMMANDS.contains(&c))
@@ -151,7 +153,11 @@ pub async fn execute(
             let session = crate::create_session(CoreRef(core), w.folder)?;
             return Ok(json!({"id":session.id}));
         }
-        _ => {}
+        Operation::Read { .. }
+        | Operation::Stop { .. }
+        | Operation::Decide { .. }
+        | Operation::Send { .. }
+        | Operation::Resume { .. } => {}
     }
     let chat = op.label().1.to_owned();
     let session = scoped_session(core, workspace, &chat)?;
@@ -194,28 +200,9 @@ pub async fn execute(
                 },
             )?;
         }
-        Operation::List {} | Operation::New {} => unreachable!(),
-        action => {
-            let (text, resume) = match action {
-                Operation::Send { text, .. } => (text, false),
-                Operation::Resume { last, .. } => {
-                    if session.status != "interrupted"
-                        || !core.store.messages(&chat)?.last().is_some_and(|m| {
-                            m.id == last
-                                && m.role == "assistant"
-                                && crate::turns::native_of(m).is_some_and(|n| {
-                                    n.account == account
-                                        && n.workspace == w.folder
-                                        && !n.session.is_empty()
-                                })
-                        })
-                    {
-                        return Err("Not resumable".into());
-                    }
-                    ("Continue the interrupted reply from the last recorded state. Do not repeat completed actions.".into(),true)
-                }
-                _ => unreachable!(),
-            };
+        Operation::List {} | Operation::New {} => return Err("Invalid chat operation".into()),
+        action @ (Operation::Send { .. } | Operation::Resume { .. }) => {
+            let (text, resume) = remote_prompt(core, &session, &w, account, action)?;
             let a = crate::account(core, account)?;
             let options = RunOptions {
                 mode: a.provider.id(),
@@ -229,6 +216,33 @@ pub async fn execute(
         }
     }
     Ok(json!({"ok":true}))
+}
+
+fn remote_prompt(
+    core: &Core,
+    session: &Session,
+    w: &Workspace,
+    account: &str,
+    action: Operation,
+) -> Result<(String, bool), String> {
+    match action {
+        Operation::Send { text, .. } => Ok((text, false)),
+        Operation::Resume { chat, last } => {
+            if session.status != "interrupted"
+                || !core.store.messages(&chat)?.last().is_some_and(|m| {
+                    m.id == last
+                        && m.role == "assistant"
+                        && crate::turns::native_of(m).is_some_and(|n| {
+                            n.account == account && n.workspace == w.folder && !n.session.is_empty()
+                        })
+                })
+            {
+                return Err("Not resumable".into());
+            }
+            Ok(("Continue the interrupted reply from the last recorded state. Do not repeat completed actions.".into(),true))
+        }
+        _ => Err("Invalid prompt operation".into()),
+    }
 }
 
 #[cfg(test)]
