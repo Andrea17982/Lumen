@@ -638,10 +638,18 @@ setInterval(()=>{},1000);}});"#;
         };
         let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let sink = seen.clone();
-        let mut emit = |a: Activity| sink.lock().unwrap().push(a);
+        let started = std::sync::Arc::new(tokio::sync::Notify::new());
+        let started_emit = started.clone();
+        let mut emit = |a: Activity| {
+            if a.kind == "tool-start" {
+                started_emit.notify_one();
+            }
+            sink.lock().unwrap().push(a);
+        };
         let (tx, mut rx) = watch::channel(false);
         let cancel = tokio::spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+            let _ =
+                tokio::time::timeout(std::time::Duration::from_secs(5), started.notified()).await;
             let _ = tx.send(true);
         });
         let mut text = String::new();
