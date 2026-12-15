@@ -71,8 +71,15 @@ input:focus-visible,
 textarea:focus-visible {
   box-shadow: none;
 }
+/* Headings and regions that only code focuses (for screen readers) are not controls. */
+[tabindex='-1']:focus-visible {
+  box-shadow: none;
+}
 @media (forced-colors: active) {
   :focus-visible {
     outline: 2px solid Highlight;
+  }
+  [tabindex='-1']:focus-visible {
+    outline: none;
   }
 }
