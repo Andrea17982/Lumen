@@ -54,6 +54,16 @@ Stage A uses 2 repetitions (1 for Claude), one effort, and is descriptive. Stage
 - `V`: Lumen with `verifyChanges=true` (WP9 measurement).
 - `L1`: `L0` with `leanReplies=true` (the lean rules). Opt-in: it runs only when named with `--arm L1` or `--arms L0,L1`, so resuming an older campaign never spends quota on it. Each Lumen row also records `answer_chars`, the length of every assistant reply in the session, the one size measure all providers expose; it is empty when a turn timed out or failed.
 
+Opt-in arms added for the quality and Auto measurements (December 2026), each named with `--arm` or `--arms`:
+
+- `AUTO`, `AUTOQ`: Auto at Balanced or Best quality instead of a fixed provider. The copied data dir keeps only the cell's account and its partner (OpenCode with Antigravity), every other account is deleted from the copy, and `confirmAuto` is off, as if the user always pressed Use. The row's `routing` records the verdict, the plan, the models and the providers Auto used.
+- `CMON`: Code Mode on (`codeMode: "on"`).
+- `RTK`: also for Antigravity, through the project plugin `rtk init --agent antigravity` writes.
+- `NV`: memory tasks with facts that carry a validity window (replaced facts left out, file-backed facts marked when the file changed later).
+- `I1`, `I2`: OpenCode plugins from the private tools folder (large tool results kept out of the context; the user's requests carried across a compaction).
+
+Native arms resume the same session for multi-turn tasks (`opencode run --session`, `agy --conversation`), so a task with `turns` no longer needs `lumenOnly`. The Antigravity native arm passes the effort as the model variant `agy models` lists (`gemini-4-hydrogen-xhigh`), as Lumen does.
+
 ## Ceiling analysis
 
 `node tests/manual/bench/ceiling.mjs --provider all` copies native transcripts and the OpenCode SQLite store into a temporary directory under the OS temp root, aggregates sizes by origin, prints no content, and deletes the copies. It uses Node 24's `node:sqlite` for OpenCode.

@@ -10,7 +10,7 @@ import path from 'node:path';
 import { pathExists, runCommand } from './exec.mjs';
 
 /** Arms that run Lumen (L0) plus one external tool. */
-export const FEATURE_ARMS = ['RTK', 'CM', 'GR'];
+export const FEATURE_ARMS = ['RTK', 'CM', 'GR', 'NV', 'I1', 'I2'];
 
 export function benchTools() {
   return process.env.LUMEN_BENCH_TOOLS ?? path.join(process.env.LOCALAPPDATA ?? os.homedir(), 'lumen-bench', 'tools');
@@ -75,10 +75,21 @@ async function rtk({ provider, worktree, artifacts }) {
     if (!(await pathExists(plugin))) throw new Error(`RTK's OpenCode plugin is missing: ${plugin}`);
     await mkdir(path.join(worktree, '.opencode', 'plugins'), { recursive: true });
     await copyFile(plugin, path.join(worktree, '.opencode', 'plugins', 'rtk.ts'));
+  } else if (provider === 'antigravity') {
+    // `rtk init --agent antigravity` writes a project plugin (.agents/plugins/rtk: a PreToolUse
+    // hook on run_command and a rules file) and nothing outside the worktree (checked 15/12/2026).
+    const r = await runCommand(path.join(bin, process.platform === 'win32' ? 'rtk.exe' : 'rtk'), ['init', '--agent', 'antigravity'], {
+      cwd: worktree,
+      env: { ...process.env, RTK_TELEMETRY_DISABLED: '1' },
+      timeoutMs: 60_000,
+    });
+    if (r.code !== 0 || !(await pathExists(path.join(worktree, '.agents', 'plugins', 'rtk', 'hooks.json')))) {
+      throw new Error(`rtk init --agent antigravity failed: ${(r.stderr || r.stdout).slice(-1000)}`);
+    }
   } else {
     throw new Error(`RTK arm is not defined for ${provider}`);
   }
-  await exclude(worktree, ['.claude/settings.local.json', '.codex/', '.opencode/', 'rtk/', '.rtk/']);
+  await exclude(worktree, ['.claude/settings.local.json', '.codex/', '.opencode/', '.agents/', 'rtk/', '.rtk/']);
   return {
     cleanup,
     env: {
@@ -222,10 +233,55 @@ async function graphiti({ task, worktree, artifacts }) {
   return { env: {}, sharedMemory: null };
 }
 
+// Macrotask 5, native facts with a validity window (instead of Graphiti): the memory writer
+// records that a fact replaces an older one (`replaces`, the index of the older fact in the same
+// list), so the prompt carries only facts still valid; and a fact naming a project file whose
+// file changed after the fact's date is shown with its validity end. No LLM, no extra service.
+async function seedValidMemory({ task, worktree }) {
+  const memory = task.memory;
+  await seedFiles(worktree, memory);
+  const current = (facts) => {
+    const replaced = new Set(facts.map((f) => f.replaces).filter((i) => Number.isInteger(i)));
+    return facts.filter((_, i) => !replaced.has(i));
+  };
+  const fileTime = memory.fileTime ? Date.parse(memory.fileTime) : null;
+  const line = (f) => {
+    const file = f.fact.match(/`([^`]+\.[a-z0-9]+)`/i)?.[1];
+    if (file && fileTime && fileTime > Date.parse(f.date) && (memory.files ?? {})[file] !== undefined) {
+      return `- ${f.fact} _(${f.date}, valid until ${memory.fileTime.slice(0, 10)}: ${file} changed since, read it)_`;
+    }
+    return `- ${f.fact} _(${f.date})_`;
+  };
+  const notes = [...current(memory.notes ?? []).map(line), ...distractors('Museum rotation', memory.padNotes ?? 0, 701)];
+  const preferences = [...current(memory.preferences ?? []).map(line), ...distractors('Printmaking collection', memory.padPreferences ?? 0, 1301)];
+  const header = `# Project instructions\n\n${memory.instructions ?? ''}\nLumen keeps only facts that are still valid; replaced facts are in its history.\n`;
+  await writeFile(path.join(worktree, 'LUMEN.md'), `${header}\n## Lumen memory\n${notes.join('\n')}\n`, 'utf8');
+  return { env: {}, sharedMemory: `# Lumen global memory\n${preferences.join('\n')}\n` };
+}
+
+// Macrotask 5, context-mode's two ideas as native OpenCode plugins (bench prototypes in
+// notes/bench-tools/m5): I1 keeps large tool results out of the context, I2 hands the user's
+// requests and the changed files to the compaction summary.
+async function openCodePlugin({ provider, worktree, file }) {
+  if (provider !== 'opencode') throw new Error(`${file} is an OpenCode plugin; no ${provider} equivalent is verified`);
+  const source = path.resolve('notes', 'bench-tools', 'm5', file);
+  if (!(await pathExists(source))) throw new Error(`Missing bench plugin ${source}`);
+  await mkdir(path.join(worktree, '.opencode', 'plugins'), { recursive: true });
+  await copyFile(source, path.join(worktree, '.opencode', 'plugins', file));
+  await exclude(worktree, ['.opencode/', '.lumen-bench/']);
+  return { env: {} };
+}
+
 /** Wires the arm's tool into the worktree; returns the environment the daemon needs. */
 export async function applyFeature({ arm, task, provider, worktree, artifacts }) {
   if (arm === 'GR') return graphiti({ task, worktree, artifacts });
+  if (arm === 'NV') {
+    if (!task.memory) throw new Error(`NV arm needs a memory task; ${task.id} has none`);
+    return seedValidMemory({ task, worktree });
+  }
   const memory = task.memory ? await seedLumenMemory({ task, worktree }) : { env: {}, sharedMemory: null };
+  if (arm === 'I1') return { ...memory, ...(await openCodePlugin({ provider, worktree, file: 'lumen-bigread.ts' })) };
+  if (arm === 'I2') return { ...memory, ...(await openCodePlugin({ provider, worktree, file: 'lumen-compact.ts' })) };
   if (arm === 'RTK') return { ...memory, ...(await rtk({ provider, worktree, artifacts })) };
   if (arm === 'CM') return { ...memory, ...(await contextMode({ provider, worktree, artifacts })) };
   return memory;

@@ -104,7 +104,7 @@ function help() {
   --stage a|b         screening (a) or confirmation (b)
   --provider <id>     claude | opencode | antigravity | codex | ollama
   --task <id>         one task id
-  --arm <id>          N | L0 | L0-G | L1 | RTK | CM | GR (Round 4 arms are opt-in)
+  --arm <id>          N | L0 | L0-G | L1 | RTK | CM | GR | NV | I1 | I2 | AUTO | AUTOQ | CMON (all but N/L0/L0-G/V opt-in)
   --rep <n>           one repetition
   --reps <n>          override the stage's repetition count
   --limit <n>         stop after n cells
@@ -153,7 +153,10 @@ function effortsFor(stage, provider) {
 }
 
 // Opt-in arms: never added to a campaign unless named with --arm or --arms.
-const OPT_IN_ARMS = ['L1', ...FEATURE_ARMS];
+// AUTO/AUTOQ: Auto at Balanced/Best quality over the linked OpenCode and Antigravity accounts;
+// CMON: Code Mode on (macrotask 5, 15/12/2026).
+const OPT_IN_ARMS = ['L1', ...FEATURE_ARMS, 'AUTO', 'AUTOQ', 'CMON'];
+const AUTO_ARMS = { AUTO: 'default', AUTOQ: 'quality' };
 
 function buildCells({ state, repos, tasks, stage, provider, taskId, taskIds, arm, arms, rep, reps, retryFailed }) {
   const categories = stage === 'b' ? STAGE_B : STAGE_A;
@@ -391,7 +394,11 @@ async function runLumenArm(cell, { worktree, env, sharedMemory }) {
     task: cell.taskDefinition,
     worktree,
     provider: cell.provider,
-    partner: cell.taskDefinition.autoReview
+    partner: AUTO_ARMS[cell.arm]
+      ? cell.provider === 'opencode'
+        ? 'antigravity'
+        : 'opencode'
+      : cell.taskDefinition.autoReview
       ? cell.provider === 'codex'
         ? 'claude'
         : 'codex'
@@ -402,7 +409,11 @@ async function runLumenArm(cell, { worktree, env, sharedMemory }) {
     repoContext: cell.arm !== 'L0-G',
     verifyChanges: cell.arm === 'V' || cell.taskDefinition.settings?.verifyChanges === true,
     leanReplies: cell.arm === 'L1',
-    settings: cell.taskDefinition.settings ?? {},
+    settings: { ...(cell.taskDefinition.settings ?? {}), ...(cell.arm === 'CMON' ? { codeMode: 'on' } : {}),
+      // Auto arms keep Auto's own choice, as if the user always pressed Use on its card.
+      ...(AUTO_ARMS[cell.arm] ? { confirmAuto: false } : {}),
+    },
+    auto: AUTO_ARMS[cell.arm] ? { policy: AUTO_ARMS[cell.arm] } : null,
     env,
     sharedMemory,
     logDir: cell.artifacts,
@@ -577,6 +588,7 @@ async function main() {
         quota_before: result.quota?.before ?? null,
         quota_after: result.quota?.after ?? null,
         daemon_build: result.daemonBuild ?? null,
+        routing: result.routing ?? null,
         graph_calls: (result.toolNames ?? []).filter((n) => /lumen_graph|mcp__lumen_graph/.test(n)).length,
         feature: await featureReport({ arm: cell.arm, artifacts: cell.artifacts }).catch((error) => ({ error: String(error) })),
         errors: result.errors ?? [],

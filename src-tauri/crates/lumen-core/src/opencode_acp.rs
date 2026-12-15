@@ -155,6 +155,52 @@ struct Client {
     input: tokio::process::ChildStdin,
     output: BufReader<tokio::process::ChildStdout>,
     next: u64,
+    /// Tool calls of the turn not yet shown: id and latest title (`tool_update`).
+    tools: Vec<(String, String)>,
+}
+
+/// One `tool` activity per OpenCode tool call. ACP sends the call, then updates that repeat
+/// or refine its title (`shell`, then `git status --short`): every titled event used to add
+/// another activity, so the transcript listed each call two or three times. The activity now
+/// carries the latest title and is emitted when the call ends (`flush_tools` shows the rest).
+fn tool_update(pending: &mut Vec<(String, String)>, u: &Value, emit: &mut impl FnMut(Activity)) {
+    let id = u["toolCallId"].as_str().unwrap_or("tool");
+    let done = ["completed", "failed"].iter().any(|s| u["status"] == *s);
+    emit(Activity {
+        kind: if done { "tool-end" } else { "tool-start" }.into(),
+        text: json!({"id":id}).to_string(),
+    });
+    let slot = match pending.iter().position(|(known, _)| known == id) {
+        Some(i) => i,
+        None => {
+            pending.push((id.to_owned(), String::new()));
+            pending.len() - 1
+        }
+    };
+    if let Some(title) = u["title"].as_str().filter(|t| !t.is_empty()) {
+        pending[slot].1 = title.to_owned();
+    }
+    if done {
+        let (_, title) = pending.remove(slot);
+        if !title.is_empty() {
+            emit(Activity {
+                kind: "tool".into(),
+                text: title,
+            });
+        }
+    }
+}
+
+/// The calls a turn left without an end event still appear once, in the order they started.
+fn flush_tools(pending: &mut Vec<(String, String)>, emit: &mut impl FnMut(Activity)) {
+    for (_, title) in pending.drain(..) {
+        if !title.is_empty() {
+            emit(Activity {
+                kind: "tool".into(),
+                text: title,
+            });
+        }
+    }
 }
 impl Client {
     async fn send(&mut self, v: Value) -> Result<(), String> {
@@ -244,6 +290,7 @@ impl Client {
                 continue;
             }
             if v["id"] == id && v.get("method").is_none() {
+                flush_tools(&mut self.tools, emit);
                 if v.get("error").is_some() {
                     let raw = v["error"].to_string();
                     if crate::limits::is_rate_limit(&raw) {
@@ -295,18 +342,7 @@ impl Client {
                         if u["sessionUpdate"] == "tool_call" {
                             providers::move_progress(text, emit);
                         }
-                        let id = u["toolCallId"].as_str().unwrap_or("tool");
-                        let done = ["completed", "failed"].iter().any(|s| u["status"] == *s);
-                        emit(Activity {
-                            kind: if done { "tool-end" } else { "tool-start" }.into(),
-                            text: json!({"id":id}).to_string(),
-                        });
-                        if let Some(title) = u["title"].as_str() {
-                            emit(Activity {
-                                kind: "tool".into(),
-                                text: title.into(),
-                            })
-                        }
+                        tool_update(&mut self.tools, u, emit);
                     }
                     "available_commands_update"
                     | "config_option_update"
@@ -411,6 +447,7 @@ pub async fn execute(
         input: child.stdin.take().ok_or("Missing ACP input")?,
         output: BufReader::new(child.stdout.take().ok_or("Missing ACP output")?),
         next: 0,
+        tools: Vec::new(),
     };
     let run = async {
         let mut ignored = String::new();
@@ -508,6 +545,38 @@ mod tests {
         assert!(seen.iter().all(|a| a.kind == "delta"));
         assert_eq!(seen.iter().map(|a| a.text.len()).sum::<usize>(), text.len());
         assert!(text.ends_with("chunk 199; "));
+    }
+
+    #[test]
+    fn each_tool_call_is_one_activity_with_its_latest_title() {
+        // The ACP sequence OpenCode 2.5 sends (15/12/2026): a call, then updates that repeat or
+        // refine the title. It used to give "edit, edit" and "shell, git status, git status".
+        let events = [
+            json!({"sessionUpdate":"tool_call","toolCallId":"a","title":"edit","status":"pending"}),
+            json!({"sessionUpdate":"tool_call_update","toolCallId":"a","title":"edit","status":"completed"}),
+            json!({"sessionUpdate":"tool_call","toolCallId":"b","title":"shell","status":"pending"}),
+            json!({"sessionUpdate":"tool_call_update","toolCallId":"b","title":"git status --short","status":"in_progress"}),
+            json!({"sessionUpdate":"tool_call_update","toolCallId":"b","title":"git status --short","status":"completed"}),
+            json!({"sessionUpdate":"tool_call","toolCallId":"c","title":"read","status":"pending"}),
+            json!({"sessionUpdate":"tool_call_update","toolCallId":"c","status":"failed"}),
+            // Cancelled turn: no end event.
+            json!({"sessionUpdate":"tool_call","toolCallId":"d","title":"grep","status":"pending"}),
+        ];
+        let mut pending = vec![];
+        let mut seen = vec![];
+        for e in &events {
+            tool_update(&mut pending, e, &mut |a| seen.push(a));
+        }
+        flush_tools(&mut pending, &mut |a| seen.push(a));
+        let tools: Vec<_> = seen
+            .iter()
+            .filter(|a| a.kind == "tool")
+            .map(|a| a.text.as_str())
+            .collect();
+        assert_eq!(tools, ["edit", "git status --short", "read", "grep"]);
+        assert_eq!(seen.iter().filter(|a| a.kind == "tool-end").count(), 3);
+        assert_eq!(seen.iter().filter(|a| a.kind == "tool-start").count(), 5);
+        assert!(pending.is_empty());
     }
 
     #[test]

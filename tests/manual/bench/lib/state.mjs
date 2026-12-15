@@ -118,7 +118,7 @@ export async function recordRun(state, cell, row) {
   await ensureDir(campaignNotes(state.campaign));
   await appendFile(
     runsPath(state.campaign),
-    `${JSON.stringify({ campaign: state.campaign, cell: cell.id, ...row })}\n`,
+    `${JSON.stringify({ campaign: state.campaign, cell: cell.id, at: new Date().toISOString(), ...row })}\n`,
     'utf8',
   );
 }

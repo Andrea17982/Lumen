@@ -130,29 +130,68 @@ export function parseAntigravity(text) {
   return out;
 }
 
+// The conversation id agy prints in its stream-json events.
+export function conversationOf(text) {
+  return String(text).match(/"conversation_id"\s*:\s*"([0-9a-f-]{36})"/)?.[1] ?? null;
+}
+
+// Multi-turn tasks resume the same conversation with `--conversation`, as a user would.
 export async function runNative({ campaign, task, worktree, model, effort, logDir }) {
-  const { home, user } = await prepareAntigravityHome(campaign);
-  const args = ['--output-format', 'stream-json'];
-  if (task.permission === 'read-only') args.push('--mode', 'plan');
-  else if (task.permission === 'file-edits') args.push('--mode', 'accept-edits');
-  else args.push('--dangerously-skip-permissions');
-  if (model) args.push('--model', model);
-  if (effort) args.push('--effort', effort);
-  args.push(`--print=${task.prompt}`);
-  const r = await runCommand(command(), args, {
-    cwd: worktree,
-    env: cleanEnv({ HOME: home, USERPROFILE: home, LUMEN_BENCH: '1' }),
-    timeoutMs: (task.timeoutSeconds ?? 900) * 1000,
-    maxCapture: 32 * 1024 * 1024,
-  });
-  const parsed = parseAntigravity(r.stdout);
-  return {
-    ...parsed,
-    exitCode: r.code,
-    timedOut: r.timedOut,
-    wallMs: r.durationMs,
-    stderr: r.stderr,
-    stdout: r.stdout,
+  const { home } = await prepareAntigravityHome(campaign);
+  const turns = Array.isArray(task.turns) && task.turns.length ? task.turns.map((t) => t.text ?? t.prompt ?? '') : [task.prompt];
+  const out = {
+    finalText: '',
+    usage: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0, costUsd: null, uncached: 0 },
+    toolCalls: 0,
+    assistantMessages: 0,
+    toolNames: [],
+    errors: [],
+    exitCode: 0,
+    timedOut: false,
+    wallMs: 0,
+    stderr: '',
+    stdout: '',
     home,
   };
+  let conversation = null;
+  for (const prompt of turns) {
+    const args = ['--output-format', 'stream-json'];
+    if (task.permission === 'read-only') args.push('--mode', 'plan');
+    else if (task.permission === 'file-edits') args.push('--mode', 'accept-edits');
+    else args.push('--dangerously-skip-permissions');
+    // `agy models` lists one id per effort (gemini-4-hydrogen-xhigh), and that id is what
+    // Lumen passes: the native arm uses it too, so both arms run the same model variant.
+    const variant = model && effort && !/-(low|medium|high|xhigh)$/.test(model) ? `${model}-${effort}` : model;
+    if (variant) args.push('--model', variant);
+    if (conversation) args.push('--conversation', conversation);
+    args.push(`--print=${prompt}`);
+    const r = await runCommand(command(), args, {
+      cwd: worktree,
+      env: cleanEnv({ HOME: home, USERPROFILE: home, LUMEN_BENCH: '1' }),
+      timeoutMs: (task.timeoutSeconds ?? 900) * 1000,
+      maxCapture: 32 * 1024 * 1024,
+    });
+    const parsed = parseAntigravity(r.stdout);
+    const next = conversationOf(r.stdout);
+    if (conversation && next && next !== conversation) out.errors.push(`agy started conversation ${next} instead of resuming ${conversation}`);
+    conversation ??= next;
+    out.finalText = parsed.finalText;
+    // The Lumen arm keeps the largest exposed request over the session's turns: same here.
+    for (const key of ['input', 'cacheRead', 'cacheWrite', 'output', 'uncached']) out.usage[key] = Math.max(out.usage[key], parsed.usage[key] ?? 0);
+    out.toolCalls += parsed.toolCalls;
+    out.assistantMessages += parsed.assistantMessages;
+    out.toolNames.push(...parsed.toolNames);
+    out.errors.push(...parsed.errors);
+    out.wallMs += r.durationMs;
+    out.stderr += r.stderr;
+    out.stdout += r.stdout;
+    out.exitCode = r.code;
+    out.timedOut = r.timedOut;
+    if (r.code !== 0 || r.timedOut || parsed.errors.length) break;
+    if (turns.length > 1 && !conversation) {
+      out.errors.push('agy printed no conversation id; the next turn cannot resume');
+      break;
+    }
+  }
+  return out;
 }

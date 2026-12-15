@@ -59,13 +59,13 @@ async function linkedInPlace(target, current, provider) {
   }
 }
 
-export async function prepareDataDir({ campaign, provider, partner, arm, repoContext }) {
+export async function prepareDataDir({ campaign, provider, partner, arm, repoContext, onlyLinked = false }) {
   const source = sourceRoot();
   const target = path.join(campaignResults(campaign), 'data', `${provider}-${arm}`);
   const marker = path.join(target, 'lumen-bench-data.json');
   if (await pathExists(marker)) {
     const current = JSON.parse(await readFile(marker, 'utf8'));
-    if (current.repoContext === repoContext && current.provider === provider && current.partner === partner && (await linkedInPlace(target, current, provider))) {
+    if (current.repoContext === repoContext && current.provider === provider && current.partner === partner && Boolean(current.onlyLinked) === onlyLinked && (await linkedInPlace(target, current, provider))) {
       return target;
     }
   }
@@ -117,9 +117,20 @@ export async function prepareDataDir({ campaign, provider, partner, arm, repoCon
   for (const [id, name] of [[accountId, provider], [partnerAccountId, partner]]) {
     if (id) await linkAccount(path.join(source, 'accounts', id), path.join(target, 'accounts', id), name);
   }
+  if (onlyLinked) {
+    // Auto arms: Auto may route to any account it sees, so the copy keeps only the linked ones.
+    // Every other account (and the owner's real Claude/ChatGPT sign-ins) is out of reach.
+    const db = new DatabaseSync(path.join(target, 'lumen.db'));
+    try {
+      const keep = [accountId, partnerAccountId].filter(Boolean);
+      db.prepare(`DELETE FROM accounts WHERE id NOT IN (${keep.map(() => '?').join(',')})`).run(...keep);
+    } finally {
+      db.close();
+    }
+  }
   await writeFile(
     marker,
-    `${JSON.stringify({ campaign, provider, partner, arm, repoContext, accountId, copiedAt: new Date().toISOString() }, null, 2)}\n`,
+    `${JSON.stringify({ campaign, provider, partner, arm, repoContext, onlyLinked, accountId, partnerAccountId, copiedAt: new Date().toISOString() }, null, 2)}\n`,
     'utf8',
   );
   return target;
@@ -144,8 +155,20 @@ export function parseLumen(messages, writerProvider = null) {
     reviewerModel: null,
   };
   let lastModel = null;
+  out.routing = { plan: null, models: [], route: null, providers: [] };
   for (const activity of activities) {
-    if (activity.kind === 'model') lastModel = activity.text;
+    if (activity.kind === 'model') {
+      lastModel = activity.text;
+      out.routing.models.push(activity.text);
+    }
+    if (activity.kind === 'plan' && !out.routing.plan) out.routing.plan = activity.text;
+    if (activity.kind === 'route' && !out.routing.route) out.routing.route = activity.text;
+    if (activity.kind === 'usage') {
+      try {
+        const p = JSON.parse(activity.text).provider;
+        if (p && !out.routing.providers.includes(p)) out.routing.providers.push(p);
+      } catch {}
+    }
     if (activity.kind === 'native-usage') {
       try {
         const usage = JSON.parse(activity.text);
@@ -190,6 +213,27 @@ export function parseLumen(messages, writerProvider = null) {
   return out;
 }
 
+// What Auto chose, from every message of the session: the route verdict and run options sit on
+// the request, the plan, models and per-provider usage on the replies.
+export function routingOf(messages) {
+  const out = { route: [], runOptions: [], plans: [], models: [], providers: [] };
+  for (const message of messages) {
+    for (const a of message.activity ?? []) {
+      if (a.kind === 'route') out.route.push(a.text);
+      if (a.kind === 'run-options') out.runOptions.push(a.text);
+      if (a.kind === 'plan') out.plans.push(a.text);
+      if (a.kind === 'model') out.models.push(a.text);
+      if (a.kind === 'usage') {
+        try {
+          const p = JSON.parse(a.text).provider;
+          if (p && !out.providers.includes(p)) out.providers.push(p);
+        } catch {}
+      }
+    }
+  }
+  return out;
+}
+
 export async function runLumen({
   campaign,
   task,
@@ -205,12 +249,13 @@ export async function runLumen({
   settings: overrides = {},
   env = {},
   sharedMemory = null,
+  auto = null,
   logDir,
 }) {
   await tidyBenchHome(provider);
   // A reviewer also writes to its home (Codex records project trust): tidy it the same way.
   if (partner) await tidyBenchHome(partner);
-  const data = await prepareDataDir({ campaign, provider, partner, arm, repoContext });
+  const data = await prepareDataDir({ campaign, provider, partner, arm, repoContext, onlyLinked: Boolean(auto) });
   // A memory task's global preferences: written for this cell only, removed after it, so the
   // reused data dir never carries them into another task.
   const globalMemory = path.join(data, 'shared', 'MEMORY.md');
@@ -302,10 +347,15 @@ export async function runLumen({
           id: session.id,
           text: turn.text ?? turn.prompt ?? '',
           options: {
-            mode: account.provider,
-            accountId: account.id,
-            model: turn.model ?? model ?? null,
-            effort: turn.effort ?? effort ?? '',
+            // Auto arms: Auto picks the account, model and effort among the linked accounts.
+            ...(auto
+              ? { mode: 'auto', model: null, effort: '', autoPolicy: auto.policy ?? 'default' }
+              : {
+                  mode: account.provider,
+                  accountId: account.id,
+                  model: turn.model ?? model ?? null,
+                  effort: turn.effort ?? effort ?? '',
+                }),
             accessMode: turn.permission ?? task.permission,
             autoReview: turn.autoReview ?? task.autoReview ?? false,
           },
@@ -369,6 +419,7 @@ export async function runLumen({
     result.quotaSnapshot = result.quota;
     result.quota = { before: quotaBefore, after: await readQuota() };
     result.stdout = JSON.stringify(lastMessages);
+    result.routing = routingOf(lastMessages);
   } catch (error) {
     result.errors.push(String(error.message ?? error));
     result.exitCode = 1;

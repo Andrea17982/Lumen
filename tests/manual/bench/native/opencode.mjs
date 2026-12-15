@@ -63,30 +63,66 @@ export function parseOpenCode(text) {
   return out;
 }
 
+// The native session id OpenCode prints in its JSON events.
+export function sessionOf(text) {
+  return String(text).match(/"sessionID"\s*:\s*"(ses_[A-Za-z0-9]+)"/)?.[1] ?? null;
+}
+
+// Multi-turn tasks resume the same native session with `--session`, as a user would.
 export async function runNative({ task, worktree, model, effort, logDir }) {
-  const args = ['--standalone', 'run', '--format', 'json'];
-  if (task.permission === 'read-only') {
-    args.push('--agent', 'plan');
-  } else {
-    args.push('--auto');
-  }
-  const selected = model && effort && !model.includes('#') ? `${model}#${effort}` : model;
-  if (selected) args.push('--model', selected);
-  const r = await runCommand(command(), args, {
-    cwd: worktree,
-    input: task.prompt,
-    timeoutMs: (task.timeoutSeconds ?? 900) * 1000,
-    shell: process.platform === 'win32',
-    maxCapture: 32 * 1024 * 1024,
-    env: baseEnv({ LUMEN_BENCH: '1' }),
-  });
-  const parsed = parseOpenCode(r.stdout);
-  return {
-    ...parsed,
-    exitCode: r.code,
-    timedOut: r.timedOut,
-    wallMs: r.durationMs,
-    stderr: r.stderr,
-    stdout: r.stdout,
+  const turns = Array.isArray(task.turns) && task.turns.length ? task.turns.map((t) => t.text ?? t.prompt ?? '') : [task.prompt];
+  const out = {
+    finalText: '',
+    usage: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0, costUsd: null, uncached: 0 },
+    toolCalls: 0,
+    assistantMessages: 0,
+    toolNames: [],
+    errors: [],
+    exitCode: 0,
+    timedOut: false,
+    wallMs: 0,
+    stderr: '',
+    stdout: '',
   };
+  let session = null;
+  for (const prompt of turns) {
+    const args = ['--standalone', 'run', '--format', 'json'];
+    if (task.permission === 'read-only') {
+      args.push('--agent', 'plan');
+    } else {
+      args.push('--auto');
+    }
+    const selected = model && effort && !model.includes('#') ? `${model}#${effort}` : model;
+    if (selected) args.push('--model', selected);
+    if (session) args.push('--session', session);
+    const r = await runCommand(command(), args, {
+      cwd: worktree,
+      input: prompt,
+      timeoutMs: (task.timeoutSeconds ?? 900) * 1000,
+      shell: process.platform === 'win32',
+      maxCapture: 32 * 1024 * 1024,
+      env: baseEnv({ LUMEN_BENCH: '1' }),
+    });
+    const parsed = parseOpenCode(r.stdout);
+    const next = sessionOf(r.stdout);
+    if (session && next && next !== session) out.errors.push(`OpenCode started session ${next} instead of resuming ${session}`);
+    session ??= next;
+    out.finalText = parsed.finalText;
+    for (const key of ['input', 'cacheRead', 'cacheWrite', 'output', 'uncached']) out.usage[key] += parsed.usage[key] ?? 0;
+    out.toolCalls += parsed.toolCalls;
+    out.assistantMessages += parsed.assistantMessages;
+    out.toolNames.push(...parsed.toolNames);
+    out.errors.push(...parsed.errors);
+    out.wallMs += r.durationMs;
+    out.stderr += r.stderr;
+    out.stdout += r.stdout;
+    out.exitCode = r.code;
+    out.timedOut = r.timedOut;
+    if (r.code !== 0 || r.timedOut || parsed.errors.length) break;
+    if (turns.length > 1 && !session) {
+      out.errors.push('OpenCode printed no session id; the next turn cannot resume');
+      break;
+    }
+  }
+  return out;
 }

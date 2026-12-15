@@ -9,8 +9,8 @@ export const DEFAULT_BUDGET = {
     capPct: 4,
     note: 'metà del residuo dichiarato; sette giorni al 93% il 2026-12-01',
   },
-  opencode: { maxRuns: 36, used: 0, note: 'condivide la quota con la sessione corrente' },
-  antigravity: { maxRuns: 24, used: 0 },
+  opencode: { maxRuns: 400, used: 0, note: 'macrotask 5: budget libero del proprietario (15/12/2026)' },
+  antigravity: { maxRuns: 400, used: 0, note: 'macrotask 5: budget libero del proprietario (15/12/2026)' },
   ollama: { maxRuns: 16, used: 0, note: 'locale, nessuna quota' },
   codex: {
     maxRuns: 24,
