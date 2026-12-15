@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Session, Workspace } from '../../protocol/types';
-import { currentProject, daemonAnchor, folderName, groups, inProject, moved, toneOf } from './sessions';
+import { CHATS, currentProject, daemonAnchor, folderName, groups, inProject, moved, toneOf, unfiled } from './sessions';
 
 const NOW = new Date(2026, 10, 24, 15, 0).getTime();
 const s = (id: string, patch: Partial<Session> = {}): Session => ({ id, title: id, pinned: false, status: 'idle', workspace: 'C:\\Code\\app', updatedAt: NOW, workspaceId: null, accessMode: 'read-only', ...patch });
@@ -19,6 +19,13 @@ describe('sessions', () => {
     expect(currentProject([app, site], sessions, 'w1')?.id).toBe('w1');
     expect(currentProject([app, site], sessions, 'gone')?.id).toBe('w2');
     expect(currentProject([], sessions, null)).toBeNull();
+    expect(currentProject([app, site], sessions, CHATS)).toBeNull();
+  });
+
+  it('count a conversation in no project as a chat of its own', () => {
+    expect(unfiled(s('a', { workspace: 'C:\\Data\\chats\\x' }), [app, site])).toBe(true);
+    expect(unfiled(s('a'), [app, site])).toBe(false);
+    expect(unfiled(s('a', { workspaceId: 'gone' }), [app, site])).toBe(true);
   });
 
   it('group pinned first, then by day, keeping the daemon order inside a group', () => {

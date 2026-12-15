@@ -4,7 +4,7 @@ import { Icon } from '../../design/icons';
 import { useT } from '../../i18n';
 import type { Session, Workspace } from '../../protocol/types';
 import { useSyncClient, useSyncState } from '../../sync/react';
-import { daemonAnchor, folderName, groups, inProject, moved, sessionTitle, toneOf } from './sessions';
+import { CHATS, daemonAnchor, folderName, groups, inProject, moved, sessionTitle, toneOf, unfiled } from './sessions';
 import s from './Sidebar.module.css';
 import { ChatSearch } from './ChatSearch';
 import { UsageHistory } from './UsageHistory';
@@ -28,7 +28,8 @@ export function Sidebar({ project, selected, onSelect, onProject, hidden, onSett
   const [renaming, setRenaming] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const root = useRef<HTMLElement>(null);
-  const sessions = useMemo(() => (project ? all.filter((x) => inProject(x, project)) : []), [all, project]);
+  // Without a project open, the chats that belong to none.
+  const sessions = useMemo(() => all.filter((x) => (project ? inProject(x, project) : unfiled(x, workspaces))), [all, project, workspaces]);
   const list = useMemo(() => groups(sessions, Date.now()), [sessions]);
 
   // The daemon filters by title; a short pause keeps typing smooth.
@@ -59,9 +60,10 @@ export function Sidebar({ project, selected, onSelect, onProject, hidden, onSett
   const run = <T,>(work: Promise<T>) => work.catch((e) => setError(String(e)));
 
   async function newTask() {
-    if (!project || !connected) return;
+    if (!connected) return;
     setError(null);
-    const created = await run(sync.mutate<Session>('create_session', { workspace: project.folder }));
+    // Without an open project the task is a chat of its own.
+    const created = await run(sync.mutate<Session>('create_session', project ? { workspace: project.folder } : {}));
     if (created) onSelect(created.id);
   }
 
@@ -98,7 +100,7 @@ export function Sidebar({ project, selected, onSelect, onProject, hidden, onSett
         <span className={s.spacer} />
         <IconButton icon="gear" label={t.settings.open} onPress={onSettings} />
       </div>
-      <Button variant="secondary" icon="plus" isDisabled={!project || !connected} onPress={() => void newTask()}>
+      <Button variant="secondary" icon="plus" isDisabled={!connected} data-tour-target="newTask" onPress={() => void newTask()}>
         {t.newTask}
       </Button>
       <SearchField label={t.search} clearLabel={t.clearSearch} value={search} onChange={setSearch} />
@@ -108,15 +110,15 @@ export function Sidebar({ project, selected, onSelect, onProject, hidden, onSett
         <p id="reorder-help" className={s.hidden}>
           {t.sidebar.reorderHelp}
         </p>
-        {!project ? (
+        {sessions.length === 0 && (search || project) ? (
+          <p className={s.quiet}>{search ? t.sidebar.noResults : t.noSessions}</p>
+        ) : sessions.length === 0 ? (
           <div className={s.empty}>
-            <p>{t.sidebar.noProjects}</p>
+            <p>{t.sidebar.noChats}</p>
             <Button variant="primary" icon="folder" isDisabled={!connected} onPress={() => void addProject()}>
               {t.sidebar.addProject}
             </Button>
           </div>
-        ) : sessions.length === 0 ? (
-          <p className={s.quiet}>{search ? t.sidebar.noResults : t.noSessions}</p>
         ) : (
           list.map((group) => (
             <section key={group.key} aria-labelledby={`group-${group.key}`}>
@@ -152,7 +154,7 @@ export function Sidebar({ project, selected, onSelect, onProject, hidden, onSett
                         items={[
                           { id: 'rename', label: t.rename },
                           { id: 'pin', label: x.pinned ? t.sidebar.unpin : t.pin },
-                          { id: 'move', label: t.sidebar.moveTo, isDisabled: workspaces.length < 2 },
+                          { id: 'move', label: t.sidebar.moveTo, isDisabled: !workspaces.some((w) => !inProject(x, w)) },
                           { id: 'delete', label: t.delete, danger: true, separatorBefore: true },
                         ]}
                         onAction={(id) => {
@@ -168,7 +170,7 @@ export function Sidebar({ project, selected, onSelect, onProject, hidden, onSett
             </section>
           ))
         )}
-        {project && !complete && (
+        {!complete && (
           <Button variant="plain" onPress={() => void run(sync.showMore())}>
             {t.sidebar.showMore}
           </Button>
@@ -179,30 +181,32 @@ export function Sidebar({ project, selected, onSelect, onProject, hidden, onSett
           {error}
         </p>
       )}
-      {project && (
-        <div className={s.project}>
-          <Icon name="folder" />
-          <div className={s.projectText}>
-            <strong>{project.name}</strong>
-            <small title={project.folder}>{project.folder}</small>
-          </div>
-          <Menu
-            label={t.sidebar.switchProject(project.name)}
-            icon="chevron"
-            items={[
-              ...workspaces.map((w) => ({ id: `open:${w.id}`, label: w.name, icon: w.id === project.id ? ('check' as const) : undefined })),
-              { id: 'add', label: t.sidebar.addProject, separatorBefore: true },
+      <div className={s.project} data-tour-target="project">
+        <Icon name={project ? 'folder' : 'chat'} />
+        <div className={s.projectText}>
+          <strong>{project?.name ?? t.sidebar.chats}</strong>
+          <small title={project?.folder}>{project?.folder ?? t.sidebar.chatsDetail}</small>
+        </div>
+        <Menu
+          label={project ? t.sidebar.switchProject(project.name) : t.sidebar.chatsMenu}
+          icon="chevron"
+          items={[
+            ...workspaces.map((w) => ({ id: `open:${w.id}`, label: w.name, icon: w.id === project?.id ? ('check' as const) : undefined })),
+            { id: 'chats', label: t.sidebar.chatsMenu, icon: project ? undefined : ('check' as const) },
+            { id: 'add', label: t.sidebar.addProject, separatorBefore: true },
+            ...(project ? [
               { id: 'rename', label: t.sidebar.renameProject },
               { id: 'remove', label: t.sidebar.removeProject, danger: true },
-            ]}
-            onAction={(id) => {
-              if (id.startsWith('open:')) return onProject(id.slice(5));
-              if (id === 'add') return void addProject();
-              setDialog({ kind: id === 'rename' ? 'renameProject' : 'removeProject', project });
-            }}
-          />
-        </div>
-      )}
+            ] : []),
+          ]}
+          onAction={(id) => {
+            if (id.startsWith('open:')) return onProject(id.slice(5));
+            if (id === 'chats') return onProject(CHATS);
+            if (id === 'add') return void addProject();
+            if (project) setDialog({ kind: id === 'rename' ? 'renameProject' : 'removeProject', project });
+          }}
+        />
+      </div>
       {footer}
       <Dialogs
         dialog={dialog}

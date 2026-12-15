@@ -10,8 +10,15 @@ export function inProject(session: Session, project: Workspace): boolean {
   return session.workspaceId ? session.workspaceId === project.id : same(session.workspace, project.folder);
 }
 
+/** The remembered choice that opens the chats without a project instead of a project. */
+export const CHATS = 'chats';
+
+/** A chat started without a project, or a conversation whose project was removed. */
+export const unfiled = (session: Session, workspaces: Workspace[]) => !workspaces.some((w) => inProject(session, w));
+
 /** The remembered project, else the one with the most recent conversation, else the first. */
 export function currentProject(workspaces: Workspace[], sessions: Session[], remembered: string | null): Workspace | null {
+  if (remembered === CHATS) return null;
   const kept = workspaces.find((w) => w.id === remembered);
   if (kept) return kept;
   const latest = [...sessions].sort((a, b) => b.updatedAt - a.updatedAt).find((s) => workspaces.some((w) => inProject(s, w)));

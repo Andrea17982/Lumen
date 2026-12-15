@@ -175,3 +175,38 @@ test('500 conversations: search finds one at once, and the rest come a page at a
   await expect(rows(page).filter({ hasText: 'Task 042' })).toHaveCount(0);
   await expect(page.locator('main header h1')).toHaveText('Task 042');
 });
+
+test('a new task without a project is a chat of its own, and can move into a project', async ({ page }) => {
+  await page.goto(daemon.url());
+  await page.getByRole('button', { name: /^Project: / }).click();
+  await page.getByRole('menuitem', { name: 'Chats without a project' }).click();
+  await expect(page.getByRole('button', { name: 'Chats without a project' })).toBeVisible();
+  // Every page: an earlier test leaves 500 conversations.
+  const everything = async () => {
+    const all: Row[] = [];
+    for (let page: Row[] = []; all.length === 0 || page.length > 0; ) {
+      page = (await daemon.client.call('list_sessions', { search: '', offset: all.length })) as Row[];
+      all.push(...page);
+      if (page.length === 0) break;
+    }
+    return all;
+  };
+  const chats = async () => (await everything()).filter((s) => s.workspace.toLowerCase().includes(`${path.sep}chats${path.sep}`));
+  await page.getByRole('button', { name: 'New task' }).click();
+  await expect(page.locator('main header h1')).toHaveText('New conversation');
+  await expect.poll(async () => (await chats()).length).toBe(1);
+  const [chat] = await chats();
+  // A private, empty folder in Lumen's data directory, in no project.
+  expect(chat.workspaceId).toBeNull();
+  expect(chat.workspace.toLowerCase().startsWith(realpathSync.native(daemon.data).toLowerCase())).toBe(true);
+  await expect(nav(page).locator('li[data-current]')).toHaveCount(1);
+  expect(await seriousViolations(page)).toEqual([]);
+
+  await nav(page).locator('li[data-current]').getByRole('button', { name: "More actions" }).click();
+  await page.getByRole('menuitem', { name: 'Move to another project' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Move' }).click();
+  await expect.poll(async () => (await everything()).find((s) => s.id === chat.id)?.workspaceId).not.toBeNull();
+  // The open conversation follows it into its project.
+  await expect(page.getByRole('button', { name: /^Project: / })).toBeVisible();
+  await expect(page.locator('main header h1')).toHaveText('New conversation');
+});

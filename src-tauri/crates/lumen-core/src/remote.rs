@@ -150,7 +150,7 @@ pub async fn execute(
             return Ok(json!({"project":w.name,"chats":chats}));
         }
         Operation::New {} => {
-            let session = crate::create_session(CoreRef(core), w.folder)?;
+            let session = crate::create_session(CoreRef(core), Some(w.folder))?;
             return Ok(json!({"id":session.id}));
         }
         Operation::Read { .. }

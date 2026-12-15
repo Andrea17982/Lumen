@@ -352,7 +352,6 @@ ${current}` : sent));
     <form
       ref={form}
       className={s.composer}
-      data-tour-target="composer"
       aria-label={t.composer.label}
       onSubmit={(e) => {
         e.preventDefault();
@@ -381,6 +380,7 @@ ${current}` : sent));
       </ul>}
       <div
         className={s.box}
+        data-tour-target="composer"
         data-dragging={dragging ? '' : undefined}
         onDragOver={(e) => {
           if (!hasFiles(e)) return;

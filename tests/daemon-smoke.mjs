@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, readdir, realpath, rm, stat } from 'node:fs/promises';
 import { spawn, execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -35,7 +35,15 @@ try {
     /different build/,
   );
   await assert.rejects(client.call('list_accounts', {}, { protocol: 999 }), /different build/);
-  await assert.rejects(client.call('create_session', {}), /workspace/);
+  await assert.rejects(client.call('create_session', { workspace: path.join(data, 'missing') }), /workspace/);
+  {
+    // Without a project a task is a chat of its own, in a private folder of the data directory.
+    const chat = await client.call('create_session', {});
+    assert.equal((await stat(chat.workspace)).isDirectory(), true);
+    const chats = (await realpath(path.join(data, 'chats'))).toLowerCase();
+    assert.equal(chat.workspace.toLowerCase().startsWith(chats + path.sep), true, chat.workspace);
+    await client.call('delete_session', { id: chat.id });
+  }
   await assert.rejects(client.call('not_a_command'), /Unknown/);
   {
     // A process the service started (here a project check and its own child) must not drive

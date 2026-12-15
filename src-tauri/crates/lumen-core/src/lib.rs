@@ -474,7 +474,19 @@ fn get_session(core: crate::CoreRef<'_>, id: String) -> Result<Session, String> 
 }
 
 #[crate::command]
-fn create_session(core: crate::CoreRef<'_>, workspace: String) -> Result<Session, String> {
+fn create_session(core: crate::CoreRef<'_>, workspace: Option<String>) -> Result<Session, String> {
+    // Without a project the conversation is a chat of its own: agents still need a working
+    // folder, so it gets a private, empty one in Lumen's data directory, in no project.
+    let Some(workspace) = workspace else {
+        let folder = core
+            .root
+            .join("chats")
+            .join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir_all(&folder).map_err(|_| "Could not create the chat's folder")?;
+        let path =
+            dunce::canonicalize(&folder).map_err(|_| "Could not create the chat's folder")?;
+        return core.store.create(path.to_string_lossy().into_owned());
+    };
     let path = dunce::canonicalize(workspace).map_err(|_| "Choose an existing workspace folder")?;
     if !path.is_dir() {
         return Err("Workspace must be a folder".into());
