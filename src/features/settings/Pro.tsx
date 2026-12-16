@@ -7,7 +7,7 @@ import { proView } from './proView';
 import s from './Settings.module.css';
 import { Remote } from './Remote';
 
-type Busy = 'activate' | 'check' | 'deactivate' | null;
+type Busy = 'activate' | 'check' | 'deactivate' | 'purchase' | null;
 
 /**
  * Activate Pro: one key, its status, and the way to move it to another PC. The daemon decides
@@ -61,6 +61,10 @@ export function Pro() {
       .finally(() => setBusy(null));
   };
   const message = view.message === 'offline' ? p.explain.offline(date(license.offlineUntil ?? 0)) : p.explain[view.message];
+  // Buying is offered only when there is nothing to keep using: never on an active Pro (or
+  // unverifiable key, where Check now is the answer).
+  const canBuy =
+    license.purchaseUrl !== null && (license.state === 'free' || license.state === 'expired' || license.state === 'revoked');
   return (
     <div className={s.section}>
       <div className={s.api}>
@@ -79,6 +83,18 @@ export function Pro() {
           <p className={s.error} role="alert">
             {error}
           </p>
+        )}
+        {!license.purchaseUrl && license.state === 'free' && <p className={s.help}>{p.notOnSale}</p>}
+        {canBuy && (
+          <div className={s.actions}>
+            <Button
+              variant="primary"
+              isDisabled={busy !== null}
+              onPress={() => run('license_open_purchase', {}, 'purchase')}
+            >
+              {busy === 'purchase' ? p.opening : p.buy}
+            </Button>
+          </div>
         )}
         <div ref={controls}>
         {view.canActivate ? (
