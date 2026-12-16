@@ -4,14 +4,14 @@
     <img src="docs/images/hero-it.svg" width="880" alt="lumen. L'ennesimo aggregatore di AI Subscriptions. Stavolta con stile e un'auto mode.">
   </picture>
   <p>
-    <a href="https://github.com/Andrea17982/Lumen/releases"><strong>Scarica la beta 1.0</strong></a> ·
+    <a href="https://github.com/Andrea17982/Lumen/releases/tag/v1.0.0-beta.1"><strong>Scarica la beta 1.0</strong></a> ·
     <a href="https://andrea17982.github.io/Lumen/">Sito</a> ·
     <a href="docs/README.md">Documentazione (EN)</a> ·
     <a href="README.md">English</a>
   </p>
   <p>
     <a href="https://github.com/Andrea17982/Lumen/actions/workflows/ci.yml"><img src="https://github.com/Andrea17982/Lumen/actions/workflows/ci.yml/badge.svg" alt="Build e test"></a>
-    <a href="https://github.com/Andrea17982/Lumen/releases"><img src="https://img.shields.io/badge/versione-1.0.0--beta.1-orange" alt="Versione 1.0.0-beta.1"></a>
+    <a href="https://github.com/Andrea17982/Lumen/releases/tag/v1.0.0-beta.1"><img src="https://img.shields.io/badge/versione-1.0.0--beta.1-orange" alt="Versione 1.0.0-beta.1"></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/licenza-MIT-blue" alt="Licenza MIT"></a>
   </p>
   <p><strong>Beta pubblica 1.0 · Core gratuito con licenza MIT · Lumen Pro predisposto, non ancora in vendita</strong></p>
@@ -47,7 +47,7 @@ Le funzioni Pro sono autorizzate localmente dal daemon con una chiave verificata
 
 ## Installazione
 
-**[Lumen 1.0.0-beta.1](https://github.com/Andrea17982/Lumen/releases)** — changelog completo e download in [Releases](https://github.com/Andrea17982/Lumen/releases); le note di questa versione sono in [release notes](docs/release-notes/README.md).
+**[Lumen 1.0.0-beta.1](https://github.com/Andrea17982/Lumen/releases/tag/v1.0.0-beta.1)** — changelog completo in [docs/release-notes/1.0.0-beta.1.md](docs/release-notes/1.0.0-beta.1.md).
 
 - **Windows x64 (primario):** `Lumen_1.0.0-beta.1_x64-setup.exe` (NSIS, utente corrente) o ZIP portabile. Windows può mostrare un avviso perché i pacchetti non sono firmati.
 - **macOS (universale):** `Lumen_1.0.0-beta.1_macos-universal.dmg`.

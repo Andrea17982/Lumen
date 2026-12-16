@@ -110,14 +110,73 @@ pub struct Manifest {
     pub permissions: Permissions,
 }
 
-fn version(text: &str) -> Option<(u64, u64, u64)> {
-    let mut parts = text.trim().split('.').map(|p| p.parse::<u64>().ok());
-    let v = (
+use std::cmp::Ordering;
+
+/// One pre-release identifier: numeric identifiers compare numerically and rank below text.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Pre {
+    Num(u64),
+    Text(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Version {
+    core: (u64, u64, u64),
+    pre: Vec<Pre>,
+}
+
+impl Ord for Version {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.core.cmp(&other.core).then_with(|| {
+            match (self.pre.is_empty(), other.pre.is_empty()) {
+                (true, true) => Ordering::Equal,
+                // A version without a pre-release ranks above one with the same core.
+                (true, false) => Ordering::Greater,
+                (false, true) => Ordering::Less,
+                (false, false) => self.pre.cmp(&other.pre),
+            }
+        })
+    }
+}
+impl PartialOrd for Version {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+/// `X.Y[.Z][-pre]` with SemVer pre-release precedence (`1.0.0-beta.1 < 1.0.0`).
+fn version(text: &str) -> Option<Version> {
+    let text = text.trim();
+    let (core, pre) = match text.split_once('-') {
+        Some((core, pre)) if !pre.is_empty() => (core, Some(pre)),
+        Some(_) => return None,
+        None => (text, None),
+    };
+    let mut parts = core.split('.').map(|p| p.parse::<u64>().ok());
+    let core = (
         parts.next()??,
         parts.next()??,
         parts.next().unwrap_or(Some(0))?,
     );
-    parts.next().is_none().then_some(v)
+    if parts.next().is_some() {
+        return None;
+    }
+    let pre = match pre {
+        None => Vec::new(),
+        Some(pre) => pre
+            .split('.')
+            .map(|id| {
+                if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+                    return None;
+                }
+                Some(match id.parse::<u64>() {
+                    Ok(n) => Pre::Num(n),
+                    Err(_) => Pre::Text(id.to_string()),
+                })
+            })
+            .collect::<Option<Vec<_>>>()?,
+    };
+    Some(Version { core, pre })
 }
 /// Space-separated comparators, all of which must hold.
 pub fn compatible(range: &str, current: &str) -> Result<bool, String> {
@@ -908,6 +967,16 @@ mod tests {
         }
         assert!(compatible(">=0.10.0 <0.11", "0.10.4").unwrap());
         assert!(!compatible(">=0.10.0 <0.11", "0.11.0").unwrap());
+        // The 1.0 beta is a pre-release: older ranges below 1.0 still include it, while a
+        // range starting at the final 1.0 does not; a pre-release range compares by SemVer.
+        assert!(compatible(">=0.21.0 <1.0.0", "1.0.0-beta.1").unwrap());
+        assert!(!compatible(">=1.0.0 <1.1.0", "1.0.0-beta.1").unwrap());
+        assert!(compatible(">=1.0.0-beta.1 <1.1.0", "1.0.0-beta.1").unwrap());
+        assert!(compatible(">=1.0.0-alpha.1 <1.0.0", "1.0.0-beta.1").unwrap());
+        assert!(!compatible(">=1.0.0-beta.2", "1.0.0-beta.1").unwrap());
+        assert!(compatible("=1.0.0-beta.1", "1.0.0-beta.1").unwrap());
+        assert!(compatible(">=0.21.0 <1.1.0", "1.0.0").unwrap());
+        assert!(!compatible(">=1.1.0", "1.0.0").unwrap());
     }
 
     #[test]

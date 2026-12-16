@@ -4,14 +4,14 @@
     <img src="docs/images/hero.svg" width="880" alt="lumen. Another AI subscription hub. This one comes with style and an automatic mode.">
   </picture>
   <p>
-    <a href="https://github.com/Andrea17982/Lumen/releases"><strong>Download the 1.0 beta</strong></a> ·
+    <a href="https://github.com/Andrea17982/Lumen/releases/tag/v1.0.0-beta.1"><strong>Download the 1.0 beta</strong></a> ·
     <a href="https://andrea17982.github.io/Lumen/">Website</a> ·
     <a href="docs/README.md">Docs</a> ·
     <a href="README.it.md">Italiano</a>
   </p>
   <p>
     <a href="https://github.com/Andrea17982/Lumen/actions/workflows/ci.yml"><img src="https://github.com/Andrea17982/Lumen/actions/workflows/ci.yml/badge.svg" alt="Build and tests"></a>
-    <a href="https://github.com/Andrea17982/Lumen/releases"><img src="https://img.shields.io/badge/version-1.0.0--beta.1-orange" alt="Version 1.0.0-beta.1"></a>
+    <a href="https://github.com/Andrea17982/Lumen/releases/tag/v1.0.0-beta.1"><img src="https://img.shields.io/badge/version-1.0.0--beta.1-orange" alt="Version 1.0.0-beta.1"></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
   </p>
   <p><strong>1.0 public beta · Free core, MIT licensed · Lumen Pro prepared, not on sale yet</strong></p>
@@ -47,7 +47,7 @@ Pro features are licensed locally by the daemon with a key verified against Pola
 
 ## Install
 
-**[Lumen 1.0.0-beta.1](https://github.com/Andrea17982/Lumen/releases)** — complete changelog and downloads in [Releases](https://github.com/Andrea17982/Lumen/releases); the changelog for this version is in [release notes](docs/release-notes/README.md).
+**[Lumen 1.0.0-beta.1](https://github.com/Andrea17982/Lumen/releases/tag/v1.0.0-beta.1)** — complete changelog in [docs/release-notes/1.0.0-beta.1.md](docs/release-notes/1.0.0-beta.1.md).
 
 - **Windows x64 (primary):** `Lumen_1.0.0-beta.1_x64-setup.exe` (NSIS, per-user) or the portable ZIP. Windows may warn about unsigned packages.
 - **macOS (universal):** `Lumen_1.0.0-beta.1_macos-universal.dmg`.

@@ -1,10 +1,10 @@
 # Lumen
 
-Lumen is a local desktop app that orchestrates the AI coding agents the user already pays for: Claude Code, Codex, Antigravity, OpenCode, Cursor CLI, Factory Droid, Ollama and the official Anthropic, OpenAI and Google APIs. It is MIT licensed, in alpha, and Windows x64 is the primary target.
+Lumen is a local desktop app that orchestrates the AI coding agents the user already pays for: Claude Code, Codex, Antigravity, OpenCode, Cursor CLI, Factory Droid, Ollama and the official Anthropic, OpenAI and Google APIs. It is MIT licensed, in public beta (1.0.0-beta.1), and Windows x64 is the primary target.
 
 Claude Code is the only agent developing this repository. Product code that integrates other agents is the product itself, so never remove it as clutter.
 
-## State (Nov 2026)
+## State (Dec 2026)
 
 - Current release: see [release notes](docs/release-notes/README.md).
 - The client was rewritten from scratch (milestones M0 to M10, all merged): `src/` (React) and `src-tauri/desktop/` (Tauri shell). It covers the design system, EN/IT, the daemon link with a synced cache, the conversation, attention and recovery, projects and sessions, accounts and quota, Orchestra (automatic in Auto at Best quality, no switch), settings and extensions (sandboxed plugin panels), tray and notifications, the task branch bar, and the NSIS installer with the service as a sidecar.
@@ -21,10 +21,10 @@ Claude Code is the only agent developing this repository. Product code that inte
 | `src-tauri/crates/lumen-gatekeeper` | Native approval broker for Claude and Codex, with protocol fixtures. |
 | `src/` | New React client: `protocol/` (daemon types), `transport/` (Tauri, test bridge), `sync/` (snapshot + event cache, paged transcripts), `features/` (`conversation/`, `composer/`, `attention/`, `sessions/`, `settings/`, `orchestra/`, `worktree/`), `design/` (tokens, primitives on React Aria), `i18n/` (EN/IT catalog), `brand/`, `gallery/` (dev-only, `gallery.html`), `surfaces/`. Unit tests sit next to the code. |
 | `src-tauri/desktop` | Tauri shell: `bridge.rs` starts or joins the daemon, relays `__events` on `lumen:event` and passes commands through `lumen_ipc::Client::call`. Kept outside the Cargo workspace so the Rust CI needs no WebView or `dist/`; CI checks it in the Windows client job. The `webdriver` feature embeds a WebDriver server for tests and refuses to compile in release. |
-| `tests/` | Node 24 headless harness: `daemon-harness.mjs` (shared daemon launcher), `daemon-smoke.mjs` (offline CLI fixtures, isolated data dir), `docs-check.mjs` and `fixtures/`. `ui/` holds the Playwright specs (gallery, conversation, attention, sessions, accounts, Orchestra, settings and extensions, task worktree, maintenance (sign-in, Repair), crash recovery, 5,000-message budget), `app/` drives the real app over WebDriver (shell recovery, plugin panel cannot reach IPC, UI Automation reach of a long transcript), `support/` has the test-only HTTP bridge, a minimal W3C WebDriver client, the app launcher and a seeded transcript generator. `tests/manual/transcript-5k.mjs` opens the app on 5,000 messages for screen reader checks. `tests/manual/` is opt-in only. |
+| `tests/` | Node 24 headless harness: `daemon-harness.mjs` (shared daemon launcher), `daemon-smoke.mjs` (offline CLI fixtures, isolated data dir), `docs-check.mjs`, `package-lifecycle.mjs` (installs the real release package, runs a fixture worktree turn, reopens, reinstalls and reopens; runs in the release-builds `lifecycle` job) and `fixtures/`. `ui/` holds the Playwright specs (gallery, conversation, attention, sessions, accounts, Orchestra, settings and extensions, task worktree, maintenance (sign-in, Repair), crash recovery, Pro, search/usage/export/remote, 5,000-message budget), `app/` drives the real app over WebDriver (shell recovery, plugin panel cannot reach IPC, UI Automation reach of a long transcript), `support/` has the test-only HTTP bridge, a minimal W3C WebDriver client, the app launcher and a seeded transcript generator. `tests/manual/transcript-5k.mjs` opens the app on 5,000 messages for screen reader checks. `tests/manual/` is opt-in only. |
 | `plugins/` | Lumen plugins (Godot, examples). |
 | `scripts/` | `prepare-moli.mjs` (bundled browser) and `prepare-daemon.mjs`. |
-| `docs/` | Public user docs. Keep them describing the shipped product. |
+| `docs/` | Public user docs. Keep them describing the shipped product. Matrix and gaps in `docs/certification.md`; screen reader checklist in `docs/accessibility.md`; legal pages in `docs/legal/`. |
 
 ## Commands
 

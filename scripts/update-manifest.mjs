@@ -7,7 +7,7 @@ import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 const [version, folder, notes = ''] = process.argv.slice(2);
-if (!/^\d+\.\d+\.\d+$/.test(version ?? '') || !folder) {
+if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.test(version ?? '') || !folder) {
   console.error('Usage: node scripts/update-manifest.mjs <version> <artifact folder> [notes]');
   process.exit(2);
 }
