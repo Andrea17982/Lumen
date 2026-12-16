@@ -61,6 +61,11 @@ jobs:
           # runs, with no updater artifacts.
           TAURI_SIGNING_PRIVATE_KEY: ${{ github.event_name != 'pull_request' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+          # Public Polar store identifiers and page, set as repository variables when sales open.
+          # Empty leaves the beta's Pro screen visible with "not on sale yet" and no buy button.
+          LUMEN_POLAR_ORGANIZATION_ID: ${{ vars.LUMEN_POLAR_ORGANIZATION_ID || '' }}
+          LUMEN_POLAR_BENEFIT_ID: ${{ vars.LUMEN_POLAR_BENEFIT_ID || '' }}
+          LUMEN_POLAR_PURCHASE_URL: ${{ vars.LUMEN_POLAR_PURCHASE_URL || '' }}
         run: |
           signed=()
           if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then signed=(--config '{"bundle":{"createUpdaterArtifacts":true}}'); fi

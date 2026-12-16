@@ -62,6 +62,17 @@ async fn daemon_call(
                 .await
                 .map(|_| Value::Null)
         }
+        // The daemon names the verified store page; the webview never supplies a URL.
+        "license_open_purchase" => {
+            use tauri_plugin_opener::OpenerExt;
+            let url = bridge.call("license_purchase_url", json!({})).await?;
+            let url = url.as_str().ok_or("Lumen Pro is not on sale yet")?;
+            return app
+                .opener()
+                .open_url(url, None::<&str>)
+                .map(|_| Value::Null)
+                .map_err(|e| e.to_string());
+        }
         // The user picks the file in the system dialog: a path from the page is never used.
         "export_session" => {
             let id = args["id"]
