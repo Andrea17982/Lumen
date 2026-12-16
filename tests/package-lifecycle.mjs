@@ -82,6 +82,7 @@ async function launchShell(shellExe) {
     env: {
       ...process.env,
       PATH: [path.resolve('tests/fixtures/cli'), process.env.PATH].join(path.delimiter),
+      RUST_BACKTRACE: '1',
       ...(platform === 'linux' ? { WEBKIT_DISABLE_COMPOSITING_MODE: '1', WEBKIT_DISABLE_DMABUF_RENDERER: '1' } : {}),
     },
   });
@@ -191,6 +192,7 @@ try {
     const app = path.join(apps, 'Lumen.app');
     // ditto preserves the bundle's symlinks, permissions and code signature.
     run('ditto', [path.join(mount, 'Lumen.app'), app]);
+    console.log(JSON.stringify({ app, contents: readdirSync(path.join(app, 'Contents')), resources: existsSync(path.join(app, 'Contents', 'Resources')), resMoli: existsSync(path.join(app, 'Contents', 'Resources', 'resources', 'moli')) }));
     run('hdiutil', ['detach', mount]);
     installed = true;
     shellExe = path.join(app, 'Contents', 'MacOS', 'Lumen');
