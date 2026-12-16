@@ -1,0 +1,97 @@
+#!/usr/bin/env node
+// POSIX offline CLI fixture mirroring claude.cmd/catalog.ps1/provider.ps1 for the installed
+// package lifecycle check. No login, provider request or inference happens here.
+import fs from 'node:fs';
+import path from 'node:path';
+
+const args = process.argv.slice(2);
+if (args[0] === 'auth') {
+  process.stdout.write('{"loggedIn":true,"authMethod":"oauth_token"}\n');
+  process.exit(0);
+}
+if (args.includes('--version')) {
+  process.stdout.write('2.1.0 (Claude Code)\n');
+  process.exit(0);
+}
+const value = (flag) => {
+  const i = args.indexOf(flag);
+  return i >= 0 && args[i + 1] ? args[i + 1] : '';
+};
+const session = value('--session-id') || value('--resume');
+const resume = args.includes('--resume');
+const emit = (value) => process.stdout.write(`${JSON.stringify(value)}\n`);
+
+if (!session) {
+  // Model catalogue discovery uses the Claude control_request protocol on stdin.
+  let buffer = '';
+  process.stdin.setEncoding('utf8');
+  process.stdin.on('data', (chunk) => {
+    buffer += chunk;
+    for (let newline = buffer.indexOf('\n'); newline >= 0; newline = buffer.indexOf('\n')) {
+      const line = buffer.slice(0, newline).trim();
+      buffer = buffer.slice(newline + 1);
+      if (!line) continue;
+      let request;
+      try {
+        request = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (request.type === 'control_request' && request.request?.subtype === 'initialize') {
+        emit({
+          type: 'control_response',
+          response: {
+            subtype: 'success',
+            request_id: request.request_id,
+            response: {
+              models: [
+                { value: 'opus', resolvedModel: 'claude-opus-5-5', displayName: 'Opus fixture', supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'] },
+                { value: 'sonnet', displayName: 'Sonnet fixture', supportedEffortLevels: ['low', 'medium', 'high'] },
+                { value: 'haiku', displayName: 'Haiku fixture', supportedEffortLevels: ['low', 'medium', 'high'] },
+              ],
+            },
+          },
+        });
+      }
+    }
+  });
+  process.stdin.on('end', () => process.exit(0));
+} else {
+  process.env.LUMEN_FIXTURE_SESSION = session;
+  process.env.LUMEN_FIXTURE_RESUME = resume ? 'true' : 'false';
+  let input = '';
+  process.stdin.setEncoding('utf8');
+  process.stdin.on('data', (chunk) => {
+    input += chunk;
+  });
+  process.stdin.on('end', () => {
+    try {
+      emit({ type: 'system', subtype: 'init', session_id: session });
+      if (input.includes('DAEMON_TURN_FIXTURE')) {
+        fs.appendFileSync(path.join(process.cwd(), 'daemon-effect.txt'), 'once\n');
+        fs.writeFileSync(path.join(process.cwd(), 'daemon-native.txt'), session);
+        emit({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'daemon-write', name: 'Write', input: { file_path: 'daemon-effect.txt' } }] } });
+        emit({ type: 'stream_event', event: { delta: { text: 'DAEMON_PARTIAL' } } });
+        emit({ type: 'result', is_error: false, result: 'DAEMON_PARTIAL completed', session_id: session });
+        process.exit(0);
+      }
+      if (input.includes('DAEMON_RESUME_FIXTURE')) {
+        const effect = path.join(process.cwd(), 'daemon-effect.txt');
+        const lines = fs.existsSync(effect) ? fs.readFileSync(effect, 'utf8').trim().split(/\r?\n/).filter(Boolean) : [];
+        const nativePath = path.join(process.cwd(), 'daemon-native.txt');
+        const native = fs.existsSync(nativePath) ? fs.readFileSync(nativePath, 'utf8').trim() : '';
+        if (lines.length !== 1) throw new Error('The recorded effect must already exist exactly once');
+        if (process.env.LUMEN_FIXTURE_RESUME !== 'true' || native !== process.env.LUMEN_FIXTURE_SESSION) {
+          throw new Error('Expected the original native session');
+        }
+        emit({ type: 'result', is_error: false, result: 'DAEMON_RESUMED <!-- lumen-autopilot: done -->', session_id: session });
+        process.exit(0);
+      }
+      emit({ type: 'result', is_error: false, result: 'FIXTURE_REPLY', session_id: session });
+      process.exit(0);
+    } catch (error) {
+      process.stderr.write(`${error.message}\n`);
+      process.exit(1);
+    }
+  });
+}

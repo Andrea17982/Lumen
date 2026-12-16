@@ -216,7 +216,8 @@ try {
   const account = await client.call('add_account', { name: 'Packaged fixture', provider: 'claude' });
   const chat = await client.call('create_session', { workspace });
   const options = { mode: 'claude', accountId: account.id, model: 'sonnet', effort: 'low', accessMode: 'autopilot', autoReview: false };
-  const first = await turn(client, chat.id, 'DAEMON_TURN_FIXTURE on branch feat-packaged', options, 'DAEMON_PARTIAL');
+  // Only Auto turns naming an existing branch get a task worktree; the follow-up resumes it.
+  const first = await turn(client, chat.id, 'DAEMON_TURN_FIXTURE on branch feat-packaged', { ...options, mode: 'auto' }, 'DAEMON_PARTIAL');
   assert(!first.activity.some((a) => a.kind === 'error'), JSON.stringify(first.activity.filter((a) => a.kind === 'error')));
   const task = await client.call('task_worktree_status', { id: chat.id, preview: false });
   assert(task?.path && task.path !== workspace, 'the packaged app runs the turn in a task worktree');

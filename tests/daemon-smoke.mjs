@@ -1082,12 +1082,13 @@ console.log(spawnSync(process.execPath,['ipc-probe.mjs','nested'],{encoding:'utf
         await sleep(100);
       }
       assert(partial?.text.includes('Partial Antigravity work retained'), 'Antigravity partial text reaches the store before Stop');
-      const owned = JSON.parse(await readFile(path.join(agyFolder, 'agy-owned-pids.json'), 'utf8'));
       await client.call('cancel_run', { id: slow.id });
       await idle();
       const cancelled = (await client.call('get_messages', { id: slow.id })).at(-1);
       assert.equal(cancelled.text.trim(), 'Partial Antigravity work retained');
       assert.equal((await client.call('list_sessions', { search: '', offset: 0 })).find((s) => s.id === slow.id)?.status, 'interrupted');
+      assert(existsSync(path.join(agyFolder, 'agy-owned-pids.json')), 'Antigravity writes the owned PID record');
+      const owned = JSON.parse(await readFile(path.join(agyFolder, 'agy-owned-pids.json'), 'utf8'));
       for (let i = 0; i < 100 && owned.some((pid) => { try { process.kill(pid, 0); return true; } catch { return false; } }); i++) await sleep(50);
       for (const pid of owned) assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' }, `Antigravity owned child ${pid} ended with Stop`);
     }
