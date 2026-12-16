@@ -89,8 +89,18 @@ async function launchShell(shellExe) {
     stderr = (stderr + chunk).slice(-4000);
   });
   shell.once('exit', (code, signal) => {
-    if (shell && shell.exitCode !== null) stderr += `\nShell exited early: ${code ?? signal}`;
+    if (shell) stderr += `\nShell exited early: ${code ?? signal}`;
   });
+  // The shell creates its data folder only once Tauri has started; wait for it before asking
+  // daemonClient to resolve the folder (and report an early exit instead of hanging).
+  const started = Date.now();
+  while (!existsSync(data)) {
+    if (shell.exitCode !== null || shell.signalCode !== null) {
+      throw new Error(`installed shell exited before creating ${data} (${shell.exitCode ?? shell.signalCode})${stderr ? `:\n${stderr}` : ''}`);
+    }
+    if (Date.now() - started > 60_000) throw new Error(`installed shell did not create ${data} within 60s${stderr ? `:\n${stderr}` : ''}`);
+    await sleep(200);
+  }
   const client = await daemonClient(data, daemonExe, { useFixtures: true });
   let ready = false;
   for (let i = 0; i < 300 && !ready; i++) {
@@ -98,10 +108,12 @@ async function launchShell(shellExe) {
       await client.call('__status');
       ready = true;
     } catch {
+      if (shell.exitCode !== null || shell.signalCode !== null) break;
       await sleep(200);
     }
   }
   assert(ready, `installed shell did not start its bundled service${stderr ? `:\n${stderr}` : ''}`);
+  assert(shell.exitCode === null && shell.signalCode === null, `installed shell is not running${stderr ? `:\n${stderr}` : ''}`);
   return client;
 }
 async function stopShellAndService(client) {
