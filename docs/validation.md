@@ -2,6 +2,8 @@
 
 Automated checks, live observations and open limits. Evidence for earlier versions is in their Git tags.
 
+The [P1 certification matrix](certification.md) maps each launch-critical area to its fixture, real-app, installed-package and live evidence, including the gaps. Screen reader acceptance is in the [accessibility checklist](accessibility.md).
+
 ## Automated
 
 - Rust tests, linting, formatting, the daemon smoke test over IPC, and documentation and version checks run in CI. See the [development guide](development.md#checks).
