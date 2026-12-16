@@ -4,68 +4,66 @@
     <img src="docs/images/hero.svg" width="880" alt="lumen. Another AI subscription hub. This one comes with style and an automatic mode.">
   </picture>
   <p>
-    <a href="https://github.com/Andrea17982/Lumen/releases/latest"><strong>Download</strong></a> ·
+    <a href="https://github.com/Andrea17982/Lumen/releases"><strong>Download the 1.0 beta</strong></a> ·
+    <a href="https://andrea17982.github.io/Lumen/">Website</a> ·
     <a href="docs/README.md">Docs</a> ·
     <a href="README.it.md">Italiano</a>
   </p>
   <p>
     <a href="https://github.com/Andrea17982/Lumen/actions/workflows/ci.yml"><img src="https://github.com/Andrea17982/Lumen/actions/workflows/ci.yml/badge.svg" alt="Build and tests"></a>
-    <a href="https://github.com/Andrea17982/Lumen/releases"><img src="https://img.shields.io/github/v/release/Andrea17982/Lumen" alt="Latest release"></a>
+    <a href="https://github.com/Andrea17982/Lumen/releases"><img src="https://img.shields.io/badge/version-1.0.0--beta.1-orange" alt="Version 1.0.0-beta.1"></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
   </p>
+  <p><strong>1.0 public beta · Free core, MIT licensed · Lumen Pro prepared, not on sale yet</strong></p>
+  <img src="docs/images/demo.gif" width="880" alt="Lumen: a finished task with what changed and what was verified, then Settings">
 </div>
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/conversation-dark.png">
-  <img src="docs/images/conversation.png" alt="Lumen with a finished task: the request, the steps folded into one line, and the answer with what changed and what was checked">
-</picture>
+**Lumen is a local desktop app that puts your AI coding agents to work together.** You already pay for Claude Code, Codex, Antigravity, OpenCode, Cursor CLI, Factory Droid or Ollama: Lumen gives them one project, one memory and one place to work, and adds the official Anthropic, OpenAI and Google APIs when you want them. Auto picks the agent, model and reasoning for each request, keeps going when a subscription runs out, and keeps big work recoverable.
 
-I built Lumen because I was tired of juggling Claude, ChatGPT and other apps on the same project: switching app every time a quota ran out, carrying context across sessions, choosing models and reasoning, budgeting tokens. Lumen does that part, so I can get on with the work.
+**Lumen 1.0 is in public beta** (`1.0.0-beta.1`). It is a real release with a complete changelog and installers, but still beta software: keep backups and report bugs. The core is free and MIT licensed. **Lumen Pro is built in and visible, but there is no way to buy it in this beta**: the store opens later (10 €/year or 19 € once, 4 PCs), and the pricing, legal terms and activation screen are already prepared.
 
-It's free, MIT licensed and still in alpha. Try it, fork it, open an issue or send a pull request.
+> Lumen is an independent project. It is **not affiliated with, endorsed by or sponsored by Anthropic, OpenAI, Google, Cursor, Factory or any other provider named here**. Claude, Claude Code, ChatGPT, Codex, Gemini, Antigravity, OpenCode, Cursor and Factory Droid are trademarks of their respective owners.
 
-## What it does
+## Three reasons to use Lumen
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/auto-dark.svg">
-  <img src="docs/images/auto.svg" width="880" alt="Auto picks an agent, model and reasoning for each request: Claude Code, Codex, Antigravity, OpenCode, Cursor, Factory Droid or Ollama">
-</picture>
+1. **One prompt, every agent.** Auto chooses an available agent, model and reasoning for each request, shows its choice before starting and learns from the ones you change. When a quota runs out, another agent picks up where it left off.
+2. **Big work, verified and recoverable.** At Best quality, Orchestra plans a large task and shares it among your agents across subscriptions. Checks run after edits, failed checks go back to the writer, and checkpoints, worktrees and audit logs keep Stop, quota stops, crashes and handovers recoverable — never replayed.
+3. **Local, private, yours.** Your projects, conversations and keys stay on your computer. There is no Lumen cloud, no telemetry and no inference proxy: each CLI keeps its own login, API keys and Claude's one-year token live in the OS keychain, and Moli browses locally.
 
-- **Picks the agent, and learns your taste.** Auto chooses an available agent, model and reasoning, shows its choice before starting, and learns from the ones you change. When a quota runs out, another agent picks up where it left off.
-- **Asks the way you want.** Read only, approve edits as they come, or Autopilot.
-- **Splits big tasks by itself.** At Best quality, Orchestra plans a large task with one model and shares it among your agents, across subscriptions, once you approve the plan.
-- **One project memory.** Every agent reads the project's decisions from `LUMEN.md`.
-- **Keeps working in the background**, from the notification area if you want it there.
-- **Keeps tool output readable.** Long passing build and test logs shrink to their signal; failures, machine formats and the full log in `.lumen/spill/` stay intact.
+Everything else: one project memory in `LUMEN.md`, Read only / File edits / Ask first / Autopilot profiles, parallel workers and Publish PR, compact command output (RTK for Claude Code), Code Mode, Moli browser, recurring tasks and checks.
 
-### Measured before it shipped
+## Free vs Pro
 
-| | |
-| --- | --- |
-| **Code Mode** | Groups many tool calls into one script, after Anthropic's experimental approach. Automatic by default. |
-| **Lean replies** | Short answers and small changes, with rules condensed from [Chisle](https://github.com/JayPokale/Chisle). On for every agent except Codex. |
-| **Compact command output** | Claude Code's shell commands in Autopilot go through the bundled [RTK](https://github.com/rtk-ai/rtk): about 15% fewer tool calls, every answer still correct. |
-| **[Moli](https://github.com/lexmount/moli) browser** | A page's main content, dialogs included, and after a click only what changed. |
-| **Large MCP results** | Big JSON reaches the model as a short projection, with the full result one read away. |
+| | Free | Pro |
+| --- | --- | --- |
+| Core Lumen: agents, Auto routing, Orchestra, memory, checks, worktrees, Moli, Code Mode | Yes | Yes |
+| Search across all chats and projects | — | Yes |
+| Usage and quota history by account, agent and project | — | Yes |
+| Export conversations and projects to Markdown and PDF | — | Yes |
+| Remote control over a private LAN/VPN (TLS PWA, controlled access) | — | Yes |
+| Licence | MIT, free | **10 €/year** or **19 € once**, up to 4 PCs |
 
-All together, on six tasks against Lumen with every saving off: **18% to 35% fewer tokens** on each of the four agents, **about 30% fewer tool calls** on Codex and OpenCode, and Claude Code answered **12 of 12** instead of 10 of 12. Tried and left out: Code Mode for Codex, a review package, ranked memory, a repair journal, [context-mode](https://github.com/mksglu/context-mode) and [Graphiti](https://github.com/getzep/graphiti). [All the numbers](docs/validation.md#measured-changes).
+Pro features are licensed locally by the daemon with a key verified against Polar (the Merchant of Record) and covered by the [EULA](docs/legal/eula.md), [Privacy Notice](docs/legal/privacy.md) and [Refund Policy](docs/legal/refund.md) (also in [Italiano](docs/legal/eula.it.md)). **In this 1.0 beta Pro is not on sale yet and there is no purchase link**; the app shows its beta screen and will refuse activation with "not on sale yet". Prices and terms are ready for when sales open.
 
-<img src="docs/images/settings.png" alt="Lumen settings with Lean replies and Code Mode">
+## Install
 
-## Download
+**[Lumen 1.0.0-beta.1](https://github.com/Andrea17982/Lumen/releases)** — complete changelog and downloads in [Releases](https://github.com/Andrea17982/Lumen/releases); the changelog for this version is in [release notes](docs/release-notes/README.md).
 
-**[Lumen 0.27.0](https://github.com/Andrea17982/Lumen/releases/tag/v0.27.0)** for Windows x64 (setup and portable), macOS universal and Linux x64 (Debian and Ubuntu), with SHA-256 checksums. Windows may warn about unsigned packages. To build it yourself, see the [development guide](docs/development.md).
+- **Windows x64 (primary):** `Lumen_1.0.0-beta.1_x64-setup.exe` (NSIS, per-user) or the portable ZIP. Windows may warn about unsigned packages.
+- **macOS (universal):** `Lumen_1.0.0-beta.1_macos-universal.dmg`.
+- **Linux x64:** `Lumen_1.0.0-beta.1_linux-amd64.deb` (Debian/Ubuntu).
+- Compare downloads with `SHA256SUMS.txt` in the release assets. To build from source, see the [development guide](docs/development.md).
+
+Install the official CLIs you use (Claude Code, Codex, Antigravity, OpenCode, Cursor CLI, Factory Droid, Ollama) and sign in from Lumen or their own terminal. **Back up your Lumen data folder before beta updates.** Beta software may change or break; fixes arrive through signed updates when available, otherwise download the next release.
 
 ## Good to know
 
-Autopilot gives agents broad access to your machine and is not a sandbox. Each CLI signs in on its own; Lumen keeps only API keys and Claude Code's one-year sign-in, in the system keychain. [Validation](docs/validation.md) · [Security](SECURITY.md)
+Autopilot gives agents broad access to your machine and is not an OS sandbox. Read the [Security notes](SECURITY.md) and [Validation and known limits](docs/validation.md). Lumen never sees provider credentials beyond the OS keychain and never runs a network proxy; see the [Privacy Notice](docs/legal/privacy.md) for the exact network requests Lumen makes (licence checks, update checks, Moli pages and the providers you choose).
 
 ## How it's made
 
-The code, tests and docs are written by Claude Code under my direction; the product decisions are mine. That's a disclosure, not a security audit.
+The code, tests and docs are written by Claude Code under my direction; product decisions, accounts and releases are mine. That's a disclosure, not a security audit. Bug reports and ideas: [Issues](https://github.com/Andrea17982/Lumen/issues). If you want to support development there is [PayPal](https://www.paypal.com/cgi-bin/webscr?cmd=_donations&business=andreanastrobusiness1999%40gmail.com&currency_code=EUR&item_name=Support%20Lumen); it does not unlock Pro or anything else.
 
 Thanks to **Theo / pingdotgg, T3 Tools Inc. and the T3 Code contributors**: Lumen adapts parts of T3 Code's design ([sources and changes](src-tauri/resources/legal/t3code/ADAPTATIONS.md)). Thanks also to **Jay Pokale** for [Chisle](https://github.com/JayPokale/Chisle), to the **[RTK](https://github.com/rtk-ai/rtk) authors**, whose Apache-2.0 edition Lumen bundles, and to **[Moli](https://github.com/lexmount/moli)**, the bundled browser. [Licenses](THIRD_PARTY_NOTICES.md). No endorsement is implied.
 
-Bugs and ideas go in [Issues](https://github.com/Andrea17982/Lumen/issues). If you want to support it there's [PayPal](https://www.paypal.com/cgi-bin/webscr?cmd=_donations&business=andreanastrobusiness1999%40gmail.com&currency_code=EUR&item_name=Support%20Lumen); it doesn't unlock anything. — Andrea
-
-<sub>MIT © 2026 Andrea17982. Not affiliated with Anthropic, OpenAI, Google or the other providers named here.</sub>
+<sub>MIT © 2026 Andrea17982. Lumen is not affiliated with Anthropic, OpenAI, Google or the other providers named here.</sub>

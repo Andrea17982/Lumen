@@ -135,7 +135,7 @@ In **Settings → General**, Code Mode is one switch: on means `auto`, off means
   - On Claude Code, Lumen proxies Moli and MCP. Results over 8 KiB become context documents, and Claude sees only their first 2 KiB.
   - Codex and OpenCode keep their direct tools.
   - On Ollama, only measured families switch (currently gpt-oss). `ollamaCodeModels` forces Code Mode for exact model IDs.
-- **`on`**: scripts from the first call, for every provider. MCP tools are then reachable only from scripts.
+- **`on`**: scripts from the first call for Claude Code, Codex, OpenCode, Ollama and the API adapters; MCP tools are then reachable only from scripts. Antigravity, Cursor CLI and Factory Droid keep their classic tools.
 - **`off`**: classic tool calls only.
 
 Script limits: 200 calls, 8 in flight, 120 s and a 256 MiB heap. Each call follows the normal permission path.
