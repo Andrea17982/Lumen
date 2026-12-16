@@ -23,12 +23,15 @@ jobs:
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             bundle: nsis
+            artifact: lumen-Windows
           - os: macos-latest
             target: universal-apple-darwin
             bundle: app,dmg
+            artifact: lumen-macOS
           - os: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
             bundle: deb
+            artifact: lumen-Linux
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -48,6 +51,8 @@ jobs:
       - name: Linux system dependencies
         if: runner.os == 'Linux'
         run: |
+          # The runner image's occasional Microsoft repo signature 403 must not block the build.
+          sudo rm -f /etc/apt/sources.list.d/*microsoft*
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libpipewire-0.3-dev libspa-0.2-dev libclang-dev libxcb1-dev libxrandr-dev libdbus-1-dev libgbm-dev libegl-dev libwayland-dev
       - run: npm ci
@@ -138,10 +143,48 @@ jobs:
           ldd "$moli"
       - uses: actions/upload-artifact@v4
         with:
-          name: lumen-${{ runner.os }}
+          name: ${{ matrix.artifact }}
           path: release/*
           if-no-files-found: error
           compression-level: 0
+  lifecycle:
+    # Installs the real package from the package job, launches the installed app against the
+    # offline CLI fixtures, runs a fixture turn in a task worktree, reopens, reinstalls over it
+    # and verifies the conversation, worktree and single effect survived (P1 lifecycle matrix).
+    needs: package
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            artifact: lumen-Windows
+          - os: macos-latest
+            artifact: lumen-macOS
+          - os: ubuntu-24.04
+            artifact: lumen-Linux
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: release
+      - name: Linux runtime dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/*microsoft*
+          sudo apt-get update
+          sudo apt-get install -y xvfb dbus-x11 libwebkit2gtk-4.1-0 libayatana-appindicator3-1 librsvg2-2
+      - name: Installed package lifecycle (Windows, macOS)
+        if: runner.os != 'Linux'
+        run: node tests/package-lifecycle.mjs release
+      - name: Installed package lifecycle (Linux, virtual display)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a dbus-run-session -- node tests/package-lifecycle.mjs release
   manifest:
     # The updater manifest for a tagged release, from the signed artifacts of every platform.
     if: startsWith(github.ref, 'refs/tags/v')
@@ -167,7 +210,7 @@ jobs:
   release:
     # Publishes the tagged release with the installers, the updater manifest and checksums.
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [package, manifest]
+    needs: [package, manifest, lifecycle]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

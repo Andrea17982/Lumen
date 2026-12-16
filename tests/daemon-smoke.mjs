@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { mkdtemp, mkdir, writeFile, readFile, readdir, rm } from 'node:fs/promises';
 import { spawn, execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
@@ -1033,6 +1034,64 @@ console.log(spawnSync(process.execPath,['ipc-probe.mjs','nested'],{encoding:'utf
       ]);
       if (interopDaemon.exitCode === null) interopDaemon.kill();
     }
+    // Antigravity fixture: official metadata catalog (only Gemini models survive filtering),
+    // a read-only print turn, a quota stop that keeps partial text, and Stop ending the CLI
+    // and its owned child without losing the already streamed reply.
+    {
+      const agyFolder = await mkdtemp(path.join(data, 'antigravity-'));
+      const agy = await client.call('add_account', { name: 'Offline Antigravity', provider: 'antigravity' });
+      const models = await client.call('list_models', { id: agy.id, refresh: true });
+      assert.deepEqual(
+        models.map((m) => [m.id, m.name, m.efforts, m.isDefault]),
+        [['gemini-3.8-flash-low', 'Gemini Flash', ['low', 'high'], true]],
+        'Antigravity catalog keeps only Gemini models and their reasoning levels',
+      );
+      const agyOptions = { mode: 'antigravity', accountId: agy.id, model: 'gemini-3.8-flash-low', effort: 'low', accessMode: 'read-only', autoReview: false };
+      const idle = async () => {
+        for (let i = 0; i < 200; i++) {
+          if ((await client.call('__status')).idle) return;
+          await sleep(50);
+        }
+        assert.fail('Antigravity turn did not finish');
+      };
+      const turn = await client.call('create_session', { workspace: agyFolder });
+      await client.call('send_message', { id: turn.id, text: 'ANTIGRAVITY_TURN_FIXTURE', options: agyOptions });
+      await idle();
+      const reply = (await client.call('get_messages', { id: turn.id })).at(-1);
+      assert.equal(reply.text.trim(), 'GOOGLE_REPLY_OK');
+      assert(!reply.activity.some((a) => a.kind === 'error'), JSON.stringify(reply.activity.filter((a) => a.kind === 'error')));
+      assert(reply.activity.some((a) => a.kind === 'usage' && JSON.parse(a.text).latest === 42000), 'Antigravity reports observed input tokens');
+      assert(reply.activity.some((a) => a.kind === 'native' && JSON.parse(a.text).session === 'offline-agy'), 'Antigravity records its native conversation');
+      const quota = await client.call('create_session', { workspace: agyFolder });
+      await client.call('send_message', { id: quota.id, text: 'AG_CORPUS_QUOTA please', options: agyOptions });
+      await idle();
+      const stopped = (await client.call('get_messages', { id: quota.id })).at(-1);
+      assert.equal(stopped.text.trim(), 'Partial Antigravity work retained');
+      const quotaStop = JSON.parse(stopped.activity.find((a) => a.kind === 'quota-stop').text);
+      assert.equal(quotaStop.provider, 'antigravity');
+      assert.equal(quotaStop.reason, 'observed');
+      assert.equal(quotaStop.detail, 'Quota exhausted. Try again in 1 second.');
+      assert(stopped.activity.some((a) => a.kind === 'quota-reset' && !JSON.parse(a.text).estimated), 'Antigravity reset time is read from the error');
+      assert(stopped.activity.some((a) => a.kind === 'adapter-error' && JSON.parse(a.text).category === 'quota'), 'Antigravity classifies the quota error');
+      const slow = await client.call('create_session', { workspace: agyFolder });
+      await client.call('send_message', { id: slow.id, text: 'AG_CORPUS_SLOW please', options: agyOptions });
+      let partial;
+      for (let i = 0; i < 100; i++) {
+        partial = (await client.call('get_messages', { id: slow.id })).at(-1);
+        if (partial?.text.includes('Partial Antigravity work retained') && existsSync(path.join(agyFolder, 'agy-owned-pids.json'))) break;
+        await sleep(100);
+      }
+      assert(partial?.text.includes('Partial Antigravity work retained'), 'Antigravity partial text reaches the store before Stop');
+      await client.call('cancel_run', { id: slow.id });
+      await idle();
+      const cancelled = (await client.call('get_messages', { id: slow.id })).at(-1);
+      assert.equal(cancelled.text.trim(), 'Partial Antigravity work retained');
+      assert.equal((await client.call('list_sessions', { search: '', offset: 0 })).find((s) => s.id === slow.id)?.status, 'interrupted');
+      assert(existsSync(path.join(agyFolder, 'agy-owned-pids.json')), 'Antigravity writes the owned PID record');
+      const owned = JSON.parse(await readFile(path.join(agyFolder, 'agy-owned-pids.json'), 'utf8'));
+      for (let i = 0; i < 100 && owned.some((pid) => { try { process.kill(pid, 0); return true; } catch { return false; } }); i++) await sleep(50);
+      for (const pid of owned) assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' }, `Antigravity owned child ${pid} ended with Stop`);
+    }
   }
   await client.call('__shutdown');
   await new Promise((resolve) =>
@@ -1070,6 +1129,7 @@ console.log(spawnSync(process.execPath,['ipc-probe.mjs','nested'],{encoding:'utf
             'Auto resumes the same model, effort and project folder after quota and a daemon crash without replay',
             'A quota stop states the provider reset time and continues on an equivalent model elsewhere without replay',
             'Auto falls back to the OpenCode Go emergency model only when every Claude and ChatGPT account is out of quota',
+            'Antigravity catalog, read-only turn, quota stop and Stop with owned children work through the offline fixture',
           ] : []),
           'hard crash cleans owned descendants and preserves unrelated processes',
         ],
