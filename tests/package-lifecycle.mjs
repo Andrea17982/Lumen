@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { mkdtemp } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { daemonClient, sleep } from './daemon-harness.mjs';
 
@@ -20,7 +20,9 @@ assert(existsSync(release), `missing release directory ${release}`);
 const platform = process.platform;
 const exe = platform === 'win32' ? '.exe' : '';
 const dataId = 'io.github.andrea17982.lumen';
-const tmp = await mkdtemp(path.join(tmpdir(), 'lumen-package-'));
+// macOS /var/folders (tmpdir) and /tmp are symlinks; Tauri's starting-binary guard refuses a
+// symlinked executable path, so the macOS work folder lives directly under the user's home.
+const tmp = await mkdtemp(path.join(platform === 'darwin' ? homedir() : tmpdir(), 'lumen-package-'));
 let shell;
 let daemonPid = null;
 let installed = false;
@@ -81,6 +83,7 @@ async function launchShell(shellExe) {
     stdio: ['ignore', 'ignore', 'pipe'],
     env: {
       ...process.env,
+      HOME: homedir(),
       PATH: [path.resolve('tests/fixtures/cli'), process.env.PATH].join(path.delimiter),
       ...(platform === 'linux' ? { WEBKIT_DISABLE_COMPOSITING_MODE: '1', WEBKIT_DISABLE_DMABUF_RENDERER: '1' } : {}),
     },
