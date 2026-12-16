@@ -155,6 +155,69 @@ struct Client {
     input: tokio::process::ChildStdin,
     output: BufReader<tokio::process::ChildStdout>,
     next: u64,
+    /// Tool calls of the turn not yet shown: id and latest title (`tool_update`).
+    tools: Vec<(String, String)>,
+}
+
+/// One `tool` activity per OpenCode tool call. ACP sends the call, then updates that repeat
+/// or refine its title (`shell`, then `git status --short`): every titled event used to add
+/// another activity, so the transcript listed each call two or three times. The activity now
+/// carries the latest title and is emitted when the call ends (`flush_tools` shows the rest).
+fn tool_update(pending: &mut Vec<(String, String)>, u: &Value, emit: &mut impl FnMut(Activity)) {
+    // ACP always sends a toolCallId; keep the title of a malformed event under a shared key
+    // rather than losing it, as the parser did before the dedupe.
+    let id = u["toolCallId"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .unwrap_or("tool");
+    let done = ["completed", "failed"].iter().any(|s| u["status"] == *s);
+    emit(Activity {
+        kind: if done { "tool-end" } else { "tool-start" }.into(),
+        text: json!({"id":id}).to_string(),
+    });
+    let slot = match pending.iter().position(|(known, _)| known == id) {
+        Some(i) => i,
+        None => {
+            pending.push((id.to_owned(), String::new()));
+            pending.len() - 1
+        }
+    };
+    if let Some(title) = u["title"].as_str().filter(|t| !t.is_empty()) {
+        pending[slot].1 = title.to_owned();
+    }
+    if done {
+        let (_, title) = pending.remove(slot);
+        if !title.is_empty() {
+            emit(Activity {
+                kind: "tool".into(),
+                text: title,
+            });
+        }
+    }
+}
+
+/// The calls a turn left without an end event still appear once, in the order they started.
+fn flush_tools(pending: &mut Vec<(String, String)>, emit: &mut impl FnMut(Activity)) {
+    for (_, title) in pending.drain(..) {
+        if !title.is_empty() {
+            emit(Activity {
+                kind: "tool".into(),
+                text: title,
+            });
+        }
+    }
+}
+
+/// Cancellation and stream errors drop the pending RPC before its response; any titled calls
+/// still in flight must reach the transcript exactly once.
+fn settle_tools<T>(
+    pending: &mut Vec<(String, String)>,
+    result: &Result<T, String>,
+    emit: &mut impl FnMut(Activity),
+) {
+    if result.is_err() {
+        flush_tools(pending, emit);
+    }
 }
 impl Client {
     async fn send(&mut self, v: Value) -> Result<(), String> {
@@ -244,6 +307,7 @@ impl Client {
                 continue;
             }
             if v["id"] == id && v.get("method").is_none() {
+                flush_tools(&mut self.tools, emit);
                 if v.get("error").is_some() {
                     let raw = v["error"].to_string();
                     if crate::limits::is_rate_limit(&raw) {
@@ -295,18 +359,7 @@ impl Client {
                         if u["sessionUpdate"] == "tool_call" {
                             providers::move_progress(text, emit);
                         }
-                        let id = u["toolCallId"].as_str().unwrap_or("tool");
-                        let done = ["completed", "failed"].iter().any(|s| u["status"] == *s);
-                        emit(Activity {
-                            kind: if done { "tool-end" } else { "tool-start" }.into(),
-                            text: json!({"id":id}).to_string(),
-                        });
-                        if let Some(title) = u["title"].as_str() {
-                            emit(Activity {
-                                kind: "tool".into(),
-                                text: title.into(),
-                            })
-                        }
+                        tool_update(&mut self.tools, u, emit);
                     }
                     "available_commands_update"
                     | "config_option_update"
@@ -345,9 +398,110 @@ fn append_chunk(text: &mut String, chunk: &str, emit: &mut impl FnMut(Activity))
     });
 }
 
+#[allow(clippy::too_many_arguments)]
+async fn drive(
+    client: &mut Client,
+    mut cancel: watch::Receiver<bool>,
+    emit: &mut impl FnMut(Activity),
+    access: AccessMode,
+    id: &str,
+    workspace: &str,
+    servers: Vec<Value>,
+    model: Option<&str>,
+    effort: &str,
+    prompt: &str,
+) -> Result<String, String> {
+    let run = async {
+        let mut ignored = String::new();
+        let init = client
+            .rpc(
+                "initialize",
+                json!({"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false},"clientInfo":{"name":"Lumen","version":env!("CARGO_PKG_VERSION")}}),
+                access,
+                emit,
+                false,
+                &mut ignored,
+            )
+            .await?;
+        if init["protocolVersion"] != 1 || init["agentCapabilities"]["loadSession"] != true {
+            return Err("OpenCode ACP native session loading is unavailable".into());
+        }
+        client
+            .rpc(
+                "session/load",
+                json!({"sessionId":id,"cwd":workspace,"mcpServers":servers}),
+                access,
+                emit,
+                false,
+                &mut ignored,
+            )
+            .await?;
+        for (option, value) in [("model", model.unwrap_or("")), ("effort", effort)] {
+            if value.is_empty() {
+                continue;
+            }
+            let selected = client
+                .rpc(
+                    "session/set_config_option",
+                    json!({"sessionId":id,"configId":option,"value":value}),
+                    access,
+                    emit,
+                    false,
+                    &mut ignored,
+                )
+                .await?;
+            if !selected["configOptions"].as_array().is_some_and(|options| {
+                options
+                    .iter()
+                    .any(|o| o["id"] == option && o["currentValue"] == value)
+            }) {
+                return Err(format!(
+                    "OpenCode did not confirm the requested {option}; no prompt sent"
+                ));
+            }
+        }
+        emit(Activity {
+            kind: "session".into(),
+            text: id.to_owned(),
+        });
+        let mut text = String::new();
+        let end = client
+            .rpc(
+                "session/prompt",
+                json!({"sessionId":id,"prompt":crate::providers::wire_prompt(&Provider::Opencode, prompt)}),
+                access,
+                emit,
+                true,
+                &mut text,
+            )
+            .await?;
+        if end["stopReason"] == "cancelled" {
+            return Err("Cancelled".into());
+        }
+        if end["stopReason"] != "end_turn" {
+            return Err("OpenCode turn stopped before completion; partial work retained".into());
+        }
+        if text.trim().is_empty() {
+            return Err("OpenCode returned no assistant text".into());
+        }
+        Ok(text)
+    };
+    let result = tokio::select! {biased;_=cancel.changed()=>Err("Cancelled".into()),r=run=>r};
+    settle_tools(&mut client.tools, &result, emit);
+    if result.as_ref().is_err_and(|e| e == "Cancelled") {
+        let _ = tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            client
+                .send(json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":id}})),
+        )
+        .await;
+    }
+    result
+}
+
 pub async fn execute(
     input: Invocation<'_>,
-    mut cancel: watch::Receiver<bool>,
+    cancel: watch::Receiver<bool>,
     mut emit: impl FnMut(Activity),
 ) -> Result<String, String> {
     let workspace = dunce::canonicalize(input.workspace).map_err(|_| "Project unavailable")?;
@@ -411,85 +565,21 @@ pub async fn execute(
         input: child.stdin.take().ok_or("Missing ACP input")?,
         output: BufReader::new(child.stdout.take().ok_or("Missing ACP output")?),
         next: 0,
+        tools: Vec::new(),
     };
-    let run = async {
-        let mut ignored = String::new();
-        let init=client.rpc("initialize",json!({"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false},"clientInfo":{"name":"Lumen","version":env!("CARGO_PKG_VERSION")}}),input.access,&mut emit,false,&mut ignored).await?;
-        if init["protocolVersion"] != 1 || init["agentCapabilities"]["loadSession"] != true {
-            return Err("OpenCode ACP native session loading is unavailable".into());
-        }
-        client
-            .rpc(
-                "session/load",
-                json!({"sessionId":id,"cwd":workspace,"mcpServers":servers}),
-                input.access,
-                &mut emit,
-                false,
-                &mut ignored,
-            )
-            .await?;
-        for (option, value) in [
-            ("model", input.model.unwrap_or("")),
-            ("effort", input.effort),
-        ] {
-            if value.is_empty() {
-                continue;
-            }
-            let selected = client
-                .rpc(
-                    "session/set_config_option",
-                    json!({"sessionId":id,"configId":option,"value":value}),
-                    input.access,
-                    &mut emit,
-                    false,
-                    &mut ignored,
-                )
-                .await?;
-            if !selected["configOptions"].as_array().is_some_and(|options| {
-                options
-                    .iter()
-                    .any(|o| o["id"] == option && o["currentValue"] == value)
-            }) {
-                return Err(format!(
-                    "OpenCode did not confirm the requested {option}; no prompt sent"
-                ));
-            }
-        }
-        emit(Activity {
-            kind: "session".into(),
-            text: id.clone(),
-        });
-        let mut text = String::new();
-        let end = client
-            .rpc(
-                "session/prompt",
-                json!({"sessionId":id,"prompt":crate::providers::wire_prompt(&Provider::Opencode, input.prompt)}),
-                input.access,
-                &mut emit,
-                true,
-                &mut text,
-            )
-            .await?;
-        if end["stopReason"] == "cancelled" {
-            return Err("Cancelled".into());
-        }
-        if end["stopReason"] != "end_turn" {
-            return Err("OpenCode turn stopped before completion; partial work retained".into());
-        }
-        if text.trim().is_empty() {
-            return Err("OpenCode returned no assistant text".into());
-        }
-        Ok(text)
-    };
-    let result = tokio::select! {biased;_=cancel.changed()=>Err("Cancelled".into()),r=run=>r};
-    if result.as_ref().is_err_and(|e| e == "Cancelled") {
-        let _ = tokio::time::timeout(
-            std::time::Duration::from_secs(1),
-            client
-                .send(json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":id}})),
-        )
-        .await;
-    }
+    let result = drive(
+        &mut client,
+        cancel,
+        &mut emit,
+        input.access,
+        &id,
+        &workspace.to_string_lossy(),
+        servers,
+        input.model,
+        input.effort,
+        input.prompt,
+    )
+    .await;
     drop(client);
     child.finish(result.is_ok()).await?;
     result
@@ -508,6 +598,304 @@ mod tests {
         assert!(seen.iter().all(|a| a.kind == "delta"));
         assert_eq!(seen.iter().map(|a| a.text.len()).sum::<usize>(), text.len());
         assert!(text.ends_with("chunk 199; "));
+    }
+
+    #[test]
+    fn each_tool_call_is_one_activity_with_its_latest_title() {
+        // The ACP sequence OpenCode 2.5 sends (15/12/2026): a call, then updates that repeat or
+        // refine the title. It used to give "edit, edit" and "shell, git status, git status".
+        let events = [
+            json!({"sessionUpdate":"tool_call","toolCallId":"a","title":"edit","status":"pending"}),
+            json!({"sessionUpdate":"tool_call_update","toolCallId":"a","title":"edit","status":"completed"}),
+            json!({"sessionUpdate":"tool_call","toolCallId":"b","title":"shell","status":"pending"}),
+            json!({"sessionUpdate":"tool_call_update","toolCallId":"b","title":"git status --short","status":"in_progress"}),
+            json!({"sessionUpdate":"tool_call_update","toolCallId":"b","title":"git status --short","status":"completed"}),
+            json!({"sessionUpdate":"tool_call","toolCallId":"c","title":"read","status":"pending"}),
+            json!({"sessionUpdate":"tool_call_update","toolCallId":"c","status":"failed"}),
+            // Cancelled turn: no end event.
+            json!({"sessionUpdate":"tool_call","toolCallId":"d","title":"grep","status":"pending"}),
+        ];
+        let mut pending = vec![];
+        let mut seen = vec![];
+        for e in &events {
+            tool_update(&mut pending, e, &mut |a| seen.push(a));
+        }
+        flush_tools(&mut pending, &mut |a| seen.push(a));
+        let tools: Vec<_> = seen
+            .iter()
+            .filter(|a| a.kind == "tool")
+            .map(|a| a.text.as_str())
+            .collect();
+        assert_eq!(tools, ["edit", "git status --short", "read", "grep"]);
+        assert_eq!(seen.iter().filter(|a| a.kind == "tool-end").count(), 3);
+        assert_eq!(seen.iter().filter(|a| a.kind == "tool-start").count(), 5);
+        assert!(pending.is_empty());
+    }
+
+    #[test]
+    fn interleaved_tool_updates_keep_each_call_title() {
+        let events = [
+            json!({"sessionUpdate":"tool_call","toolCallId":"a","title":"read","status":"pending"}),
+            json!({"sessionUpdate":"tool_call","toolCallId":"b","title":"grep","status":"pending"}),
+            json!({"sessionUpdate":"tool_call_update","toolCallId":"b","title":"grep auth","status":"in_progress"}),
+            json!({"sessionUpdate":"tool_call_update","toolCallId":"b","title":"grep auth","status":"completed"}),
+            json!({"sessionUpdate":"tool_call_update","toolCallId":"a","title":"read main.rs","status":"completed"}),
+        ];
+        let mut pending = vec![];
+        let mut seen = vec![];
+        for e in &events {
+            tool_update(&mut pending, e, &mut |a| seen.push(a));
+        }
+        let tools: Vec<_> = seen
+            .iter()
+            .filter(|a| a.kind == "tool")
+            .map(|a| a.text.as_str())
+            .collect();
+        assert_eq!(tools, ["grep auth", "read main.rs"]);
+        assert!(pending.is_empty());
+    }
+
+    #[test]
+    fn tool_events_without_an_id_keep_one_title() {
+        let mut pending = vec![];
+        let mut seen = vec![];
+        for update in [
+            json!({"sessionUpdate":"tool_call","title":"unnamed","status":"pending"}),
+            json!({"sessionUpdate":"tool_call_update","toolCallId":"","title":"renamed","status":"completed"}),
+        ] {
+            tool_update(&mut pending, &update, &mut |a| seen.push(a));
+        }
+        let tools: Vec<_> = seen
+            .iter()
+            .filter(|a| a.kind == "tool")
+            .map(|a| a.text.as_str())
+            .collect();
+        assert_eq!(tools, ["renamed"]);
+        assert!(pending.is_empty());
+    }
+
+    fn fake_acp(script: &str) -> (tokio::process::Child, Client) {
+        let mut command = crate::proc::command("node");
+        command
+            .args(["-e", script])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null());
+        let mut child = command.spawn().unwrap();
+        let client = Client {
+            input: child.stdin.take().unwrap(),
+            output: BufReader::new(child.stdout.take().unwrap()),
+            next: 0,
+            tools: Vec::new(),
+        };
+        (child, client)
+    }
+
+    fn fake_preamble(cancel_log: Option<&std::path::Path>) -> String {
+        let mut script = String::from(
+            r#"const rl=require('readline').createInterface({input:process.stdin});
+rl.on('line',(line)=>{const m=JSON.parse(line);
+if(m.method==='initialize'){console.log(JSON.stringify({jsonrpc:'2.0',id:m.id,result:{protocolVersion:1,agentCapabilities:{loadSession:true}}}));return;}
+if(m.method==='session/load'){console.log(JSON.stringify({jsonrpc:'2.0',id:m.id,result:{}}));return;}
+"#,
+        );
+        if let Some(path) = cancel_log {
+            let path = serde_json::to_string(&path.to_string_lossy().to_string()).unwrap();
+            script.push_str(&format!(
+                "if(m.method==='session/cancel'){{require('fs').appendFileSync({path},JSON.stringify(m.params)+'\\n');return;}}\n"
+            ));
+        }
+        script.push_str(
+            r#"if(m.method==='session/prompt'){console.log(JSON.stringify({jsonrpc:'2.0',method:'session/update',params:{sessionId:'ses_test',update:{sessionUpdate:'tool_call',toolCallId:'t1',title:'search files',status:'pending'}}}));
+"#,
+        );
+        script
+    }
+
+    fn cancel_marker(name: &str) -> std::path::PathBuf {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        std::env::temp_dir().join(format!(
+            "lumen-acp-{name}-{}-{unique}.log",
+            std::process::id()
+        ))
+    }
+
+    async fn read_cancel_log(path: &std::path::Path) -> String {
+        for _ in 0..40 {
+            if let Ok(text) = std::fs::read_to_string(path) {
+                if !text.is_empty() {
+                    return text;
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        String::new()
+    }
+
+    #[tokio::test]
+    async fn drive_flushes_a_pending_tool_on_cancellation() {
+        let marker = cancel_marker("cancel");
+        let preamble = fake_preamble(Some(&marker));
+        let script = format!("{preamble}setInterval(()=>{{}},1000);return;}}else if(m.id){{console.log(JSON.stringify({{jsonrpc:'2.0',id:m.id,result:{{}}}}));}}}});");
+        let (mut child, mut client) = fake_acp(&script);
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = seen.clone();
+        let started = std::sync::Arc::new(tokio::sync::Notify::new());
+        let started_emit = started.clone();
+        let mut emit = |a: Activity| {
+            if a.kind == "tool-start" {
+                started_emit.notify_one();
+            }
+            sink.lock().unwrap().push(a);
+        };
+        let (tx, rx) = watch::channel(false);
+        let cancel = tokio::spawn(async move {
+            let _ =
+                tokio::time::timeout(std::time::Duration::from_secs(5), started.notified()).await;
+            let _ = tx.send(true);
+        });
+        let result = drive(
+            &mut client,
+            rx,
+            &mut emit,
+            AccessMode::Autopilot,
+            "ses_test",
+            "work",
+            vec![],
+            None,
+            "",
+            "hi",
+        )
+        .await;
+        cancel.await.unwrap();
+        assert_eq!(result.unwrap_err(), "Cancelled");
+        {
+            let seen = seen.lock().unwrap();
+            let tools: Vec<_> = seen.iter().filter(|a| a.kind == "tool").collect();
+            assert_eq!(tools.len(), 1);
+            assert_eq!(tools[0].text, "search files");
+        }
+        assert!(client.tools.is_empty());
+        let log = read_cancel_log(&marker).await;
+        assert_eq!(log.trim(), r#"{"sessionId":"ses_test"}"#);
+        let _ = std::fs::remove_file(&marker);
+        drop(client);
+        let _ = child.kill().await;
+    }
+
+    #[tokio::test]
+    async fn drive_flushes_a_pending_tool_on_stream_error() {
+        let marker = cancel_marker("stream-error");
+        let preamble = fake_preamble(Some(&marker));
+        let script = format!("{preamble}process.stdout.write('',()=>process.exit(0));return;}}else if(m.id){{console.log(JSON.stringify({{jsonrpc:'2.0',id:m.id,result:{{}}}}));}}}});");
+        let (mut child, mut client) = fake_acp(&script);
+        let mut seen = Vec::new();
+        let mut emit = |a: Activity| seen.push(a);
+        let (_tx, rx) = watch::channel(false);
+        let result = drive(
+            &mut client,
+            rx,
+            &mut emit,
+            AccessMode::Autopilot,
+            "ses_test",
+            "work",
+            vec![],
+            None,
+            "",
+            "hi",
+        )
+        .await;
+        assert_eq!(
+            result.unwrap_err(),
+            "OpenCode ACP stream is incomplete or oversized"
+        );
+        let tools: Vec<_> = seen.iter().filter(|a| a.kind == "tool").collect();
+        assert_eq!(tools.len(), 1);
+        assert_eq!(tools[0].text, "search files");
+        assert!(client.tools.is_empty());
+        assert!(
+            !marker.exists(),
+            "a stream error must not send session/cancel"
+        );
+        drop(client);
+        let _ = child.kill().await;
+    }
+
+    #[tokio::test]
+    async fn drive_flushes_a_pending_tool_on_json_rpc_error() {
+        let marker = cancel_marker("rpc-error");
+        let preamble = fake_preamble(Some(&marker));
+        let script = format!("{preamble}console.log(JSON.stringify({{jsonrpc:'2.0',id:m.id,error:{{code:-32000,message:'boom'}}}}));return;}}else if(m.id){{console.log(JSON.stringify({{jsonrpc:'2.0',id:m.id,result:{{}}}}));}}}});");
+        let (mut child, mut client) = fake_acp(&script);
+        let mut seen = Vec::new();
+        let mut emit = |a: Activity| seen.push(a);
+        let (_tx, rx) = watch::channel(false);
+        let result = drive(
+            &mut client,
+            rx,
+            &mut emit,
+            AccessMode::Autopilot,
+            "ses_test",
+            "work",
+            vec![],
+            None,
+            "",
+            "hi",
+        )
+        .await;
+        assert_eq!(
+            result.unwrap_err(),
+            "OpenCode ACP session/prompt failed; verify native session, model and permissions"
+        );
+        let tools: Vec<_> = seen.iter().filter(|a| a.kind == "tool").collect();
+        assert_eq!(tools.len(), 1);
+        assert_eq!(tools[0].text, "search files");
+        assert!(client.tools.is_empty());
+        assert!(
+            !marker.exists(),
+            "a JSON-RPC error must not send session/cancel"
+        );
+        drop(client);
+        let _ = child.kill().await;
+    }
+
+    #[tokio::test]
+    async fn drive_shows_each_successful_tool_once() {
+        let marker = cancel_marker("success");
+        let preamble = fake_preamble(Some(&marker));
+        let script = format!(
+            "{preamble}console.log(JSON.stringify({{jsonrpc:'2.0',method:'session/update',params:{{sessionId:'ses_test',update:{{sessionUpdate:'tool_call_update',toolCallId:'t1',title:'git status --short',status:'completed'}}}}}}));\
+console.log(JSON.stringify({{jsonrpc:'2.0',method:'session/update',params:{{sessionId:'ses_test',update:{{sessionUpdate:'agent_message_chunk',content:{{type:'text',text:'done'}}}}}}}}));\
+console.log(JSON.stringify({{jsonrpc:'2.0',id:m.id,result:{{stopReason:'end_turn'}}}}));return;}}else if(m.id){{console.log(JSON.stringify({{jsonrpc:'2.0',id:m.id,result:{{}}}}));}}}});"
+        );
+        let (mut child, mut client) = fake_acp(&script);
+        let mut seen = Vec::new();
+        let mut emit = |a: Activity| seen.push(a);
+        let (_tx, rx) = watch::channel(false);
+        let result = drive(
+            &mut client,
+            rx,
+            &mut emit,
+            AccessMode::Autopilot,
+            "ses_test",
+            "work",
+            vec![],
+            None,
+            "",
+            "hi",
+        )
+        .await;
+        assert_eq!(result.unwrap(), "done");
+        let tools: Vec<_> = seen.iter().filter(|a| a.kind == "tool").collect();
+        assert_eq!(tools.len(), 1);
+        assert_eq!(tools[0].text, "git status --short");
+        assert!(client.tools.is_empty());
+        assert!(!marker.exists());
+        drop(client);
+        let _ = child.kill().await;
     }
 
     #[test]
