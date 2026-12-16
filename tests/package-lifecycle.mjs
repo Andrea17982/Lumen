@@ -136,11 +136,20 @@ async function waitIdle(client) {
 }
 async function turn(client, chatId, text, options, expected) {
   await client.call('send_message', { id: chatId, text, options });
-  await until(`reply containing ${expected}`, async () => {
-    const messages = await client.call('get_messages', { id: chatId });
-    const last = messages.at(-1);
-    return last?.role === 'assistant' && last.text.includes(expected);
-  }, 60_000, 150);
+  try {
+    await until(`reply containing ${expected}`, async () => {
+      const messages = await client.call('get_messages', { id: chatId });
+      const last = messages.at(-1);
+      return last?.role === 'assistant' && last.text.includes(expected);
+    }, 60_000, 150);
+  } catch (error) {
+    const last = await client.call('get_messages', { id: chatId }).then((m) => m.at(-1)).catch(() => null);
+    const activity = last?.activity
+      ?.filter((a) => a.kind === 'error' || a.kind === 'adapter-error' || a.kind === 'quota-stop')
+      .map((a) => `${a.kind}: ${a.text}`)
+      .join('; ');
+    throw new Error(`${error.message}; last reply text=${JSON.stringify(last?.text)}; ${activity ?? 'no activity'}`);
+  }
   await waitIdle(client);
   return (await client.call('get_messages', { id: chatId })).at(-1);
 }
@@ -180,7 +189,8 @@ try {
     const apps = path.join(tmp, 'Applications');
     mkdirSync(apps, { recursive: true });
     const app = path.join(apps, 'Lumen.app');
-    cpSync(path.join(mount, 'Lumen.app'), app, { recursive: true, verbatimSymlinks: true });
+    // ditto preserves the bundle's symlinks, permissions and code signature.
+    run('ditto', [path.join(mount, 'Lumen.app'), app]);
     run('hdiutil', ['detach', mount]);
     installed = true;
     shellExe = path.join(app, 'Contents', 'MacOS', 'Lumen');
@@ -254,7 +264,7 @@ try {
     run('hdiutil', ['attach', '-nobrowse', '-readonly', '-mountpoint', mount, dmg]);
     const app = path.join(tmp, 'Applications', 'Lumen.app');
     rmSync(app, { recursive: true, force: true });
-    cpSync(path.join(mount, 'Lumen.app'), app, { recursive: true, verbatimSymlinks: true });
+    run('ditto', [path.join(mount, 'Lumen.app'), app]);
     run('hdiutil', ['detach', mount]);
   } else {
     const deb = file('Lumen_', '.deb');
