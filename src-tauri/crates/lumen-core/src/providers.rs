@@ -819,21 +819,34 @@ async fn execute_inner(
     }
     c.args(args);
     let prompt = if *p == Provider::Antigravity {
-        let mut prompt = if input.access == AccessMode::ReadOnly {
-            crate::turns::without_graph(input.prompt)
-        } else {
-            input.prompt.to_owned()
-        };
-        if input.access == AccessMode::ReadOnly {
-            prompt.push_str(
-                "\nRead-only Antigravity: inspect only project files with the built-in search, list and read tools. Do not run shell commands and do not read account, configuration or MCP files.",
-            );
-        }
-        format!("{}\n", wire_prompt(p, &prompt))
+        antigravity_prompt(input.prompt, input.access)
     } else {
         input.prompt.to_owned()
     };
     run_command(c, &prompt, p, cancel, emit).await
+}
+
+/// Antigravity's headless tools have two sharp edges (reproduced on Windows): file tools
+/// require absolute paths, and a stdin-reading shell command such as `rg pattern` without a
+/// path waits forever for input. Naming both in the prompt avoids turns that stall on their
+/// first file read or search. ReadOnly turns are told not to run shell commands at all, so
+/// they only receive the file-path note.
+fn antigravity_prompt(prompt: &str, access: AccessMode) -> String {
+    let mut text = if access == AccessMode::ReadOnly {
+        crate::turns::without_graph(prompt)
+    } else {
+        prompt.to_owned()
+    };
+    if access == AccessMode::ReadOnly {
+        text.push_str(
+            "\nRead-only Antigravity: inspect only project files with the built-in search, list and read tools. Do not run shell commands and do not read account, configuration or MCP files.\nAntigravity tool note: file tools require absolute paths.",
+        );
+    } else {
+        text.push_str(
+            "\nAntigravity tool notes: file tools require absolute paths; when using ripgrep, pass an explicit path such as . so it does not wait for stdin.",
+        );
+    }
+    format!("{}\n", wire_prompt(&Provider::Antigravity, &text))
 }
 
 /// A git command that only inspects the repository, allowed in every restricted Claude mode.
@@ -1795,6 +1808,34 @@ mod tests {
         assert_eq!(
             (a[0].kind.as_str(), a[0].text.as_str()),
             ("error", "empty prompt")
+        );
+    }
+
+    #[test]
+    fn antigravity_prompt_names_absolute_paths_and_rg_input() {
+        let graph = "before\n<lumen-graph>\nhint\n</lumen-graph>\nafter";
+        let autopilot = antigravity_prompt(graph, AccessMode::Autopilot);
+        assert!(autopilot.ends_with('\n'));
+        let wire: Value = serde_json::from_str(autopilot.trim_end()).expect("wire prompt json");
+        assert_eq!(wire["event"], "user");
+        let content = wire["message"]["content"].as_str().unwrap();
+        assert!(content.starts_with(graph));
+        assert!(content.contains("absolute paths"));
+        assert!(content.contains("ripgrep"));
+        assert!(content.contains("explicit path such as ."));
+        assert!(!content.contains("Read-only Antigravity"));
+
+        let read_only = antigravity_prompt(graph, AccessMode::ReadOnly);
+        assert!(read_only.ends_with('\n'));
+        let wire: Value = serde_json::from_str(read_only.trim_end()).expect("wire prompt json");
+        let content = wire["message"]["content"].as_str().unwrap();
+        assert!(content.contains("before\nafter"));
+        assert!(!content.contains("<lumen-graph>"));
+        assert!(content.contains("Read-only Antigravity"));
+        assert!(content.contains("absolute paths"));
+        assert!(
+            !content.contains("ripgrep"),
+            "ReadOnly must not invite shell use"
         );
     }
     #[test]
