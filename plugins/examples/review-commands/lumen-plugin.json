@@ -3,7 +3,7 @@
   "name": "Review commands",
   "version": "1.0.0",
   "description": "Slash commands that expand to review prompts and a shared review skill.",
-  "lumen": ">=0.10.0 <1.0.0",
+  "lumen": ">=0.10.0 <1.1.0",
   "contributes": {
     "slashCommands": [
       {

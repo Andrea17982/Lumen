@@ -30,9 +30,11 @@ The [P1 certification matrix](certification.md) maps each launch-critical area t
 
 ## Current release evidence
 
-- **0.27.0.** Windows checks on the feature branches passed 524 Rust tests (17 ignored), 144 Vitest tests and eight targeted Playwright tests for guided sign-in, setup and repair using offline CLI fixtures. The real WebView2 app restored a masked OpenCode sign-in and removed the field after cancellation. A separate metadata-only Codex catalog check returned GPT-6.3 Astra. No live login or payment was tested.
+- **1.0.0-beta.1 (16 Dec 2026).** Windows checks passed the full Rust workspace tests, Clippy, formatting, the daemon smoke test (now including Antigravity catalog, read-only turn, quota stop and Stop with owned children) and docs/version checks; the web job passed typecheck, 144 Vitest tests and the Playwright UI suites; real WebDriver app tests passed. The release-builds workflow packages Windows, macOS and Linux installers and runs the installed-package lifecycle job (install, fixture worktree turn, reopen, reinstall/upgrade, reopen) on all three OSes. See the [P1 certification matrix](certification.md) for the per-area evidence and explicit gaps (no live Claude/Codex turns in this pass, no Polar test-mode purchases, NVDA/Narrator acceptance pending owner). No live login or payment was tested for this release.
 
 ## Previous release evidence
+
+- **0.27.0.** Windows checks on the feature branches passed 524 Rust tests (17 ignored), 144 Vitest tests and eight targeted Playwright tests for guided sign-in, setup and repair using offline CLI fixtures. The real WebView2 app restored a masked OpenCode sign-in and removed the field after cancellation. A separate metadata-only Codex catalog check returned GPT-6.3 Astra. No live login or payment was tested.
 
 - **0.26.0 checks.** Workspace tests (lumen-core 478 passed on Windows), Clippy, formatting, the daemon smoke test, documentation and version checks, 141 Vitest tests and 97 Playwright tests passed before the tag. The daemon-crash test failed once in the full Playwright run on a loaded machine (connection timeout) and passed alone, as in 0.25.
 - **0.26.0 live alpha test.** On an isolated data folder, Claude Code, Codex, Antigravity, OpenCode and Ollama each held three or more multi-message conversations, mostly in Auto. An Orchestra run shared four subtasks among Claude Code, Codex and Antigravity and finished all four. Its result passed the project's 25 tests. The fixes in this release come from that run and were checked again live, except the change to work in the project folder, which the daemon smoke test and the browser tests cover with fixtures. Cursor, Factory Droid and the APIs were not tested (no sign-in, installation or keys).
@@ -103,8 +105,8 @@ Claude Code gained the two answers it could not give without the MCP projection.
 
 ## Known limits
 
-- **Platforms.** Interactive desktop acceptance has been recorded on Windows x64. See [releases](release-notes/README.md) for packaging.
-- **Screen readers.** The transcript is checked through UI Automation; a full NVDA and Narrator pass by a person is still to do.
+- **Platforms.** Interactive desktop acceptance has been recorded on Windows x64; macOS and Linux packages are built and passed the installed-package lifecycle in CI (virtual display on Linux) but a manual interactive walkthrough there is recommended. See [certification](certification.md) and [releases](release-notes/README.md).
+- **Screen readers.** The transcript is checked through UI Automation; the full NVDA and Narrator pass is prepared in the [accessibility checklist](accessibility.md) and is waiting for the owner's results.
 - **Live coverage.** The multi-account, CLI-version, quota and restart matrix remains uncertified. The current multi-turn continuity checks are single runs, not statistical certification.
 - **Integrations.** Portability is limited to the documented subset ([Providers](providers.md#shared-integrations)). Cursor runs in Autopilot only. Droid has no Ask first. API adapters buffer responses and are not Orchestra workers.
 - **Memory and schedules.** Facts come from model replies and can echo untrusted content. Routine end dates use UTC. The Orchestra time limit counts active time only.

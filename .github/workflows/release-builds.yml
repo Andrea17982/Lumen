@@ -228,9 +228,11 @@ jobs:
         run: |
           version="${GITHUB_REF_NAME#v}"
           notes="docs/release-notes/${version}.md"
+          pre=()
+          if [[ "$version" == *-* ]]; then pre=(--prerelease --latest=false); fi
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release edit "$GITHUB_REF_NAME" --title "Lumen ${version}" --notes-file "$notes"
+            gh release edit "$GITHUB_REF_NAME" --title "Lumen ${version}" --notes-file "$notes" "${pre[@]}"
           else
-            gh release create "$GITHUB_REF_NAME" --title "Lumen ${version}" --notes-file "$notes"
+            gh release create "$GITHUB_REF_NAME" --title "Lumen ${version}" --notes-file "$notes" "${pre[@]}"
           fi
           gh release upload "$GITHUB_REF_NAME" release/* --clobber

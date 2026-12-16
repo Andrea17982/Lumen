@@ -1,6 +1,6 @@
 [package]
 name = "lumen-desktop"
-version = "0.27.0"
+version = "1.0.0-beta.1"
 description = "Lumen desktop shell"
 authors = ["Andrea17982"]
 edition = "2021"
