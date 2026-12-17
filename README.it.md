@@ -16,7 +16,7 @@
   </p>
   <p><strong>Beta pubblica 1.0 · Core gratuito con licenza MIT · Lumen Pro predisposto, non ancora in vendita</strong></p>
   <a href="https://www.youtube.com/watch?v=Wvwkt5OkNfc" title="Guarda la demo di Lumen di 90 secondi su YouTube">
-    <img src="docs/images/demo-video.jpg" width="880" alt="Video demo di Lumen: Claude Code modifica i file del parser, 3 check passano e la schermata finale dice Lumen 1.0 public beta">
+    <img src="docs/images/demo-video.jpg" width="880" alt="Video demo di Lumen: One prompt. Every agent you already pay for. Claude Code, Codex, Antigravity e OpenCode attorno al composer">
   </a>
   <p><a href="https://www.youtube.com/watch?v=Wvwkt5OkNfc"><strong>▶ Guarda la demo di 90 secondi su YouTube</strong></a> · <a href="https://www.youtube.com/shorts/EZxHwSh4i3E">Short di 45 secondi</a></p>
 </div>
