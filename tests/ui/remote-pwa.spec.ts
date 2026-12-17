@@ -39,6 +39,8 @@ test('phone needs desktop confirmation and renders untrusted messages as text', 
     await expect(phone.getByText('Approva una volta')).toHaveCount(0);
     await phone.getByText('Rifiuta').click();
     await expect(phone.locator('#thread')).toContainText('APPROVAL_FIXTURE_DECLINE', { timeout: 20000 });
+    // The declined reply shows before its turn has ended: wait for it, or the next send races it.
+    await expect(phone.locator('#send')).toBeEnabled({ timeout: 20000 });
     await client.call('send_message', { id, text: 'APPROVAL_FIXTURE SAFE_REMOTE_FIXTURE', options });
     phone.once('dialog', async dialog => {
       expect(dialog.message()).toContain('git rev-parse --show-toplevel');
