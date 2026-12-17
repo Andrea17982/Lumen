@@ -141,10 +141,142 @@ pub fn command(text: &str) -> (Class, Option<&'static str>) {
     if n.contains("remove-item") && n.contains(" -recurse") {
         return (Class::Risky, Some("remove-item -recurse"));
     }
-    if let Some(f) = hit(EXTERNAL) {
+    // The same commands spelled another way: a path or extension on the program
+    // (`/bin/rm`, `git.exe`), split or reordered flags (`rm -f -r`, `rd /q /s`), a
+    // PowerShell abbreviation (`Remove-Item -r`), git's global options (`git -C dir push`),
+    // or a wrapper in front (`sudo`, `env X=1`, `xargs`, `cmd /c "..."`).
+    let mut canonical = String::from(" ");
+    for segment in n.split([';', '&', '|', '(', ')', '`', '\n']) {
+        let words = shell_words(segment);
+        for (start, word) in words.iter().enumerate() {
+            // A quoted command (`cmd /c "rd /q /s x"`, `powershell -c "..."`) is read too.
+            if word.contains(' ') {
+                let inner = command(word);
+                if inner.0 != Class::Reversible {
+                    return inner;
+                }
+            }
+            if !matches!(
+                program_name(word),
+                "rm" | "rd" | "rmdir" | "del" | "erase" | "remove-item" | "ri" | "git"
+            ) {
+                continue;
+            }
+            let words = canonical_words(&words[start..]);
+            if let Some(f) = risky_words(&words) {
+                return (Class::Risky, Some(f));
+            }
+            canonical.push_str(&words.join(" "));
+            canonical.push_str(" ; ");
+        }
+    }
+    let rehit = |list: &'static [&'static str]| {
+        list.iter().copied().find(|f| {
+            canonical
+                .match_indices(f)
+                .any(|(i, _)| canonical.as_bytes()[i - 1] == b' ')
+        })
+    };
+    if let Some(f) = rehit(RISKY) {
+        return (Class::Risky, Some(f));
+    }
+    if let Some(f) = hit(EXTERNAL).or_else(|| rehit(EXTERNAL)) {
         return (Class::External, Some(f));
     }
     (Class::Reversible, None)
+}
+
+/// Shell words, with a quoted part (`"my repo"`) kept as one word without its quotes.
+fn shell_words(segment: &str) -> Vec<String> {
+    let (mut words, mut word, mut quote, mut quoted) = (vec![], String::new(), None, false);
+    for c in segment.chars() {
+        match quote {
+            Some(q) if c == q => quote = None,
+            Some(_) => word.push(c),
+            None if c == '"' || c == '\'' => {
+                quote = Some(c);
+                quoted = true;
+            }
+            None if c.is_whitespace() => {
+                if !word.is_empty() || quoted {
+                    words.push(std::mem::take(&mut word));
+                }
+                quoted = false;
+            }
+            None => word.push(c),
+        }
+    }
+    if !word.is_empty() || quoted {
+        words.push(word);
+    }
+    words
+}
+
+/// A program's bare name: `C:\\Git\\git.exe` is `git`, `/bin/rm` is `rm`.
+fn program_name(word: &str) -> &str {
+    let name = word.rsplit(['/', '\\']).next().unwrap_or_default();
+    [".exe", ".cmd", ".bat", ".com"]
+        .iter()
+        .find_map(|ext| name.strip_suffix(ext))
+        .unwrap_or(name)
+}
+
+/// One command's words with the program reduced to its bare name and git's global options
+/// removed, so `C:\\Git\\git.exe -C repo push` reads as `git push`.
+fn canonical_words(command: &[String]) -> Vec<String> {
+    let mut words = command.to_vec();
+    if let Some(program) = words.first_mut() {
+        *program = program_name(program).to_owned();
+    }
+    if words.first().is_some_and(|w| w == "git") {
+        let i = 1;
+        while i < words.len() && words[i].starts_with('-') {
+            // Lowercase text: `-c` also stands for `-C`.
+            let takes_value = matches!(
+                words[i].as_str(),
+                "-c" | "--git-dir" | "--work-tree" | "--namespace"
+            );
+            words.drain(i..(i + 1 + usize::from(takes_value)).min(words.len()));
+        }
+    }
+    words
+}
+
+/// Recursive or forced deletion, whatever the order and grouping of its flags.
+fn risky_words(words: &[String]) -> Option<&'static str> {
+    let program = words.first()?.as_str();
+    let flags = &words[1..];
+    match program {
+        "rm" if flags.iter().any(|f| {
+            f == "--recursive"
+                // Grouped short flags (`-rf`, `-vr`), not a PowerShell word like `-force`.
+                || f.strip_prefix('-').is_some_and(|s| {
+                    s.contains('r') && s.chars().all(|c| matches!(c, 'r' | 'f' | 'v' | 'i' | 'd'))
+                })
+                // PowerShell's `rm` alias of Remove-Item.
+                || is_recurse(f)
+        }) =>
+        {
+            Some("rm -r ")
+        }
+        "rd" | "rmdir" | "erase" | "del" if flags.iter().any(|f| f == "/s") => Some("rd /s"),
+        "del" | "erase" if flags.iter().any(|f| f == "/q") => Some("del /q"),
+        "remove-item" | "ri" | "rd" | "rmdir" | "del" | "erase" | "rm"
+            if flags.iter().any(|f| is_recurse(f)) =>
+        {
+            Some("remove-item -recurse")
+        }
+        _ => None,
+    }
+}
+
+/// A PowerShell `-Recurse` switch, abbreviated or not (`-r`, `-rec`, `-recurse:$true`).
+fn is_recurse(flag: &str) -> bool {
+    let Some(name) = flag.strip_prefix('-') else {
+        return false;
+    };
+    let name = name.split(':').next().unwrap_or_default();
+    !name.is_empty() && !name.starts_with('-') && "recurse".starts_with(name)
 }
 
 const EGRESS_BROWSER: &[&str] = &[
@@ -199,7 +331,14 @@ fn classify_activity(a: &Activity) -> Option<(Class, String, String)> {
         return Some((tool(&name, &Value::Null), name, String::new()));
     }
     let first = a.text.lines().next().unwrap_or_default().trim();
-    let rest = a.text[first.len().min(a.text.len())..].trim();
+    // `first` is trimmed, so it is a prefix of the trimmed text, never of `a.text` itself:
+    // slicing `a.text` at its length could land inside a multibyte character.
+    let rest = a
+        .text
+        .trim_start()
+        .get(first.len()..)
+        .unwrap_or_default()
+        .trim();
     match a.kind.as_str() {
         "file" => Some((Class::Reversible, "file change".into(), clip(&a.text))),
         "browser" => {
@@ -443,8 +582,44 @@ mod tests {
             "rmdir /S /Q node_modules",
             "psql -c 'DROP TABLE users'",
             "echo x; git   checkout -- .",
+            "rm -f -r build",
+            "rm -rv build",
+            "/bin/rm -rf x",
+            "\\rm -rf x",
+            "rd /q /s dist",
+            "rmdir /Q /S dist",
+            "del /f /s *",
+            "Remove-Item -r dist",
+            "ri -Rec dist",
+            "rm -Recurse dist",
+            "C:\\Git\\git.exe -C repo reset --hard",
+            "sudo rm -f -r x",
+            "env X=1 rm -rv x",
+            "find . | xargs rm -fr",
+            "time rm -rv dist",
+            "cmd /c \"rd /q /s dist\"",
+            "powershell -Command \"Remove-Item -r dist\"",
+            "git -C \"my repo\" reset --hard",
         ] {
             assert_eq!(command(c).0, Class::Risky, "{c}");
+        }
+        for c in [
+            "git -C repo push",
+            "git.exe push",
+            "git -c core.x=y push origin",
+            "nohup git -C r push",
+        ] {
+            assert_eq!(command(c).0, Class::External, "{c}");
+        }
+        for c in [
+            "rm -Force file.txt",
+            "rm -f file.txt",
+            "del file.txt",
+            "git -C repo status",
+            "git commit -m \"rm notes\"",
+            "echo \"it's fine\"",
+        ] {
+            assert_eq!(command(c).0, Class::Reversible, "{c}");
         }
         for c in [
             "git push origin main",
@@ -491,6 +666,14 @@ mod tests {
             tool("mcp__github__create_issue", &json!({})),
             Class::External
         );
+    }
+
+    #[test]
+    fn an_indented_first_line_ending_in_an_accent_does_not_panic() {
+        let a = act("thinking", " Capisco più\nresto");
+        let _ = classify_activity(&a);
+        let a = act("tool", "  Bash è\n{\"command\":\"ls\"}");
+        let _ = classify_activity(&a);
     }
 
     #[test]

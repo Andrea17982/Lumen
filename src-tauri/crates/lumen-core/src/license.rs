@@ -821,8 +821,13 @@ async fn deactivate_in(root: &Path, polar: &Polar, force: bool) -> Result<Status
             }
         }
     }
-    // The keychain first, so a failure never leaves a key without its record.
-    key_delete(root, &instance)?;
+    // The keychain first, so a failure never leaves a key without its record. Remove from
+    // this PC must still work with a broken keychain: the record goes regardless.
+    match key_delete(root, &instance) {
+        Ok(()) => {}
+        Err(e) if force => eprintln!("Lumen: the licence key stays in the OS keychain: {e}"),
+        Err(e) => return Err(e),
+    }
     remove_record(root)?;
     let problem = (!freed).then_some(Problem::Slot);
     set_problem(root, problem);

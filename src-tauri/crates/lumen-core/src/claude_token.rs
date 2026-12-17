@@ -143,7 +143,9 @@ pub(crate) fn active_until(dir: &Path) -> Option<i64> {
 /// The keychain entry goes first, so a failure never leaves a token without its marker. An
 /// account that never had a long sign-in does not need the keychain at all.
 pub(crate) fn forget(dir: &Path) -> Result<(), String> {
-    let had = expires(dir).is_some();
+    // The marker may be missing or damaged while the token is still stored: a failed
+    // removal then matters as much as with the marker, or the token is left untracked.
+    let had = expires(dir).is_some() || dir.join(MARKER).exists();
     if let Some(id) = id_of(dir) {
         let removed = entry(id).and_then(|e| match e.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
@@ -151,6 +153,8 @@ pub(crate) fn forget(dir: &Path) -> Result<(), String> {
         });
         if had {
             removed?;
+        } else if let Err(e) = removed {
+            eprintln!("Lumen: {e}");
         }
     }
     let _ = std::fs::remove_file(dir.join(MARKER));

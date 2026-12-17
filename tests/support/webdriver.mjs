@@ -53,8 +53,13 @@ export async function webdriver(port, { timeout = 30_000 } = {}) {
     async until(script, test, label, wait = timeout) {
       let last;
       for (const start = Date.now(); Date.now() - start < wait; await sleep(200)) {
-        last = await run(script).catch((error) => `error: ${error.message}`);
-        if (test(last)) return last;
+        let failed = false;
+        last = await run(script).catch((error) => {
+          failed = true;
+          return `error: ${error.message}`;
+        });
+        // A script error is reported on timeout, never offered to `test` as a value.
+        if (!failed && test(last)) return last;
       }
       throw new Error(`Timed out waiting for ${label}; last value: ${JSON.stringify(last)}`);
     },

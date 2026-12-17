@@ -50,6 +50,8 @@ export function Sidebar({ project, selected, onSelect, onProject, hidden, onSett
         root.current?.querySelector<HTMLInputElement>('[role=search] input, input[type=search]')?.focus();
       } else if (e.key.toLowerCase() === 'n') {
         e.preventDefault();
+        // Holding the keys repeats them: one press, one task.
+        if (e.repeat) return;
         void newTask();
       }
     };
@@ -59,12 +61,18 @@ export function Sidebar({ project, selected, onSelect, onProject, hidden, onSett
 
   const run = <T,>(work: Promise<T>) => work.catch((e) => setError(String(e)));
 
+  const creating = useRef(false);
   async function newTask() {
-    if (!connected) return;
+    if (!connected || creating.current) return;
+    creating.current = true;
     setError(null);
-    // Without an open project the task is a chat of its own.
-    const created = await run(sync.mutate<Session>('create_session', project ? { workspace: project.folder } : {}));
-    if (created) onSelect(created.id);
+    try {
+      // Without an open project the task is a chat of its own.
+      const created = await run(sync.mutate<Session>('create_session', project ? { workspace: project.folder } : {}));
+      if (created) onSelect(created.id);
+    } finally {
+      creating.current = false;
+    }
   }
 
   async function addProject() {
@@ -258,7 +266,12 @@ function Dialogs({ dialog, workspaces, onClose, onDelete, onMove, onRenameProjec
   const t = useT();
   const [name, setName] = useState('');
   const [target, setTarget] = useState('');
+  // Filled once per opened dialog: the project list is rebuilt on every task status change,
+  // and refilling then would wipe what the user is typing or has chosen.
+  const filled = useRef<Dialog>(null);
   useEffect(() => {
+    if (dialog === filled.current) return;
+    filled.current = dialog;
     if (dialog?.kind === 'renameProject') setName(dialog.project.name);
     if (dialog?.kind === 'move') setTarget(workspaces.find((w) => !inProject(dialog.session, w))?.id ?? '');
   }, [dialog, workspaces]);

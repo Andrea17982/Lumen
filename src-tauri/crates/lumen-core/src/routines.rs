@@ -104,13 +104,17 @@ pub fn parse_every(s: &str) -> Result<i64, String> {
     let n: i64 = n
         .parse()
         .map_err(|_| "Use an interval like 30m, 2h, 1d or 1w")?;
-    let ms = n * match unit {
+    let unit: i64 = match unit {
         "m" => 60_000,
         "h" => 3_600_000,
         "d" => 86_400_000,
         "w" => 7 * 86_400_000,
         _ => return Err("Use an interval like 30m, 2h, 1d or 1w".into()),
     };
+    // The number comes from a reply's text: an overflow is out of range, not a wrap.
+    let ms = n
+        .checked_mul(unit)
+        .ok_or("Routines run between every 15 minutes and every 30 days")?;
     if !(MIN_EVERY..=MAX_EVERY).contains(&ms) {
         return Err("Routines run between every 15 minutes and every 30 days".into());
     }
@@ -250,7 +254,11 @@ pub(crate) fn capture(
 /// submitting means a crash skips at most one run instead of repeating it.
 pub(crate) fn due(core: &Core, at: i64) -> Vec<(Routine, String)> {
     let mut out = Vec::new();
-    for (mut r, options) in core.store.routines().unwrap_or_default() {
+    let routines = core.store.routines().unwrap_or_else(|e| {
+        eprintln!("Lumen: routines could not be read, none run this time: {e}");
+        Vec::new()
+    });
+    for (mut r, options) in routines {
         if r.next_at > at {
             continue;
         }
@@ -409,6 +417,9 @@ mod tests {
         assert!(parse_every("5m").is_err());
         assert!(parse_every("31d").is_err());
         assert!(parse_every("daily").is_err());
+        // Overflowing numbers are out of range, never wrapped into range.
+        assert!(parse_every("9999999999999999w").is_err());
+        assert!(parse_every("15372286728091294m").is_err());
     }
 
     #[test]

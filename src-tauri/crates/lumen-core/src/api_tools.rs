@@ -159,6 +159,15 @@ fn scoped(root: &Path, raw: &str) -> Result<PathBuf, String> {
     if !existing.starts_with(&root) {
         return Err("Path leaves the project".into());
     }
+    // The real names, after canonicalization: an 8.3 short name such as `GIT~1` is `.git`.
+    if existing
+        .strip_prefix(&root)
+        .unwrap_or(&existing)
+        .components()
+        .any(|x| matches!(x, Component::Normal(s) if s.to_string_lossy().eq_ignore_ascii_case(".git")))
+    {
+        return Err("Git internals are protected".into());
+    }
     Ok(target)
 }
 async fn output(mut reader: impl AsyncRead + Unpin) -> Result<Vec<u8>, String> {

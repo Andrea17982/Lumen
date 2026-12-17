@@ -72,7 +72,15 @@ export function OrchestraCard({ sessionId, message, state }: { sessionId: string
       )}
       {state.stage === 'running' && extra > 0 && (
         <div className={s.actions}>
-          <Button variant="secondary" isDisabled={busy} onPress={() => sync.call('orchestra_raise', { messageId: message.id, extra }).catch((e) => setError(visibleText(String(e))))}>
+          <Button variant="secondary" isDisabled={busy} onPress={() => {
+            // One press, one raise: the daemon adds every request it receives.
+            if (sending.current) return;
+            sending.current = true;
+            setBusy(true);
+            sync.call('orchestra_raise', { messageId: message.id, extra })
+              .catch((e) => setError(visibleText(String(e))))
+              .finally(() => { sending.current = false; setBusy(false); });
+          }}>
             {t.orchestra.raise(extra)}
           </Button>
         </div>

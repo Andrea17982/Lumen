@@ -94,19 +94,30 @@ impl Default for AppSettings {
 }
 impl AppSettings {
     pub fn load(root: &Path) -> Self {
-        let mut settings: Self = std::fs::read(root.join("settings.json"))
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
+        let path = root.join("settings.json");
+        let mut settings: Self = match std::fs::read(&path) {
+            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
+                // Defaults for now, but the user's choices are kept for recovery.
+                eprintln!("Lumen: settings.json is unreadable, using defaults: {e}");
+                let _ = std::fs::write(root.join("settings.json.damaged"), &bytes);
+                Self::default()
+            }),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Self::default(),
+            Err(e) => {
+                eprintln!("Lumen: settings.json cannot be read, using defaults: {e}");
+                Self::default()
+            }
+        };
         if settings.code_mode == CodeMode::Off && !settings.code_mode_chosen {
             settings.code_mode = CodeMode::Auto;
         }
         settings
     }
     pub fn save(&self, root: &Path) -> Result<(), String> {
-        std::fs::write(
-            root.join("settings.json"),
-            serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?,
+        // Atomic: a turn reading settings while they are saved never sees half a file.
+        crate::write_atomic(
+            &root.join("settings.json"),
+            &serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?,
         )
         .map_err(|e| e.to_string())
     }

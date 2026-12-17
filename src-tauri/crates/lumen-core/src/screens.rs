@@ -296,6 +296,11 @@ pub fn attachment_image_data(folder: String, path: String) -> Result<String, Str
     if !is_image(&path) {
         return Err("This attachment is not an image".into());
     }
+    // Checked before reading, so a huge file is never loaded.
+    let size = std::fs::metadata(&file).map_err(|e| e.to_string())?.len();
+    if size > 12 * 1024 * 1024 {
+        return Err("Image preview is limited to 12 MB".into());
+    }
     let bytes = std::fs::read(&file).map_err(|e| e.to_string())?;
     if bytes.len() > 12 * 1024 * 1024 {
         return Err("Image preview is limited to 12 MB".into());

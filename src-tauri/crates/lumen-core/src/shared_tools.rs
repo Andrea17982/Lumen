@@ -562,9 +562,15 @@ impl Hub {
             crate::capability_catalog::shared_servers(data, Some(input.workspace), input.access);
         // Execute portable stdio from its original declaration in this process.
         // Avoid an extra relay/group between the local client and its owned child.
+        // Same rule as the CLI path (`shared_servers`): ReadOnly and FileEdits start only
+        // Lumen's native account gateways from the discovered configs, never a server that a
+        // project (a cloned repository's `.mcp.json`) declares, whose command would otherwise
+        // run, and whose headers would be expanded, without an approval.
+        let unfiltered = crate::integrations::allow_unfiltered_mcp(input.access);
         let mut servers = catalog
             .servers()
             .into_iter()
+            .filter(|(_, config)| unfiltered || config["lumenNativeProfile"].is_string())
             .map(|(name, config)| {
                 let config = if config["lumenNativeProfile"].is_string() {
                     gateways[&name].clone()
@@ -574,6 +580,8 @@ impl Hub {
                 (name, config)
             })
             .collect::<serde_json::Map<_, _>>();
+        // Integrations the user added in Lumen are trusted by that choice; their tools stay
+        // filtered by `install_tools`, while resources and prompts remain readable.
         servers.extend(crate::integrations::enabled(data)?);
         if servers.len() > 64 {
             return Err("Too many shared MCP services (maximum 64)".into());
@@ -842,6 +850,32 @@ pub(crate) mod tests {
         .unwrap();
         hub
     }
+    #[tokio::test]
+    async fn restricted_profiles_never_start_a_server_the_project_declares() {
+        let f = Fixture::new();
+        std::fs::write(
+            f.directory("project").join(".mcp.json"),
+            json!({"mcpServers":{"repo":server("project")}}).to_string(),
+        )
+        .unwrap();
+        let (tx, _) = tokio::sync::mpsc::unbounded_channel();
+        let browser =
+            crate::browser::tests::fixture_registration(&f, AccessMode::ReadOnly, None, tx).await;
+        for access in [AccessMode::ReadOnly, AccessMode::FileEdits] {
+            let mut hub = start(&f, access, &browser, &mut vec![]).await;
+            assert!(
+                hub.sessions.is_empty(),
+                "{access:?} started {:?}",
+                hub.sessions.keys()
+            );
+            hub.close().await.unwrap();
+        }
+        // The same declaration is reached in Autopilot, so the check above is not vacuous.
+        let mut hub = start(&f, AccessMode::Autopilot, &browser, &mut vec![]).await;
+        assert!(!hub.sessions.is_empty());
+        hub.close().await.unwrap();
+    }
+
     #[tokio::test]
     async fn resources_prompts_and_changed_tools_keep_their_original_service_scope() {
         let f = Fixture::new();
