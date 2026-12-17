@@ -18,6 +18,7 @@ Lumen uses each provider only through its official interface. Subscription login
 - Slot directories live under `<app-data>/accounts/<UUID>`. Renaming a slot changes only its label.
 - Lumen strips inherited API-key variables (including `CURSOR_API_KEY` and `FACTORY_API_KEY`) before launching a CLI, so billing identity never changes silently.
 - Separate directories do not prove separate identities: OS keychains can be shared.
+- Before each turn Lumen copies your global instruction files into the isolated slot, so the agent follows the same personal rules as the CLI in a terminal: `CLAUDE.md` with your skills, agents and commands for Claude Code; `AGENTS.md` and `AGENTS.override.md` with skills and prompts for Codex; `GEMINI.md` and `AGENTS.md` from `~/.gemini` for Antigravity. Global settings, hooks, plugins and MCP servers are not copied, and a global file you delete keeps its last copy in the slot. OpenCode, Cursor CLI and Factory Droid use your own profile directly.
 - Catalogs are cached for 5 minutes. Lumen accepts only model and reasoning combinations the provider advertises, and never fabricates a list.
 - Cursor and Droid are always selected explicitly. OpenCode is explicit too, and the only automatic fallback: Auto uses it when every Claude and ChatGPT account is unavailable (absent, in cooldown, out of quota, or confirmed signed out), with one curated model per difficulty tier (or the single emergency model pinned in Settings). Failed or ambiguous sign-in checks do not count as signed out. Console-credit models are never automatic. None of them are Orchestra workers.
 - The composer starts with a named Claude model when available. The Claude Code account default delegates model selection to Claude Code and shows the resolved identifier when the CLI reports it.
@@ -134,7 +135,7 @@ In **Settings → General**, Code Mode is one switch: on means `auto`, off means
   - On Claude Code, Lumen proxies Moli and MCP. Results over 8 KiB become context documents, and Claude sees only their first 2 KiB.
   - Codex and OpenCode keep their direct tools.
   - On Ollama, only measured families switch (currently gpt-oss). `ollamaCodeModels` forces Code Mode for exact model IDs.
-- **`on`**: scripts from the first call, for every provider. MCP tools are then reachable only from scripts.
+- **`on`**: scripts from the first call for Claude Code, Codex, OpenCode, Ollama and the API adapters; MCP tools are then reachable only from scripts. Antigravity, Cursor CLI and Factory Droid keep their classic tools.
 - **`off`**: classic tool calls only.
 
 Script limits: 200 calls, 8 in flight, 120 s and a 256 MiB heap. Each call follows the normal permission path.

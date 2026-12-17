@@ -17,19 +17,75 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-/// Off until 1.0: Pro features are on `main`, but ship with the 1.0 release.
-const SHIPPED: bool = false;
+/// The 1.0 beta shows Pro and its activation screen. Sales open when the owner supplies the
+/// public Polar identifiers and store address at build time; until then activation refuses
+/// keys with "not on sale yet" and the client shows no purchase link.
+const SHIPPED: bool = true;
 #[cfg_attr(test, allow(dead_code))]
 const SERVICE: &str = "io.github.andrea17982.lumen.license";
 const FILE: &str = "license.json";
 const API: &str = "https://api.polar.sh";
 const API_VERSION: &str = "2026-10";
-/// Lumen's Polar organization and its License Keys benefit: public identifiers, not secrets.
-/// Empty until the owner opens the Polar account; activation then says Pro is not on sale yet.
-const ORGANIZATION_ID: &str = "";
-const BENEFIT_ID: &str = "";
-/// The store page; empty until it exists, and the client then shows no link.
-const PURCHASE_URL: &str = "";
+
+/// Lumen's Polar organization and License Keys benefit: public identifiers, not secrets.
+/// Supplied by the release build environment so opening the store needs no code change.
+fn store_ids() -> (&'static str, &'static str) {
+    (
+        option_env!("LUMEN_POLAR_ORGANIZATION_ID")
+            .unwrap_or("")
+            .trim(),
+        option_env!("LUMEN_POLAR_BENEFIT_ID").unwrap_or("").trim(),
+    )
+}
+
+/// Polar's API address. Production unless a test build names the sandbox API at compile time;
+/// only the two official Polar hosts are accepted, so the variable cannot send keys elsewhere.
+fn api_base() -> String {
+    option_env!("LUMEN_POLAR_API_BASE")
+        .and_then(checked_api_base)
+        .unwrap_or_else(|| API.to_string())
+}
+
+fn checked_api_base(raw: &str) -> Option<String> {
+    let url = reqwest::Url::parse(raw.trim()).ok()?;
+    let polar = matches!(
+        url.host_str(),
+        Some("api.polar.sh" | "sandbox-api.polar.sh")
+    );
+    (url.scheme() == "https"
+        && polar
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.path() == "/"
+        && url.query().is_none()
+        && url.fragment().is_none())
+    .then(|| url.as_str().trim_end_matches('/').to_string())
+}
+
+/// The public store page, only when it is an HTTPS address without credentials. A debug build
+/// under the test harness may point it at a fixture URL named by `LUMEN_TEST_PURCHASE_URL`.
+fn purchase_url() -> Option<String> {
+    #[cfg(debug_assertions)]
+    {
+        // A harness run that names a test URL (even an empty one) never falls back to a
+        // production build-time address.
+        match std::env::var("LUMEN_TEST_PURCHASE_URL") {
+            Ok(value) => return checked_purchase_url(&value),
+            Err(_) if test_base().is_some() => return None,
+            Err(_) => {}
+        }
+    }
+    option_env!("LUMEN_POLAR_PURCHASE_URL").and_then(checked_purchase_url)
+}
+
+fn checked_purchase_url(raw: &str) -> Option<String> {
+    let url = reqwest::Url::parse(raw.trim()).ok()?;
+    (url.scheme() == "https"
+        && url.host_str().is_some()
+        && url.username().is_empty()
+        && url.password().is_none())
+    .then(|| url.as_str().to_string())
+}
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 /// Pro stays on this long after the last successful check while Polar gives no answer.
 const GRACE_MS: i64 = 14 * DAY_MS;
@@ -144,10 +200,11 @@ fn endpoint() -> Polar {
             benefit: TEST_BENEFIT.into(),
         };
     }
+    let (organization, benefit) = store_ids();
     Polar {
-        base: API.into(),
-        organization: ORGANIZATION_ID.into(),
-        benefit: BENEFIT_ID.into(),
+        base: api_base(),
+        organization: organization.into(),
+        benefit: benefit.into(),
     }
 }
 #[cfg(debug_assertions)]
@@ -273,7 +330,7 @@ fn status_of(stored: Option<&Stored>, at: i64, problem: Option<Problem>) -> Stat
         checked_at: stored.and_then(|s| s.checked_at),
         offline_until,
         problem: problem.or(detached),
-        purchase_url: (!PURCHASE_URL.is_empty()).then(|| PURCHASE_URL.to_string()),
+        purchase_url: purchase_url(),
     }
 }
 
@@ -616,7 +673,7 @@ async fn release(polar: &Polar, key: &str, activation: &str, reason: String) -> 
 
 async fn activate_in(root: &Path, polar: &Polar, key: &str) -> Result<Status, String> {
     let key = normalize(key)?;
-    if polar.organization.is_empty() || polar.benefit.is_empty() {
+    if polar.organization.trim().is_empty() || polar.benefit.trim().is_empty() {
         return Err("Lumen Pro is not on sale yet".into());
     }
     let _busy = BUSY.lock().await;
@@ -873,6 +930,13 @@ fn license_status(core: crate::CoreRef<'_>) -> Result<Status, String> {
     Ok(status(&core.root))
 }
 
+/// The verified purchase page the shell may open; no URL ever comes from the page.
+#[crate::command]
+fn license_purchase_url() -> Result<String, String> {
+    ensure_available()?;
+    purchase_url().ok_or_else(|| "Lumen Pro is not on sale yet".into())
+}
+
 #[crate::command]
 async fn license_activate(
     app: crate::host::EventHub,
@@ -1125,17 +1189,16 @@ mod tests {
     }
 
     #[test]
-    fn pro_features_stay_off_until_the_release_switch() {
-        // Unit tests run without the harness variables: the switch is off.
-        assert_eq!(available(), SHIPPED);
+    fn the_beta_flag_exposes_pro_and_a_verified_key_turns_it_on() {
+        // The const flag is on for the 1.0 beta; `available` reflects it at runtime.
+        assert!(available());
         let pro = stored(State::Pro);
         let status = status_of(Some(&pro), T0, None);
         assert_eq!(status.state, State::Pro);
-        assert_eq!(
-            status.active, SHIPPED,
-            "the daemon decides active from the switch too"
-        );
-        assert_eq!(ensure_available().is_ok(), SHIPPED);
+        assert!(status.active);
+        assert!(ensure_available().is_ok());
+        let free = status_of(None, T0, None);
+        assert_eq!((free.state, free.active), (State::Free, false));
         let dir = crate::test_support::TempDir::new("lumen-license-switch");
         save(
             &dir,
@@ -1146,7 +1209,91 @@ mod tests {
         )
         .unwrap();
         assert_eq!(super::status(&dir).state, State::Pro);
-        assert_eq!(pro_active(&dir), SHIPPED);
+        assert!(pro_active(&dir));
+    }
+
+    #[test]
+    fn a_renewal_extends_the_key_and_a_refund_revokes_it() {
+        let polar = test_polar();
+        let first = chrono::DateTime::parse_from_rfc3339("2027-12-16T10:00:00Z")
+            .unwrap()
+            .timestamp_millis();
+        let renewed = first + 365 * DAY_MS;
+        let active = apply(
+            stored(State::Pro),
+            &Verdict::Granted {
+                expires_at: Some(first),
+            },
+            T0,
+        );
+        assert_eq!(active.state, State::Pro);
+        let longer = apply(
+            active.clone(),
+            &Verdict::Granted {
+                expires_at: Some(renewed),
+            },
+            T0 + 30 * DAY_MS,
+        );
+        assert_eq!(longer.state, State::Pro);
+        assert_eq!(longer.expires_at, Some(renewed));
+        // A refund revokes the key in the customer portal; Polar answers 404 for it.
+        let refunded = apply(
+            longer,
+            &verdict(&Reply::NotFound("License key is revoked".into()), &polar),
+            T0 + 31 * DAY_MS,
+        );
+        assert_eq!(refunded.state, State::Revoked);
+        assert!(!status_of(Some(&refunded), T0 + 31 * DAY_MS, None).active);
+    }
+
+    #[test]
+    fn purchase_command_refuses_while_the_beta_has_no_store() {
+        assert_eq!(
+            license_purchase_url().unwrap_err(),
+            "Lumen Pro is not on sale yet"
+        );
+    }
+
+    #[test]
+    fn only_the_two_polar_api_hosts_can_replace_the_api_base() {
+        assert_eq!(
+            checked_api_base("https://api.polar.sh").as_deref(),
+            Some("https://api.polar.sh")
+        );
+        assert_eq!(
+            checked_api_base(" https://sandbox-api.polar.sh/ ").as_deref(),
+            Some("https://sandbox-api.polar.sh")
+        );
+        for bad in [
+            "",
+            "http://sandbox-api.polar.sh",
+            "https://evil.example",
+            "https://api.polar.sh/v1",
+            "https://u:p@api.polar.sh",
+            "https://sandbox-api.polar.sh?x=1",
+            "https://sandbox-api.polar.sh#x",
+            "not a url",
+        ] {
+            assert_eq!(checked_api_base(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn only_a_clean_https_purchase_url_is_kept() {
+        assert_eq!(
+            checked_purchase_url(" https://polar.sh/Andrea17982/lumen ").as_deref(),
+            Some("https://polar.sh/Andrea17982/lumen")
+        );
+        for bad in [
+            "",
+            "   ",
+            "http://polar.sh/lumen",
+            "javascript:alert(1)",
+            "https://user:pass@polar.sh/lumen",
+            "not a url",
+        ] {
+            assert_eq!(checked_purchase_url(bad), None, "{bad:?}");
+        }
     }
 
     #[test]
@@ -1405,7 +1552,7 @@ mod tests {
             activate_in(&dir, &malformed, KEY).await.unwrap_err(),
             "This key is not valid"
         );
-        let (down, _) = polar(Fixture {
+        let (down, down_shared) = polar(Fixture {
             activate: Some((503, serde_json::json!({}))),
             ..Default::default()
         })
@@ -1415,6 +1562,7 @@ mod tests {
             e.starts_with(UNREACHABLE) && e.contains("customer portal"),
             "{e}"
         );
+        let asked = calls(&down_shared).len();
         let (no_id, _) = polar(Fixture {
             activate: Some((200, serde_json::json!({}))),
             ..Default::default()
@@ -1429,14 +1577,22 @@ mod tests {
             activate_in(&dir, &down, "not a key").await.unwrap_err(),
             "This is not a Lumen Pro key"
         );
-        let unsold = Polar {
-            organization: String::new(),
-            ..down.clone()
-        };
-        assert_eq!(
-            activate_in(&dir, &unsold, KEY).await.unwrap_err(),
-            "Lumen Pro is not on sale yet"
-        );
+        for unsold in [
+            Polar {
+                organization: String::new(),
+                ..down.clone()
+            },
+            Polar {
+                benefit: "  ".into(),
+                ..down.clone()
+            },
+        ] {
+            assert_eq!(
+                activate_in(&dir, &unsold, KEY).await.unwrap_err(),
+                "Lumen Pro is not on sale yet"
+            );
+            assert_eq!(calls(&down_shared).len(), asked, "no request was sent");
+        }
     }
 
     #[tokio::test]

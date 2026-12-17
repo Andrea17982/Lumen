@@ -351,6 +351,9 @@ export const en = {
   },
   pro: {
     intro: 'Lumen Pro turns on the Pro features on up to 4 PCs. Everything else in Lumen stays free.',
+    notOnSale: 'Lumen Pro is not on sale yet. Activation will open here soon; nothing else changes.',
+    buy: 'Get Lumen Pro',
+    opening: 'Opening…',
     states: { free: 'Free', pro: 'Pro', offline: 'Pro, offline', expired: 'Expired', revoked: 'Not active', unverifiable: 'Not verified' },
     explain: {
       free: 'Enter the key from your purchase email.',

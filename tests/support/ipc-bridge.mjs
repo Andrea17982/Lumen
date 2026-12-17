@@ -13,6 +13,7 @@ const PANEL_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'un
 export async function startBridge(client, { origin, exportDir = null }) {
   const token = randomBytes(24).toString('hex');
   const listeners = new Set();
+  const opened = [];
   let connection = { state: 'connecting' };
   let closed = false;
   let stream;
@@ -85,6 +86,16 @@ export async function startBridge(client, { origin, exportDir = null }) {
       if (typeof command !== 'string') return res.writeHead(400, cors).end();
       // Like the shell, never let the page stop or update the service.
       if (command.startsWith('__') && command !== '__status') return json({ error: `Unknown command ${command}` });
+      // The shell opens the verified store page the daemon names; the page supplies no URL.
+      if (command === 'license_open_purchase') {
+        return client.call('license_purchase_url', {}).then(
+          (url) => {
+            opened.push(url);
+            return json({ ok: null });
+          },
+          (error) => json({ error: error.message }),
+        );
+      }
       // The shell's Save dialog: the file always lands in `exportDir`, whatever the page asks.
       if (command === 'export_session') {
         if (!exportDir) return json({ ok: null });
@@ -105,6 +116,8 @@ export async function startBridge(client, { origin, exportDir = null }) {
   return {
     url: `http://127.0.0.1:${server.address().port}`,
     token,
+    /** URLs the shell would have opened, such as the verified store page. */
+    opened,
     /** Plays an event only the shell sends, such as `lumen:update`. */
     emit: (event, payload) => broadcast({ event, payload }),
     async close() {

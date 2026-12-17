@@ -351,6 +351,9 @@ export const it: Catalog = {
   },
   pro: {
     intro: 'Lumen Pro attiva le funzioni Pro su un massimo di 4 PC. Tutto il resto di Lumen resta gratuito.',
+    notOnSale: "Lumen Pro non è ancora in vendita. L’attivazione si aprirà qui presto; il resto non cambia.",
+    buy: 'Acquista Lumen Pro',
+    opening: 'Apertura…',
     states: { free: 'Gratuito', pro: 'Pro', offline: 'Pro, offline', expired: 'Scaduta', revoked: 'Non attiva', unverifiable: 'Non verificata' },
     explain: {
       free: "Inserisci la chiave dell’email di acquisto.",

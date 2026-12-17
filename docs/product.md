@@ -140,7 +140,7 @@ Classification (`autonomy.rs`) matches command words and tool names. **It is not
   - Lumen refuses while work is running. Otherwise it verifies the package's signature against the key built into Lumen, backs up the database, stops the service and installs. Lumen then restarts.
   - **Go back to** reinstalls the version the last update replaced, also signed. If that version cannot read the current database, the pre-update backup is restored and the newer database is kept in `backups/kept`; Lumen says so, with the folder, at the next start.
   - The installed app updates itself. The portable ZIP and the Linux package show the new version with a link to its release page.
-- **Export conversation…** in a conversation's More actions menu saves the whole conversation as a `.txt` file where you choose: each message, every tool call with its full output, errors and the execution diagnostics Lumen recorded. Agents cannot produce this themselves, because only the service keeps that history.
+- **Export conversation…** in a conversation's More actions menu saves the whole conversation as a `.txt` file where you choose: each message, every tool call with its full output, errors and the execution diagnostics Lumen recorded. Agents cannot produce this themselves, because only the service keeps that history. Markdown and PDF export of conversations and projects is part of [Lumen Pro](#lumen-pro).
 
 ## Moli browser
 
@@ -155,3 +155,17 @@ Moli is the browser bundled with Lumen: pinned v1.1.23, verified by SHA-256. All
 - The broker enforces the access profile itself: Read only denies web egress (fetch, search, navigate) and page mutations, and can still read or capture a page already open; File edits denies page mutations; Ask first asks for each egress and each mutation.
 - Page content is untrusted data.
 - Search can hit CAPTCHAs or consent pages, and Canvas/WebGL rendering is not at parity with Chromium.
+
+## Lumen Pro
+
+Lumen Pro is optional and leaves the Free core and its MIT licence unchanged. With a valid licence key activated in **Settings › Pro**, the daemon turns on:
+
+- **Search across every chat and project.** One search over all conversations, with title, project and matching excerpt, opens the matching conversation. Free Lumen searches only inside the open conversation.
+- **Usage and quota history.** Daily totals by account, agent and project, plus quota snapshots over a chosen period. Each run records reported input or an estimated prompt where comparable; OpenCode has no comparable token counts. Free Lumen shows only current usage.
+- **Markdown and PDF export.** Save a conversation or a whole project as Markdown, or open it for printing to PDF. The plain-text conversation export in the conversation menu remains free.
+- **Remote control.** Share one project for up to 24 hours from a phone on a private LAN or VPN. Lumen starts a TLS server with the certificate and key you supply, pairs a device with a 60-second QR code, and lets Claude Code or ChatGPT run read-only on that project; only `git rev-parse --show-toplevel` can be approved remotely. Stopping the server removes every device, and actions are logged.
+- **A licence screen** in **Settings › Pro** to activate a key, check now, deactivate (freeing a slot so the key can be used on another PC) or remove the key from this PC. States are Free, Pro, Pro offline, Expired, Not active (revoked) and Not verified; the daemon decides the state and the client shows it.
+
+A key activates up to four computers. Activation, daily checks and deactivation call Polar's public licence endpoints over HTTPS (Polar is the Merchant of Record); the key itself is stored only in the OS keychain and is never written to a file or shown again. A lost connection never revokes Pro immediately: Pro keeps working for up to 14 days offline. Expired, revoked or unverifiable keys turn Pro features off without deleting conversations, files or settings.
+
+**In the 1.0 public beta Pro is visible in Settings but is not on sale yet.** No purchase button or purchase link is shown, activation refuses keys with "Lumen Pro is not on sale yet", and prices (10 €/year or 19 € once, planned) are not charged. The terms are already prepared: [EULA](legal/eula.md), [Privacy notice](legal/privacy.md), [Refund policy](legal/refund.md) (and in Italiano).

@@ -3,7 +3,7 @@
   "name": "Godot",
   "version": "1.0.0",
   "description": "Finds Godot projects and the Godot editor, opens the editor on a project, and teaches agents to run, stop, reload and capture scenes through the project's own Godot MCP server.",
-  "lumen": ">=0.12.0 <1.0.0",
+  "lumen": ">=0.12.0 <1.1.0",
   "contributes": {
     "mcpServers": {
       "godot": { "command": "node", "args": ["server.mjs"] }

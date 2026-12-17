@@ -1,0 +1,89 @@
+#!/usr/bin/env node
+// POSIX offline CLI fixture mirroring claude.cmd/catalog.ps1/provider.ps1 for the installed
+// package lifecycle check. No login, provider request or inference happens here.
+import fs from 'node:fs';
+import path from 'node:path';
+import readline from 'node:readline';
+
+const args = process.argv.slice(2);
+if (args[0] === 'auth') {
+  process.stdout.write('{"loggedIn":true,"authMethod":"oauth_token"}\n');
+  process.exit(0);
+}
+if (args.includes('--version')) {
+  process.stdout.write('2.1.0 (Claude Code)\n');
+  process.exit(0);
+}
+const value = (flag) => {
+  const i = args.indexOf(flag);
+  return i >= 0 && args[i + 1] ? args[i + 1] : '';
+};
+const session = value('--session-id') || value('--resume');
+const resume = args.includes('--resume');
+const emit = (value) => process.stdout.write(`${JSON.stringify(value)}\n`);
+const finish = (code) => process.stdout.write('', () => process.exit(code));
+const models = [
+  { value: 'opus', resolvedModel: 'claude-opus-5-5', displayName: 'Opus fixture', supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'] },
+  { value: 'sonnet', displayName: 'Sonnet fixture', supportedEffortLevels: ['low', 'medium', 'high'] },
+  { value: 'haiku', displayName: 'Haiku fixture', supportedEffortLevels: ['low', 'medium', 'high'] },
+];
+
+const lines = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+for await (const line of lines) {
+  if (!line.trim()) continue;
+  let value;
+  try {
+    value = JSON.parse(line);
+  } catch {
+    continue;
+  }
+  if (value.type === 'control_request' && value.request?.subtype === 'initialize') {
+    // Catalogue discovery and a real turn both start with this control handshake.
+    emit({
+      type: 'control_response',
+      response: {
+        subtype: 'success',
+        request_id: value.request_id,
+        response: session ? {} : { models },
+      },
+    });
+    continue;
+  }
+  if (value.type !== 'user' || !session) continue;
+  const prompt = String(value.message?.content ?? '');
+  process.env.LUMEN_FIXTURE_SESSION = session;
+  process.env.LUMEN_FIXTURE_RESUME = resume ? 'true' : 'false';
+  try {
+    emit({ type: 'system', subtype: 'init', session_id: session });
+    if (value.uuid) {
+      emit({ type: 'user', isReplay: true, uuid: value.uuid, session_id: session, message: { role: 'user', content: prompt } });
+    }
+    if (prompt.includes('DAEMON_TURN_FIXTURE')) {
+      fs.appendFileSync(path.join(process.cwd(), 'daemon-effect.txt'), 'once\n');
+      fs.writeFileSync(path.join(process.cwd(), 'daemon-native.txt'), session);
+      emit({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'daemon-write', name: 'Write', input: { file_path: 'daemon-effect.txt' } }] } });
+      emit({ type: 'stream_event', event: { delta: { text: 'DAEMON_PARTIAL' } } });
+      emit({ type: 'result', is_error: false, result: 'DAEMON_PARTIAL completed', session_id: session });
+      finish(0);
+      continue;
+    }
+    if (prompt.includes('DAEMON_RESUME_FIXTURE')) {
+      const effect = path.join(process.cwd(), 'daemon-effect.txt');
+      const count = fs.existsSync(effect) ? fs.readFileSync(effect, 'utf8').trim().split(/\r?\n/).filter(Boolean).length : 0;
+      const nativePath = path.join(process.cwd(), 'daemon-native.txt');
+      const native = fs.existsSync(nativePath) ? fs.readFileSync(nativePath, 'utf8').trim() : '';
+      if (count !== 1) throw new Error('The recorded effect must already exist exactly once');
+      if (process.env.LUMEN_FIXTURE_RESUME !== 'true' || native !== process.env.LUMEN_FIXTURE_SESSION) {
+        throw new Error('Expected the original native session');
+      }
+      emit({ type: 'result', is_error: false, result: 'DAEMON_RESUMED <!-- lumen-autopilot: done -->', session_id: session });
+      finish(0);
+      continue;
+    }
+    emit({ type: 'result', is_error: false, result: 'FIXTURE_REPLY', session_id: session });
+    finish(0);
+  } catch (error) {
+    process.stderr.write(`${error.message}\n`, () => process.exit(1));
+  }
+}
+process.exit(0);

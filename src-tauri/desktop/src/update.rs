@@ -155,13 +155,66 @@ fn write(root: &Path, record: &Record) -> Result<(), String> {
     std::fs::write(root.join(RECORD), bytes).map_err(|e| e.to_string())
 }
 
-fn semver(v: &str) -> Option<(u64, u64, u64)> {
-    let mut parts = v.split('.').map(|p| p.parse::<u64>().ok());
-    let version = (parts.next()??, parts.next()??, parts.next()??);
-    parts.next().is_none().then_some(version)
+use std::cmp::Ordering;
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Pre {
+    Num(u64),
+    Text(String),
 }
 
-/// `a` is a plain release version older than `b`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Semver((u64, u64, u64), Vec<Pre>);
+
+impl Ord for Semver {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.0
+            .cmp(&other.0)
+            .then_with(|| match (self.1.is_empty(), other.1.is_empty()) {
+                (true, true) => Ordering::Equal,
+                (true, false) => Ordering::Greater,
+                (false, true) => Ordering::Less,
+                (false, false) => self.1.cmp(&other.1),
+            })
+    }
+}
+impl PartialOrd for Semver {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+/// Plain `X.Y.Z` or a SemVer pre-release `X.Y.Z-pre` (`1.0.0-beta.1`); build metadata is not used.
+fn semver(v: &str) -> Option<Semver> {
+    let (core, pre) = match v.split_once('-') {
+        Some((core, pre)) if !pre.is_empty() => (core, Some(pre)),
+        Some(_) => return None,
+        None => (v, None),
+    };
+    let mut parts = core.split('.').map(|p| p.parse::<u64>().ok());
+    let core = (parts.next()??, parts.next()??, parts.next()??);
+    if parts.next().is_some() {
+        return None;
+    }
+    let pre = match pre {
+        None => Vec::new(),
+        Some(pre) => pre
+            .split('.')
+            .map(|id| {
+                if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+                    return None;
+                }
+                Some(match id.parse::<u64>() {
+                    Ok(n) => Pre::Num(n),
+                    Err(_) => Pre::Text(id.to_string()),
+                })
+            })
+            .collect::<Option<Vec<_>>>()?,
+    };
+    Some(Semver(core, pre))
+}
+
+/// `a` is an older version than `b` (pre-releases rank below their final release).
 fn older(a: &str, b: &str) -> bool {
     matches!((semver(a), semver(b)), (Some(a), Some(b)) if a < b)
 }
@@ -435,6 +488,13 @@ mod tests {
         assert!(!older("0.15.0", "0.15.0"));
         assert!(!older("0.15.0/../x", "0.16.0"));
         assert!(!older("0.15", "0.16.0"));
+        assert!(older("0.27.0", "1.0.0-beta.1"));
+        assert!(older("1.0.0-alpha.1", "1.0.0-beta.1"));
+        assert!(older("1.0.0-beta.1", "1.0.0-beta.2"));
+        assert!(older("1.0.0-beta.1", "1.0.0"));
+        assert!(!older("1.0.0", "1.0.0-beta.1"));
+        assert!(!older("1.0.0-beta.1", "1.0.0-beta.1"));
+        assert!(!older("1.0.0-beta.1/../x", "1.0.0"));
     }
 
     fn root() -> PathBuf {

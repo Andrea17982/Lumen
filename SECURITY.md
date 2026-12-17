@@ -1,6 +1,6 @@
 # Security and privacy
 
-Lumen is an alpha, AI-written local application with no independent security audit. Provider tools, project instructions and OS permissions are all part of its trust boundary.
+Lumen is a public beta, AI-written local application with no independent security audit. Provider tools, project instructions and OS permissions are all part of its trust boundary. The legal terms (EULA for Pro, privacy notice, refund policy) are in [docs/legal](docs/legal/eula.md).
 
 ## Permissions
 

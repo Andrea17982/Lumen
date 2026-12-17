@@ -1376,6 +1376,7 @@ pub async fn dispatch(
         "backup_database" => repair::__ipc_backup_database(app, core, args).await,
         "repair_remove_task" => repair::__ipc_repair_remove_task(app, core, args).await,
         "license_status" => license::__ipc_license_status(app, core, args).await,
+        "license_purchase_url" => license::__ipc_license_purchase_url(app, core, args).await,
         "license_activate" => license::__ipc_license_activate(app, core, args).await,
         "license_deactivate" => license::__ipc_license_deactivate(app, core, args).await,
         "license_refresh" => license::__ipc_license_refresh(app, core, args).await,

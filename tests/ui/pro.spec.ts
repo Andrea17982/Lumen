@@ -1,6 +1,6 @@
-// Activate Pro against the real daemon and a loopback Polar fixture: hidden while the 1.0 switch
-// is off, then every licence state the daemon can decide (free, pro, offline, expired, revoked,
-// unverifiable) and the ways out (Deactivate, Remove from this PC).
+// Activate Pro against the real daemon and a loopback Polar fixture: the 1.0 beta exposes Pro
+// before sales open, then every licence state the daemon can decide (free, pro, offline, expired,
+// revoked, unverifiable), renewal, a refund and the ways out (Deactivate, Remove from this PC).
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { startPolarFixture } from '../support/polar-fixture.mjs';
@@ -10,31 +10,67 @@ test.skip(process.platform !== 'win32', 'CLI fixtures are Windows-only');
 test.describe.configure({ mode: 'serial' });
 
 const KEY = 'LUMEN-1C285B2D-6CE6-4BC7-B8BE-ADB6A7E304DA';
+const PURCHASE = 'https://polar.sh/Andrea17982/lumen';
 const settings = (page: Page) => page.getByRole('region', { name: 'Settings' });
 
-test.describe('with the 1.0 switch off', () => {
+test.describe('with the beta and no store configured', () => {
   let daemon: Awaited<ReturnType<typeof startDaemon>>;
   test.beforeAll(async ({ baseURL }) => {
-    daemon = await startDaemon(new URL(baseURL!).origin);
+    daemon = await startDaemon(new URL(baseURL!).origin, {
+      // An explicit empty test URL keeps this test independent of any compile-time store URL.
+      env: { LUMEN_TEST_PURCHASE_URL: '' },
+    });
   });
   test.afterAll(async () => daemon?.close());
 
-  test('Pro is nowhere in Settings and the daemon refuses keys', async ({ page }) => {
+  test('Pro is visible as a beta preview and activation explains sales have not opened', async ({ page }) => {
     await page.goto(daemon.url());
     await page.getByRole('button', { name: 'Settings' }).click();
-    await expect(settings(page).getByRole('radio', { name: 'Maintenance' })).toBeVisible();
-    await expect(settings(page).getByRole('radio', { name: 'Pro' })).toHaveCount(0);
-    expect(await daemon.client.call('license_status')).toMatchObject({ available: false, active: false });
-    await expect(daemon.client.call('license_activate', { key: KEY })).rejects.toThrow('not available yet');
+    await settings(page).getByRole('radio', { name: 'Pro' }).click({ force: true });
+    const region = settings(page);
+    await expect(region.getByText('Lumen Pro is not on sale yet. Activation will open here soon; nothing else changes.')).toBeVisible();
+    await expect(region.getByRole('button', { name: 'Get Lumen Pro' })).toHaveCount(0);
+    expect(await daemon.client.call('license_status')).toMatchObject({ available: true, state: 'free', active: false, purchaseUrl: null });
+    await expect(daemon.client.call('license_purchase_url')).rejects.toThrow('not on sale yet');
+    await expect(daemon.client.call('license_activate', { key: KEY })).rejects.toThrow('not on sale yet');
   });
 });
 
-test.describe('with Pro available', () => {
+test.describe('with the fixture and an insecure store URL', () => {
   let daemon: Awaited<ReturnType<typeof startDaemon>>;
   let polar: Awaited<ReturnType<typeof startPolarFixture>>;
   test.beforeAll(async ({ baseURL }) => {
     polar = await startPolarFixture();
-    daemon = await startDaemon(new URL(baseURL!).origin, { env: { LUMEN_TEST_PRO: '1', LUMEN_TEST_LICENSE_BASE: polar.base } });
+    daemon = await startDaemon(new URL(baseURL!).origin, {
+      env: { LUMEN_TEST_PRO: '1', LUMEN_TEST_LICENSE_BASE: polar.base, LUMEN_TEST_PURCHASE_URL: 'http://insecure.invalid/buy' },
+    });
+  });
+  test.afterAll(async () => {
+    await daemon?.close();
+    await polar?.close();
+  });
+
+  test('an invalid purchase URL is discarded and the buy button stays hidden', async ({ page }) => {
+    await page.goto(daemon.url());
+    await page.getByRole('button', { name: 'Settings' }).click();
+    const region = settings(page);
+    await region.getByRole('radio', { name: 'Pro' }).click({ force: true });
+    await expect(region.getByRole('heading', { name: 'Pro' })).toBeVisible();
+    expect(await daemon.client.call('license_status')).toMatchObject({ available: true, purchaseUrl: null });
+    await expect(region.getByText('Lumen Pro is not on sale yet. Activation will open here soon; nothing else changes.')).toBeVisible();
+    await expect(region.getByRole('button', { name: 'Get Lumen Pro' })).toHaveCount(0);
+    await expect(daemon.client.call('license_purchase_url')).rejects.toThrow('not on sale yet');
+  });
+});
+
+test.describe('with Pro available and a configured store page', () => {
+  let daemon: Awaited<ReturnType<typeof startDaemon>>;
+  let polar: Awaited<ReturnType<typeof startPolarFixture>>;
+  test.beforeAll(async ({ baseURL }) => {
+    polar = await startPolarFixture();
+    daemon = await startDaemon(new URL(baseURL!).origin, {
+      env: { LUMEN_TEST_PRO: '1', LUMEN_TEST_LICENSE_BASE: polar.base, LUMEN_TEST_PURCHASE_URL: PURCHASE },
+    });
   });
   test.afterAll(async () => {
     await daemon?.close();
@@ -52,10 +88,13 @@ test.describe('with Pro available', () => {
   }
   const status = (region: ReturnType<typeof settings>) => region.getByRole('status');
 
-  test('free: a key is asked for, and a refused key says why', async ({ page }) => {
+  test('free: a key is asked for, the store button opens the daemon URL, and a refused key says why', async ({ page }) => {
     const region = await openPro(page);
     await expect(region.getByText('Free', { exact: true })).toBeVisible();
     await expect(status(region)).toHaveText('Enter the key from your purchase email.');
+    expect(await daemon.client.call('license_purchase_url')).toBe(PURCHASE);
+    await region.getByRole('button', { name: 'Get Lumen Pro' }).click();
+    await expect.poll(() => daemon.opened).toContain(PURCHASE);
     polar.answers.activate = [403, { error: 'NotPermitted', detail: 'License key activation limit reached' }];
     await region.getByLabel('License key').fill(KEY);
     await region.getByRole('button', { name: 'Activate' }).click();
@@ -77,6 +116,8 @@ test.describe('with Pro available', () => {
     await expect(region.getByText('Key ending in 04DA')).toBeVisible();
     // The Activate button is gone: the focus moves to Check now, not to the page.
     await expect(region.getByRole('button', { name: 'Check now' })).toBeFocused();
+    // No second purchase is offered while Pro is on.
+    await expect(region.getByRole('button', { name: 'Get Lumen Pro' })).toHaveCount(0);
     await expect(page.locator('body')).not.toContainText('ADB6A7E3');
     expect(await daemon.client.call('license_status')).toMatchObject({ available: true, state: 'pro', active: true, keyHint: '04DA' });
     const activation = polar.seen.find((c) => c.name === 'activate' && c.body.key === KEY);
@@ -99,6 +140,7 @@ test.describe('with Pro available', () => {
     await region.getByRole('button', { name: 'Check now' }).click();
     await expect(region.getByText('Expired', { exact: true })).toBeVisible();
     await expect(status(region)).toHaveText('Your Pro period has ended. Pro features are off; nothing is lost.');
+    await expect(region.getByRole('button', { name: 'Get Lumen Pro' })).toBeVisible();
     expect(await daemon.client.call('license_status')).toMatchObject({ state: 'expired', active: false });
     // Italian, from the daemon's event after a check made elsewhere.
     polar.answers.validate = [404, { error: 'ResourceNotFound', detail: 'License key is revoked' }];
@@ -143,5 +185,34 @@ test.describe('with Pro available', () => {
     polar.answers.validate = [200, polar.granted];
     await region.getByRole('button', { name: 'Check now' }).click();
     await expect(status(region)).toHaveText('Pro features are on.');
+  });
+
+  test('a renewal extends the licence date and a refund revokes the key', async ({ page }) => {
+    const region = await openPro(page);
+    polar.answers.activate = [200, { id: 'act-fixture', license_key_id: 'lk-1', label: 'fixture' }];
+    polar.answers.validate = [200, { ...polar.granted, expires_at: '2027-12-16T10:00:00Z' }];
+    if (!(await daemon.client.call('license_status') as { active: boolean }).active) {
+      const current = await daemon.client.call('license_status') as { state: string };
+      if (current.state !== 'free') {
+        await region.getByRole('button', { name: 'Deactivate' }).click();
+        await page.getByRole('alertdialog').getByRole('button', { name: 'Deactivate' }).click();
+      }
+      await region.getByLabel('License key').fill(KEY);
+      await region.getByRole('button', { name: 'Activate' }).click();
+      await expect(status(region)).toHaveText('Pro features are on.');
+    }
+    polar.answers.validate = [200, { ...polar.granted, expires_at: '2027-12-16T10:00:00Z' }];
+    await region.getByRole('button', { name: 'Check now' }).click();
+    await expect(status(region)).toHaveText('Pro features are on.');
+    await expect(region.getByText(/Valid until .*2027/)).toBeVisible();
+    polar.answers.validate = [200, { ...polar.granted, expires_at: '2028-12-16T10:00:00Z' }];
+    await region.getByRole('button', { name: 'Check now' }).click();
+    await expect(region.getByText(/Valid until .*2028/)).toBeVisible();
+    polar.answers.validate = [404, { error: 'ResourceNotFound', detail: 'License key is revoked' }];
+    polar.answers.alone = [404, { error: 'ResourceNotFound', detail: 'License key is revoked' }];
+    await region.getByRole('button', { name: 'Check now' }).click();
+    await expect(region.getByText('Not active', { exact: true })).toBeVisible();
+    await expect(status(region)).toHaveText('This key no longer works. Pro features are off; nothing is lost.');
+    expect(await daemon.client.call('license_status')).toMatchObject({ state: 'revoked', active: false });
   });
 });
