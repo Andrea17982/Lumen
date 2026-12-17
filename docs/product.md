@@ -12,7 +12,7 @@ On a new installation Lumen opens a guided setup. Every step can be skipped.
 4. **Project.** Choose the folder you want to work in.
 5. **Summary.** It lists what is ready and what is still missing. Auto stays the default.
 
-A quick tour of the composer, the agent and access menus, Stop, the task bar and Maintenance can follow.
+A quick tour can follow: New task, projects, the composer, the agent and access menus, Stop, the task bar and Maintenance. The window dims except for the control each step is about, and a card beside it explains the step. With no conversation open, the tour shows an example one.
 
 The service stores whether you finished or skipped each part. **Settings › General** opens the setup or the tour again. An existing installation that updates gets a small invitation instead of the full screen.
 
@@ -60,7 +60,7 @@ Every Orchestra run ends with **Team result by Lumen**. Lumen writes this summar
 
 ## Project folder, branches and Publish
 
-Every task works in the project folder, large ones and Orchestra runs included. Before each writing turn Lumen takes a checkpoint, so **Rewind** returns the files to how they were (see [Recoverable autonomy](#recoverable-autonomy)).
+Every task works in the project folder, large ones and Orchestra runs included. **New task** with no project open starts a chat of its own, in a private empty folder in Lumen's data directory; the project menu lists these chats under **Chats without a project**, and **Move to another project** files one in a project. Before each writing turn Lumen takes a checkpoint, so **Rewind** returns the files to how they were (see [Recoverable autonomy](#recoverable-autonomy)).
 
 A request that names an existing branch or pull request (`work on branch feat/x`, `fix PR 12`) is the one exception: it runs in the conversation's own worktree on that branch, so the folder's checked-out branch never changes under you.
 

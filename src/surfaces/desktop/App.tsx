@@ -6,12 +6,13 @@ import { downloadMarkdown, printPdf } from './exportChat';
 import { Conversation } from '../../features/conversation/Conversation';
 import { ProjectPanel } from '../../features/sessions/ProjectPanel';
 import { LogoButton } from '../../brand/Logo';
-import { currentProject, inProject, sessionTitle } from '../../features/sessions/sessions';
+import { CHATS, currentProject, inProject, sessionTitle, unfiled } from '../../features/sessions/sessions';
 import { Sidebar } from '../../features/sessions/Sidebar';
 import type { Language, Preferences } from '../../features/settings/General';
 import { Settings } from '../../features/settings/Settings';
 import { Welcome } from '../../features/welcome/Welcome';
 import { Tour, tourTargets } from '../../features/welcome/Tour';
+import { TourDemo } from '../../features/welcome/TourDemo';
 import { WorktreeBar } from '../../features/worktree/Worktree';
 import { usePluginThemeStyle } from '../../features/settings/useThemeStyle';
 import { useNotifications } from './notifications';
@@ -104,8 +105,9 @@ function Shell({ preferences }: { preferences: Preferences }) {
   const candidate = sessions.find((x) => x.id === selected) ?? (outsideList?.id === selected ? outsideList : null);
   // A conversation moved to another project stays open: the open project follows its owner,
   // derived during the same render so the conversation is never unmounted for a frame.
-  const project = (candidate && workspaces.find((w) => inProject(candidate, w))) || rememberedProject;
-  const session = candidate && project && inProject(candidate, project) ? candidate : null;
+  // A chat in no project opens the chats instead, once the projects are known.
+  const project = (candidate && workspaces.find((w) => inProject(candidate, w))) || (candidate && synced ? null : rememberedProject);
+  const session = candidate && (project ? inProject(candidate, project) : synced && unfiled(candidate, workspaces)) ? candidate : null;
   const activeId = session?.id;
   useEffect(() => {
     if (!activeId) return;
@@ -114,16 +116,20 @@ function Shell({ preferences }: { preferences: Preferences }) {
   }, [sync, activeId]);
   // Once chosen, the open project stays put: moving or updating a conversation never switches it.
   useEffect(() => {
-    if (project && project.id !== projectId) {
-      setProjectId(project.id);
-      remember('lumen.project', project.id);
+    // With no projects known yet, wait for the first one instead of remembering the chats view.
+    const open = project?.id ?? (synced && workspaces.length > 0 ? CHATS : null);
+    if (open && open !== projectId) {
+      setProjectId(open);
+      remember('lumen.project', open);
     }
-  }, [project, projectId]);
+  }, [project, projectId, synced, workspaces]);
   const connected = useSyncState((st) => st.connection.state === 'connected');
   const [error, setError] = useState<string | null>(null);
   // Bound to the conversation it is about: an export that finishes after a switch shows nothing.
   const [notice, setNotice] = useState<{ id: string; text: string } | null>(null);
   const busy = !!session && isSessionActive(session.status);
+  // The tour points at the New task button and the projects, so it shows a hidden sidebar.
+  const sidebarHidden = hidden && tour === null;
 
   const hide = (value: boolean) => {
     setHidden(value);
@@ -147,7 +153,7 @@ function Shell({ preferences }: { preferences: Preferences }) {
     if (id !== selected) setError(null);
     setSelected(id);
     remember('lumen.session', id);
-    if (id && project) remember('lumen.project', project.id);
+    if (id) remember('lumen.project', project?.id ?? CHATS);
   }
 
   function openProject(id: string | null) {
@@ -214,12 +220,12 @@ function Shell({ preferences }: { preferences: Preferences }) {
   if (showWelcome) return <Welcome preferences={preferences} project={project} onProject={openProject} onClose={closeWelcome} />;
 
   return (
-    <div className={s.window} data-sidebar={hidden ? 'hidden' : undefined} ref={tourRoot}>
+    <div className={s.window} data-sidebar={sidebarHidden ? 'hidden' : undefined} ref={tourRoot}>
       <div className={s.sidebarToggle}>
         <LogoButton label={hidden ? t.sidebar.show : t.sidebar.hide} onPress={() => hide(!hidden)} />
       </div>
-      <div className={s.sidebarLane} inert={hidden} aria-hidden={hidden || undefined}>
-        <Sidebar project={project} selected={selected} onSelect={choose} onProject={openProject} hidden={hidden} onSettings={() => setSettings(!settings)} footer={<ConnectionStatus />} />
+      <div className={s.sidebarLane} inert={sidebarHidden} aria-hidden={sidebarHidden || undefined}>
+        <Sidebar project={project} selected={selected} onSelect={choose} onProject={openProject} hidden={sidebarHidden} onSettings={() => setSettings(!settings)} footer={<ConnectionStatus />} />
       </div>
       <main className={s.main} ref={main} tabIndex={-1}>
         <Banners />
@@ -287,9 +293,7 @@ function Shell({ preferences }: { preferences: Preferences }) {
             </div>
           </>
         ) : (
-          <>
-            <p className={s.empty}>{project ? t.chooseSession : t.sidebar.noProjects}</p>
-          </>
+          tour !== null ? <TourDemo /> : <p className={s.empty}>{project ? t.chooseSession : t.sidebar.noChats}</p>
         )}
       </main>
     </div>

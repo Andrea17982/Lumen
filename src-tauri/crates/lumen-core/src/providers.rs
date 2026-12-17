@@ -57,13 +57,82 @@ const INHERITED_ROUTING: &[&str] = &[
 ];
 
 pub fn executable(p: &Provider) -> Result<PathBuf, String> {
-    which::which(p.binary()).map_err(|_| {
-        format!(
-            "{} CLI was not found. Install the official CLI and restart Lumen.",
-            p.binary()
-        )
-    })
+    which::which(p.binary())
+        .or_else(|e| {
+            saved_path()
+                .and_then(|path| which::which_in(p.binary(), Some(path), std::env::temp_dir()).ok())
+                .ok_or(e)
+        })
+        .map_err(|_| {
+            format!(
+                "{} CLI was not found. Install the official CLI and restart Lumen.",
+                p.binary()
+            )
+        })
 }
+/// The PATH Windows gives new processes: the machine entries, then the user's. The daemon keeps
+/// the environment it was started with, and whatever started Lumen (a browser that ran its
+/// installer, a terminal opened earlier) may predate a CLI install that added itself to PATH.
+#[cfg(windows)]
+fn saved_path() -> Option<std::ffi::OsString> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows::core::{w, PCWSTR};
+    use windows::Win32::System::Registry::{
+        RegGetValueW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ,
+    };
+    // RRF_RT_REG_SZ also accepts REG_EXPAND_SZ and expands its %VARIABLES%.
+    let read = |key: HKEY, sub: PCWSTR| -> Option<std::ffi::OsString> {
+        let mut len = 0u32;
+        unsafe {
+            RegGetValueW(
+                key,
+                sub,
+                w!("Path"),
+                RRF_RT_REG_SZ,
+                None,
+                None,
+                Some(&mut len),
+            )
+        }
+        .ok()
+        .ok()?;
+        let mut buf = vec![0u16; (len as usize).div_ceil(2)];
+        unsafe {
+            RegGetValueW(
+                key,
+                sub,
+                w!("Path"),
+                RRF_RT_REG_SZ,
+                None,
+                Some(buf.as_mut_ptr().cast()),
+                Some(&mut len),
+            )
+        }
+        .ok()
+        .ok()?;
+        let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        Some(std::ffi::OsString::from_wide(&buf[..end]))
+    };
+    let saved = [
+        read(
+            HKEY_LOCAL_MACHINE,
+            w!(r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"),
+        ),
+        read(HKEY_CURRENT_USER, w!("Environment")),
+    ];
+    let dirs: Vec<PathBuf> = saved
+        .iter()
+        .flatten()
+        .flat_map(std::env::split_paths)
+        .filter(|d| !d.as_os_str().is_empty() && !d.to_string_lossy().contains('"'))
+        .collect();
+    std::env::join_paths(dirs).ok()
+}
+#[cfg(not(windows))]
+fn saved_path() -> Option<std::ffi::OsString> {
+    None
+}
+
 pub fn command(p: &Provider) -> Result<Command, String> {
     if p.is_api() {
         return Err("This provider uses its official HTTPS API, not a CLI".into());
@@ -519,6 +588,19 @@ fn buffered(activity: Activity, text: &mut String, emit: &mut impl FnMut(Activit
     } else {
         flush_delta(text, emit);
         emit(activity);
+    }
+}
+
+#[cfg(all(test, windows))]
+mod saved_path_tests {
+    #[test]
+    fn saved_path_reads_the_system_entries_from_the_registry() {
+        let path = super::saved_path().expect("a saved PATH");
+        let system = std::env::var_os("SystemRoot").expect("SystemRoot");
+        let system32 = std::path::Path::new(&system).join("System32");
+        assert!(std::env::split_paths(&path).any(|d| d
+            .to_string_lossy()
+            .eq_ignore_ascii_case(&system32.to_string_lossy())));
     }
 }
 

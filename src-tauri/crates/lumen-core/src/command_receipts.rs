@@ -88,7 +88,7 @@ mod tests {
                 EventHub::default(),
                 &fixture.core,
                 "create_session",
-                json!({}),
+                json!({"workspace": 5}),
                 &error_id,
                 "bad",
             )
@@ -98,7 +98,7 @@ mod tests {
             EventHub::default(),
             &fixture.core,
             "create_session",
-            json!({}),
+            json!({"workspace": 5}),
             "invalid",
             "bad"
         )

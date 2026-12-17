@@ -69,10 +69,19 @@ test('configures appearance, verifies CLI sign-in, opens a folder and finishes t
   await accessible(page);
 
   await page.getByRole('button', { name: 'Start quick tour' }).click();
+  // No conversation is open: the tour starts at the sidebar, then shows an example conversation.
+  await expect(page.getByRole('heading', { name: 'New task' })).toBeFocused();
+  await expect(page.locator('[data-tour-highlight][data-tour-target="newTask"]')).toBeVisible();
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await expect(page.locator('[data-tour-highlight][data-tour-target="project"]')).toBeVisible();
+  await page.getByRole('button', { name: 'Continue' }).click();
   await expect(page.getByRole('heading', { name: 'Composer' })).toBeFocused();
-  await page.getByRole('button', { name: 'New task' }).click();
   await expect(page.locator('[data-tour-highlight][data-tour-target="composer"]')).toBeVisible();
-  for (let index = 0; index < 6; index++) await page.getByRole('button', { name: 'Continue' }).click();
+  for (const target of ['agent', 'auto', 'access', 'stop', 'task']) {
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await expect(page.locator(`[data-tour-highlight][data-tour-target="${target}"]`)).toBeVisible();
+  }
+  await page.getByRole('button', { name: 'Continue' }).click();
   await expect(page.getByRole('region', { name: 'Settings' }).getByRole('heading', { name: 'Maintenance' })).toHaveAttribute('data-tour-highlight', '');
   await accessible(page);
   await page.getByRole('button', { name: 'Finish tour' }).click();

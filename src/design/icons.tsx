@@ -1,7 +1,7 @@
 // Phosphor is the only icon source (regular weight). Decorative unless labelled.
 import type { ComponentType } from 'react';
 import {
-  ArrowUp, ArrowsClockwise, CaretDown, CaretRight, Check, Copy, DotsThree, File, Folder, Gear, Info,
+  ArrowLeft, ArrowRight, ArrowUp, ArrowsClockwise, CaretDown, CaretRight, ChatCircle, Check, Compass, Copy, DotsThree, File, Folder, Gear, Info,
   MagnifyingGlass, Paperclip, Plus, Shield, SidebarSimple, Stop, Terminal, Warning, X,
   type IconProps,
 } from '@phosphor-icons/react';
@@ -27,6 +27,10 @@ const icons = {
   paperclip: Paperclip,
   repeat: ArrowsClockwise,
   gear: Gear,
+  chat: ChatCircle,
+  back: ArrowLeft,
+  next: ArrowRight,
+  compass: Compass,
 } satisfies Record<string, ComponentType<IconProps>>;
 
 export type IconName = keyof typeof icons;
