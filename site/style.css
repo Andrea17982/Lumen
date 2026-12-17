@@ -79,6 +79,10 @@ h3 { font-size: 18px; margin: 0 0 8px; letter-spacing: -.01em; }
 .fine.center { text-align: center; margin-top: 26px; }
 .showcase { margin: 46px auto 0; max-width: 940px; }
 .showcase img { border-radius: var(--radius); border: 1px solid var(--line); box-shadow: var(--shadow); background: var(--paper-2); }
+.showcase a.video { position: relative; display: block; border-radius: var(--radius); }
+.showcase a.video img { display: block; width: 100%; height: auto; }
+.showcase .play { position: absolute; right: 22px; bottom: 22px; width: 68px; height: 68px; border-radius: 50%; background: color-mix(in srgb, var(--ink) 88%, transparent); color: var(--paper); display: grid; place-items: center; padding-left: 4px; font-size: 25px; box-shadow: 0 10px 30px rgba(0, 0, 0, .28); pointer-events: none; }
+.showcase a.video:hover .play { background: var(--ember-deep); }
 figcaption { color: var(--muted); font-size: 12.5px; margin-top: 12px; }
 section { padding: 74px 28px; }
 section > .eyebrow, section > h2, section > .lead { max-width: 1120px; }
