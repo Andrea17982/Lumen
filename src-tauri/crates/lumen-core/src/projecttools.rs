@@ -411,9 +411,10 @@ pub fn source_links(root: &Path, cwd: &Path, output: &str) -> Vec<SourceLink> {
                 // project prefixes before the generic whitespace-delimited location.
                 let prefix = [root, cwd].into_iter().find_map(|base| {
                     let base = base.to_string_lossy();
+                    // ASCII lowercasing keeps byte offsets, so `at` stays valid in `line`.
                     line[..end]
-                        .to_lowercase()
-                        .find(&base.to_lowercase())
+                        .to_ascii_lowercase()
+                        .find(&base.to_ascii_lowercase())
                         .map(|at| PathBuf::from(&line[at..end]))
                 });
                 let Some(path) = prefix

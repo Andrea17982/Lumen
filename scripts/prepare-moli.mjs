@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { chmod, cp, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { chmod, cp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,12 +17,14 @@ for(const target of targets){
   const archive=path.join(cache,asset[0]);
   let valid=false;try{valid=await hash(archive)===asset[1];}catch{}
   if(!valid){
-    const response=await fetch(`https://github.com/lexmount/moli/releases/download/v${manifest.version}/${asset[0]}`);
+    // A stalled download fails instead of holding the job until its own time limit.
+    const response=await fetch(`https://github.com/lexmount/moli/releases/download/v${manifest.version}/${asset[0]}`,{signal:AbortSignal.timeout(300_000)});
     if(!response.ok)throw Error(`Moli download failed: HTTP ${response.status}`);
     await writeFile(archive,Buffer.from(await response.arrayBuffer()));
   }
   if(await hash(archive)!==asset[1])throw Error(`Moli archive digest mismatch: ${target}`);
-  const extracted=path.join(cache,'extracted');await mkdir(extracted,{recursive:true});
+  // Emptied first: files left by an earlier partial extract must not be bundled.
+  const extracted=path.join(cache,'extracted');await rm(extracted,{recursive:true,force:true});await mkdir(extracted,{recursive:true});
   // Windows ships bsdtar, which reads zip; Expand-Archive breaks on some runner .NET builds.
   if(process.platform==='win32')execFileSync(path.join(process.env.SystemRoot||'C:\\Windows','System32','tar.exe'),['-xf',archive,'-C',extracted],{windowsHide:true,stdio:'pipe'});
   else execFileSync('tar',['-xzf',archive,'-C',extracted],{stdio:'pipe'});

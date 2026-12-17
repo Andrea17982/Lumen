@@ -35,7 +35,9 @@ export class StreamingBlocks {
   private text = '';
   private result: Block[] = [];
 
-  update(text: string): Block[] {
+  update(raw: string): Block[] {
+    // The lexer turns CRLF into LF, so token lengths only add up on LF text.
+    const text = raw.replace(/\r\n?/g, '\n');
     if (text === this.text) return this.result;
     if (!text.startsWith(this.text)) {
       // A `replace` event rewrote the reply: start over.

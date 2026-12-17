@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button, ConfirmDialog, Segmented, Select, Switch } from '../../design/components';
 import { styles, type Appearance } from '../../design/appearance';
 import type { ThemePreference } from '../../design/theme';
@@ -19,7 +19,14 @@ function useAppSettings() {
   useEffect(() => {
     sync.call<AppSettings>('get_settings').then(setValue, (e) => setError(String(e)));
   }, [sync]);
-  async function run(command: string, change?: Partial<AppSettings>) {
+  // One save at a time: two quick toggles both merged into the same copy would lose one.
+  const queue = useRef<Promise<void>>(Promise.resolve());
+  function run(command: string, change?: Partial<AppSettings>) {
+    const next = queue.current.then(() => runNow(command, change));
+    queue.current = next;
+    return next;
+  }
+  async function runNow(command: string, change?: Partial<AppSettings>) {
     setSaved(false);
     setError(null);
     try {

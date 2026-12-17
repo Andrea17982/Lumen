@@ -451,7 +451,14 @@ impl Store {
                 params![session, message],
                 |r| r.get(0),
             )?;
-            let mut rows: Vec<Activity> = serde_json::from_str(&current).unwrap_or_default();
+            // Unreadable activity is kept (export shows it), never overwritten as if empty.
+            let mut rows: Vec<Activity> = serde_json::from_str(&current).map_err(|e| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    0,
+                    rusqlite::types::Type::Text,
+                    Box::new(e),
+                )
+            })?;
             crate::activity::record(&mut rows, activity);
             c.execute(
                 "UPDATE messages SET activity=?1 WHERE session_id=?2 AND id=?3",
@@ -539,7 +546,11 @@ impl Store {
             }
             tx.commit()
         })?;
-        crate::workstate::refresh(self, session, None)?;
+        // The rewind is committed: a failed refresh of the derived ledger must not report it
+        // as failed, which would invite the user to rewind again.
+        if let Err(e) = crate::workstate::refresh(self, session, None) {
+            eprintln!("Lumen: the task ledger was not refreshed after a rewind: {e}");
+        }
         Ok(())
     }
     pub fn accounts(&self) -> Result<Vec<Account>, String> {

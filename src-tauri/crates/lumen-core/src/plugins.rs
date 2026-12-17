@@ -515,7 +515,12 @@ pub fn launch(
 /// The broker's network rule: HTTPS to a host the plugin declared, nothing else.
 pub fn allowed_url(p: &Permissions, url: &str) -> Result<reqwest::Url, String> {
     let url = reqwest::Url::parse(url).map_err(|_| "Invalid URL")?;
-    let host = url.host_str().unwrap_or_default().to_ascii_lowercase();
+    // `localhost.` is `localhost`: compare the name without its root dot.
+    let host = url
+        .host_str()
+        .unwrap_or_default()
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
     let declared = p.network.iter().any(|h| match h.strip_prefix("*.") {
         Some(base) => host.ends_with(&format!(".{base}")),
         None => *h == host,
@@ -598,6 +603,24 @@ fn copy_tree(source: &Path, dest: &Path, depth: usize, budget: &mut u64) -> Resu
     Ok(())
 }
 
+/// Refuses a folder that holds a symbolic link anywhere inside it.
+fn no_symlinks(dir: &Path, depth: usize) -> Result<(), String> {
+    if depth > 16 {
+        return Err("Plugin folder is too deep".into());
+    }
+    for item in std::fs::read_dir(dir).map_err(|e| e.to_string())? {
+        let item = item.map_err(|e| e.to_string())?;
+        let ty = item.file_type().map_err(|e| e.to_string())?;
+        if ty.is_symlink() {
+            return Err("Plugins cannot contain symbolic links".into());
+        }
+        if ty.is_dir() {
+            no_symlinks(&item.path(), depth + 1)?;
+        }
+    }
+    Ok(())
+}
+
 /// The installed, enabled plugins whose files still match what the user approved.
 pub fn active(data: &Path) -> Vec<(PathBuf, Manifest)> {
     state(data)
@@ -645,6 +668,8 @@ pub async fn inspect(data: &Path, source: &str) -> Result<Value, String> {
                 return Err("git clone failed; check the URL".to_string());
             }
             let _ = std::fs::remove_dir_all(dest.join(".git"));
+            // A clone can check out symlinks (to ~/.ssh, say): refused, as for local folders.
+            no_symlinks(&dest, 0)?;
         } else if source.contains("://") || source.starts_with("git@") {
             return Err("Only local folders and https:// git URLs are supported".into());
         } else {
@@ -824,9 +849,14 @@ pub async fn panel_fetch(data: &Path, id: &str, url: &str) -> Result<Value, Stri
         .and_then(|v| v.to_str().ok())
         .unwrap_or_default()
         .to_string();
-    let bytes = response.bytes().await.map_err(|_| "Request failed")?;
-    if bytes.len() > 1_000_000 {
-        return Err("Response exceeds 1 MB".into());
+    // Read at most the limit: a declared host must not fill the daemon's memory.
+    let mut response = response;
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| "Request failed")? {
+        bytes.extend_from_slice(&chunk);
+        if bytes.len() > 1_000_000 {
+            return Err("Response exceeds 1 MB".into());
+        }
     }
     Ok(json!({"status": status, "contentType": kind, "body": String::from_utf8_lossy(&bytes)}))
 }
@@ -1037,6 +1067,12 @@ mod tests {
             .unwrap_err()
             .contains("did not declare"));
         assert!(allowed_url(&p, "http://api.example.com/").is_err());
+        // The root dot does not turn the local name into a public one.
+        let dotted = Permissions {
+            network: vec!["localhost.".into()],
+            ..Permissions::default()
+        };
+        assert!(allowed_url(&dotted, "https://localhost./x").is_err());
         assert!(allowed_url(&Permissions::default(), "https://api.example.com/").is_err());
         let local = Permissions {
             network: vec!["127.0.0.1".into(), "localhost".into(), "*.localhost".into()],

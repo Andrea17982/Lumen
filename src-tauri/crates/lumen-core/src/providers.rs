@@ -1496,7 +1496,7 @@ pub(crate) async fn run_command(
     let prompt = prompt.to_owned();
     crate::execution::signal(&mut emit, "request-enqueued");
     let keep_input = *p == Provider::Antigravity;
-    let writer = tokio::spawn(async move {
+    let mut writer = tokio::spawn(async move {
         let result = stdin.write_all(prompt.as_bytes()).await;
         // Stream input is a multi-turn connection: EOF can cancel an Antigravity turn.
         let input = keep_input.then_some(stdin);
@@ -1560,9 +1560,23 @@ pub(crate) async fn run_command(
         diagnostics.abort();
         return Err(e);
     }
-    let (written, input) = writer.await.map_err(|e| e.to_string())?;
+    // The CLI has closed its output: a writer still blocked on its input cannot finish,
+    // and Stop must not wait for it.
+    let joined = tokio::select! {
+        biased;
+        _ = cancel.changed() => {
+            writer.abort();
+            let _ = child.finish(false).await;
+            diagnostics.abort();
+            return Err("Cancelled".into());
+        }
+        j = &mut writer => j,
+    };
+    let (written, input) = joined.map_err(|e| e.to_string())?;
     drop(input);
-    written.map_err(|e| e.to_string())?;
+    // A CLI that stops before reading the whole prompt (sign-in, quota) closes the pipe:
+    // its own error, classified below, is the one to report, not "the pipe is being closed".
+    let unread = written.err();
     let status = tokio::select! { biased; _=cancel.changed()=>{let _ = child.finish(false).await;diagnostics.abort();return Err("Cancelled".into());}, r=child.wait()=>r? };
     // Descendants the CLI left running end with its turn.
     let _ = child.finish(true).await;
@@ -1587,6 +1601,12 @@ pub(crate) async fn run_command(
     }
     if !status.success() {
         return Err(format!("{} exited with {}. Check official CLI login, model access, quota and workspace permissions. No automatic account rotation is performed.",p.binary(),status));
+    }
+    if let Some(e) = unread {
+        return Err(format!(
+            "{} did not read the whole request: {e}",
+            p.binary()
+        ));
     }
     if text.trim().is_empty() {
         return Err(

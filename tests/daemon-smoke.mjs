@@ -13,6 +13,14 @@ const workspace = path.join(data, 'workspace');
 await mkdir(workspace);
 const client = await daemonClient(data);
 const daemon = client.start();
+// Every service this run starts (restarts, crash recovery), so `finally` ends those still running.
+const started = [daemon];
+const startService = client.start;
+client.start = (...args) => {
+  const child = startService(...args);
+  started.push(child);
+  return child;
+};
 let log = '';
 daemon.stderr.on('data', (b) => {
   log += b;
@@ -1149,5 +1157,6 @@ console.log(spawnSync(process.execPath,['ipc-probe.mjs','nested'],{encoding:'utf
 } finally {
   stream?.io.destroy();
   await client.call('__shutdown').catch(() => {});
-  if (daemon.exitCode === null) daemon.kill();
+  for (const child of started) if (child.exitCode === null) child.kill();
+  await rm(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch((error) => console.error(`Could not remove ${data}: ${error.message}`));
 }

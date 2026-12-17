@@ -1252,9 +1252,12 @@ async fn attempt(
                     activity.text = with_worker(&activity.text, &job.worker);
                 }
                 event(app, session, message, &activity.kind, &activity.text);
-                let _ = core
+                if let Err(e) = core
                     .store
-                    .record_external_activity(session, message, activity);
+                    .record_external_activity(session, message, activity)
+                {
+                    eprintln!("Lumen: worker activity was not recorded: {e}");
+                }
                 return;
             }
             if activity.kind == "delta" || activity.kind == "replace" {
@@ -1284,9 +1287,12 @@ async fn attempt(
         trace.finish(&r);
         let activity = trace.activity();
         event(app, session, message, &activity.kind, &activity.text);
-        let _ = core
+        if let Err(e) = core
             .store
-            .record_external_activity(session, message, activity);
+            .record_external_activity(session, message, activity)
+        {
+            eprintln!("Lumen: worker activity was not recorded: {e}");
+        }
     }
     if r.is_ok() {
         core.limits.record_turn(&a.id, now());
@@ -1477,7 +1483,12 @@ async fn keep_interrupted(
 ) -> (Vec<String>, Vec<String>) {
     let dir = core.root.join("orchestra-interrupted");
     let (mut kept, mut failed) = (vec![], vec![]);
-    for t in st.subtasks.iter().filter(|t| t.status == "interrupted") {
+    // A failed worker may have edited files before it failed: those edits are kept too.
+    for t in st
+        .subtasks
+        .iter()
+        .filter(|t| matches!(t.status.as_str(), "interrupted" | "failed"))
+    {
         let Some(lane) = lanes.get(&t.id) else {
             continue;
         };
@@ -1730,7 +1741,14 @@ pub async fn execute(
                 // order: each patch was recorded on top of the ones before it.
                 for d in &ancestors(&st.subtasks, &t.id) {
                     if let Some(p) = patches.get(d) {
-                        let _ = gitops::apply_patch(&path, p).await;
+                        if let Err(e) = gitops::apply_patch(&path, p).await {
+                            eprintln!("Lumen: a dependency of subtask {} did not apply: {e}", t.id);
+                            let n = notes.entry(t.id.clone()).or_default();
+                            if !n.is_empty() {
+                                n.push(' ');
+                            }
+                            n.push_str("The changes of a subtask it depends on could not be applied to its folder, so it ran without them.");
+                        }
                     }
                 }
                 let start = gitops::write_tree(&path).await?;
@@ -1899,10 +1917,21 @@ pub async fn execute(
                     None => text,
                 };
                 if let Some(l) = lanes.get(&id) {
-                    if let Ok(p) = gitops::lane_patch(&l.path, &l.start).await {
-                        if !p.trim().is_empty() {
-                            t.patch = p.clone();
-                            patches.insert(id.clone(), p);
+                    match gitops::lane_patch(&l.path, &l.start).await {
+                        Ok(p) => {
+                            if !p.trim().is_empty() {
+                                t.patch = p.clone();
+                                patches.insert(id.clone(), p);
+                            }
+                        }
+                        // Edits that cannot be read must not count as done: the subtask
+                        // fails and its lane is kept below, instead of being cleaned up.
+                        Err(e) => {
+                            t.status = "failed".into();
+                            t.output = format!(
+                                "{}\n\nLumen could not read this subtask's edits: {e}",
+                                t.output
+                            );
                         }
                     }
                 }
@@ -1951,10 +1980,45 @@ pub async fn execute(
         .filter(|t| t.status == "failed")
         .map(|t| format!("{} ({})", t.title, t.id))
         .collect();
+    // A failed worker may have edited files first: keep those edits as a patch before its
+    // lane goes, and keep the lane itself when even that is not possible.
+    let mut unsaved: Vec<String> = vec![];
+    if !failed.is_empty() {
+        let (kept, not_saved) = keep_interrupted(core, &short, &st, &lanes).await;
+        let mut notes = vec![];
+        if !kept.is_empty() {
+            notes.push(format!(
+                "Edits of the failed subtasks are saved in {}",
+                kept.join(", ")
+            ));
+        }
+        let paths: Vec<String> = not_saved
+            .iter()
+            .filter_map(|id| lanes.get(id))
+            .map(|l| l.path.to_string_lossy().into_owned())
+            .collect();
+        if !paths.is_empty() {
+            notes.push(format!(
+                "Lumen could not save the edits of {}, so their lanes stay in {}",
+                not_saved.join(", "),
+                paths.join(", ")
+            ));
+        }
+        if !notes.is_empty() {
+            st.notice = notes.join(". ");
+        }
+        unsaved = not_saved;
+    }
     if !st.subtasks.iter().any(|t| t.status == "done") {
-        cleanup(&top, &lanes).await;
-        st.lanes.clear();
-        st.lane_starts.clear();
+        cleanup(&top, &lanes, &unsaved).await;
+        // Lanes Lumen could not save stay listed, so Keep or Discard can still handle them.
+        let kept: Vec<&str> = unsaved
+            .iter()
+            .filter_map(|id| lanes.get(id))
+            .map(|l| l.branch.as_str())
+            .collect();
+        st.lanes.retain(|(_, _, b)| kept.contains(&b.as_str()));
+        st.lane_starts.retain(|b, _| kept.contains(&b.as_str()));
         st.stage = "failed".into();
         publish(app, core, s, out, &st);
         return Err("Every subtask failed. See the Orchestra card for details.".into());
@@ -2091,7 +2155,7 @@ pub async fn execute(
                 .join("\n"),
         });
     }
-    cleanup(&top, &lanes).await;
+    cleanup(&top, &lanes, &unsaved).await;
     st.lanes.clear();
     st.lane_starts.clear();
     for t in st.subtasks.iter_mut() {
@@ -2469,9 +2533,10 @@ fn team_summary(st: &State) -> String {
     lines.join("\n")
 }
 
-async fn cleanup(top: &Option<PathBuf>, lanes: &HashMap<String, Lane>) {
+/// Removes every lane except those of the subtasks in `keep` (edits Lumen could not save).
+async fn cleanup(top: &Option<PathBuf>, lanes: &HashMap<String, Lane>, keep: &[String]) {
     if let Some(top) = top {
-        for l in lanes.values() {
+        for (_, l) in lanes.iter().filter(|(id, _)| !keep.contains(id)) {
             gitops::remove_lane(top, &l.path, &l.branch).await;
         }
     }
@@ -4103,12 +4168,36 @@ pub async fn orchestra_lanes(
         st.lanes.clear();
         st.lane_starts.clear();
     } else {
-        // The branches stay; only the temporary worktree folders go.
-        for (top, path, _) in &st.lanes {
+        // The branches stay; only the temporary worktree folders go. A worker's edits live
+        // only in its worktree, so they are committed to the branch first: removing the
+        // folder before that would leave the branch at its start and lose the work.
+        let mut unsaved = vec![];
+        for (top, path, branch) in &st.lanes {
+            let lane = Path::new(path);
+            if lane.exists() {
+                if let Err(e) = gitops::commit_all(lane, "Lumen Orchestra: kept subtask work").await
+                {
+                    eprintln!("Lumen: could not commit the kept lane {branch}: {e}");
+                    unsaved.push(path.clone());
+                    continue;
+                }
+            }
             let _ = crate::gitops::git_cmd(Path::new(top))
                 .args(["worktree", "remove", "--force", path])
                 .output()
                 .await;
+        }
+        if !unsaved.is_empty() {
+            st.notice = format!(
+                "Lumen could not commit every kept subtask, so its folder stays in {}",
+                unsaved.join(", ")
+            );
+            // Still failed, with only those lanes listed: Keep or Discard can be tried again.
+            st.lanes.retain(|(_, path, _)| unsaved.contains(path));
+            let listed: Vec<String> = st.lanes.iter().map(|(_, _, b)| b.clone()).collect();
+            st.lane_starts.retain(|b, _| listed.contains(b));
+            st.stage = "failed".into();
+            return save_state(&app, &core, &id, &mut m, &st);
         }
     }
     st.stage = if keep { "kept" } else { "discarded" }.into();

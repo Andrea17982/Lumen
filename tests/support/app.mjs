@@ -35,7 +35,14 @@ export async function launchApp(data) {
     },
   });
   // A cold CI runner can take over 30 s to open the first WebView2 window.
-  const browser = await webdriver(port, { timeout: 60_000 });
+  let browser;
+  try {
+    browser = await webdriver(port, { timeout: 60_000 });
+  } catch (error) {
+    // The caller never gets a handle to close: end the shell (and the service it owns) here.
+    shell.kill();
+    throw error;
+  }
   return {
     browser,
     pid: shell.pid,

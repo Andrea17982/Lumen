@@ -34,6 +34,16 @@ describe('markdown', () => {
     }
   });
 
+  it('streams CRLF text to the same blocks as a full parse', () => {
+    const crlf = reply.replace(/\n/g, '\r\n');
+    for (const size of [1, 5, 40]) {
+      const stream = new StreamingBlocks();
+      let last = stream.update('');
+      for (let i = size; i < crlf.length + size; i += size) last = stream.update(crlf.slice(0, i));
+      expect(shape(last), `chunks of ${size}`).toEqual(shape(blocks(crlf)));
+    }
+  });
+
   it('keeps closed blocks as the same objects while the tail grows', () => {
     const stream = new StreamingBlocks();
     const first = stream.update('Intro paragraph.\n\nSecond');

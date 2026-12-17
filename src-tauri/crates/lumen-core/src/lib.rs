@@ -526,16 +526,15 @@ fn reorder_session(
 }
 #[crate::command]
 fn delete_session(core: crate::CoreRef<'_>, id: String) -> Result<(), String> {
-    if core
-        .jobs
-        .lock()
-        .map_err(|_| "Jobs lock failed")?
-        .contains_key(&id)
-    {
+    // Held until the session is gone, so no turn can start between the check and the delete.
+    let jobs = core.jobs.lock().map_err(|_| "Jobs lock failed")?;
+    if jobs.contains_key(&id) {
         return Err("Stop this conversation before deleting it".into());
     }
     workstate::remove_snapshot(&core, &id)?;
-    core.store.delete(&id)
+    let deleted = core.store.delete(&id);
+    drop(jobs);
+    deleted
 }
 /// All messages, or with `limit` the last `limit` before message `before`: long sessions load
 /// newest first in replies far below the IPC frame limit.
@@ -1090,8 +1089,31 @@ fn read_usage_file(core: &Core) -> Result<Vec<AccountUsage>, String> {
     if !path.exists() {
         return Ok(vec![]);
     }
-    serde_json::from_slice(&std::fs::read(path).map_err(|e| e.to_string())?)
-        .map_err(|e| e.to_string())
+    // Usage is an observation that the next refresh rewrites: an unreadable file must not
+    // block every Auto send, nor the write that would repair it.
+    match serde_json::from_slice(&std::fs::read(path).map_err(|e| e.to_string())?) {
+        Ok(usage) => Ok(usage),
+        Err(e) => {
+            eprintln!("Lumen: usage.json is unreadable, starting again from empty: {e}");
+            Ok(vec![])
+        }
+    }
+}
+
+/// Replaces a file in one step: a crash during the write leaves the previous copy, never a
+/// truncated file, and a reader never sees half of it.
+pub(crate) fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".{}.partial", crate::models::id()));
+    let partial = path.with_file_name(name);
+    let written = std::fs::File::create(&partial)
+        .and_then(|mut f| f.write_all(bytes).and_then(|()| f.sync_all()))
+        .and_then(|()| std::fs::rename(&partial, path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&partial);
+    }
+    written
 }
 #[crate::command]
 fn get_usage(core: crate::CoreRef<'_>) -> Result<Vec<AccountUsage>, String> {
@@ -1110,9 +1132,9 @@ fn write_usage(core: &Core, mut usage: AccountUsage) -> Result<AccountUsage, Str
     }
     data.retain(|u| u.account_id != usage.account_id);
     data.push(usage.clone());
-    std::fs::write(
-        core.root.join("usage.json"),
-        serde_json::to_vec_pretty(&data).map_err(|e| e.to_string())?,
+    write_atomic(
+        &core.root.join("usage.json"),
+        &serde_json::to_vec_pretty(&data).map_err(|e| e.to_string())?,
     )
     .map_err(|e| e.to_string())?;
     if let Err(error) = usage_history::quota(core, &usage) {

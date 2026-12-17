@@ -129,6 +129,8 @@ pub(crate) async fn discover_observed(
         let mut c = providers::command(&account.provider)?;
         providers::isolate(&mut c, &account.provider, dir);
         c.env("NO_BROWSER", "true");
+        // A timed-out listing must not leave the CLI running.
+        c.kill_on_drop(true);
         let args: &[&str] = &["models"];
         let output =
             tokio::time::timeout(std::time::Duration::from_secs(30), c.args(args).output())

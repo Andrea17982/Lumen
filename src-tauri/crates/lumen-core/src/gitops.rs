@@ -528,7 +528,7 @@ pub async fn add_lane(
     }
     // Byte-exact checkout: with core.autocrlf the lane would get CRLF files and its
     // patch would rewrite every line, so it could no longer apply to the user's folder.
-    run(
+    let seeded = run(
         path,
         &[
             "-c",
@@ -542,7 +542,12 @@ pub async fn add_lane(
         ],
         None,
     )
-    .await?;
+    .await;
+    if let Err(e) = seeded {
+        // A half-made lane would linger with its branch and block a retry of the same name.
+        remove_lane(top, path, branch).await;
+        return Err(e);
+    }
     Ok(())
 }
 

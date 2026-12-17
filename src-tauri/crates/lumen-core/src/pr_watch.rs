@@ -174,8 +174,18 @@ pub(crate) async fn check(task: &mut Task) -> Result<Step, String> {
         .await
         .unwrap_or_default();
     if !sha.is_empty() && local.trim() != sha {
-        // A correction is committed but GitHub has not seen the push yet.
-        return Ok(Step::Wait("Pushing the correction".into()));
+        // GitHub's head is behind ours: a correction is committed and its push is pending.
+        let behind = gitops::run(path, &["merge-base", "--is-ancestor", &sha, "HEAD"], None)
+            .await
+            .is_ok();
+        if behind {
+            return Ok(Step::Wait("Pushing the correction".into()));
+        }
+        // Someone else moved the branch (a push, "Update branch"): waiting would never end
+        // and a push would be refused, so the user takes over.
+        return Ok(Step::GaveUp(
+            "the branch changed on GitHub, so a correction can no longer be pushed to it".into(),
+        ));
     }
     let mut sections = vec![];
     let mut keys = vec![];
