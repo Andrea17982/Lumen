@@ -228,11 +228,11 @@ jobs:
         run: |
           version="${GITHUB_REF_NAME#v}"
           notes="docs/release-notes/${version}.md"
-          pre=()
-          if [[ "$version" == *-* ]]; then pre=(--prerelease --latest=false); fi
+          # Beta versions stay labelled in the title and notes, but publish as Latest (not a GitHub
+          # prerelease) so the repository page and releases/latest/latest.json follow the current 1.0 line.
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release edit "$GITHUB_REF_NAME" --title "Lumen ${version}" --notes-file "$notes" "${pre[@]}"
+            gh release edit "$GITHUB_REF_NAME" --title "Lumen ${version}" --notes-file "$notes" --prerelease=false --latest
           else
-            gh release create "$GITHUB_REF_NAME" --title "Lumen ${version}" --notes-file "$notes" "${pre[@]}"
+            gh release create "$GITHUB_REF_NAME" --title "Lumen ${version}" --notes-file "$notes" --latest
           fi
           gh release upload "$GITHUB_REF_NAME" release/* --clobber
