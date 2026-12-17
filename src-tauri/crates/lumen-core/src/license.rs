@@ -38,6 +38,30 @@ fn store_ids() -> (&'static str, &'static str) {
     )
 }
 
+/// Polar's API address. Production unless a test build names the sandbox API at compile time;
+/// only the two official Polar hosts are accepted, so the variable cannot send keys elsewhere.
+fn api_base() -> String {
+    option_env!("LUMEN_POLAR_API_BASE")
+        .and_then(checked_api_base)
+        .unwrap_or_else(|| API.to_string())
+}
+
+fn checked_api_base(raw: &str) -> Option<String> {
+    let url = reqwest::Url::parse(raw.trim()).ok()?;
+    let polar = matches!(
+        url.host_str(),
+        Some("api.polar.sh" | "sandbox-api.polar.sh")
+    );
+    (url.scheme() == "https"
+        && polar
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.path() == "/"
+        && url.query().is_none()
+        && url.fragment().is_none())
+    .then(|| url.as_str().trim_end_matches('/').to_string())
+}
+
 /// The public store page, only when it is an HTTPS address without credentials. A debug build
 /// under the test harness may point it at a fixture URL named by `LUMEN_TEST_PURCHASE_URL`.
 fn purchase_url() -> Option<String> {
@@ -178,7 +202,7 @@ fn endpoint() -> Polar {
     }
     let (organization, benefit) = store_ids();
     Polar {
-        base: API.into(),
+        base: api_base(),
         organization: organization.into(),
         benefit: benefit.into(),
     }
@@ -1228,6 +1252,30 @@ mod tests {
             license_purchase_url().unwrap_err(),
             "Lumen Pro is not on sale yet"
         );
+    }
+
+    #[test]
+    fn only_the_two_polar_api_hosts_can_replace_the_api_base() {
+        assert_eq!(
+            checked_api_base("https://api.polar.sh").as_deref(),
+            Some("https://api.polar.sh")
+        );
+        assert_eq!(
+            checked_api_base(" https://sandbox-api.polar.sh/ ").as_deref(),
+            Some("https://sandbox-api.polar.sh")
+        );
+        for bad in [
+            "",
+            "http://sandbox-api.polar.sh",
+            "https://evil.example",
+            "https://api.polar.sh/v1",
+            "https://u:p@api.polar.sh",
+            "https://sandbox-api.polar.sh?x=1",
+            "https://sandbox-api.polar.sh#x",
+            "not a url",
+        ] {
+            assert_eq!(checked_api_base(bad), None, "{bad:?}");
+        }
     }
 
     #[test]
