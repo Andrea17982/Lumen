@@ -15,7 +15,10 @@
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
   </p>
   <p><strong>1.0 public beta · Free core, MIT licensed · Lumen Pro prepared, not on sale yet</strong></p>
-  <img src="docs/images/demo.gif" width="880" alt="Lumen: a finished task with what changed and what was verified, then Settings">
+  <a href="https://www.youtube.com/watch?v=Wvwkt5OkNfc" title="Watch the 90-second Lumen demo on YouTube">
+    <img src="docs/images/demo-video.jpg" width="880" alt="Lumen demo video: Claude Code edits parser files, 3 checks pass, and the Lumen 1.0 public beta end card">
+  </a>
+  <p><a href="https://www.youtube.com/watch?v=Wvwkt5OkNfc"><strong>▶ Watch the 90-second demo on YouTube</strong></a> · <a href="https://www.youtube.com/shorts/EZxHwSh4i3E">45-second short</a></p>
 </div>
 
 **Lumen is a local desktop app that puts your AI coding agents to work together.** You already pay for Claude Code, Codex, Antigravity, OpenCode, Cursor CLI, Factory Droid or Ollama: Lumen gives them one project, one memory and one place to work, and adds the official Anthropic, OpenAI and Google APIs when you want them. Auto picks the agent, model and reasoning for each request, keeps going when a subscription runs out, and keeps big work recoverable.

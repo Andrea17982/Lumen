@@ -49,7 +49,7 @@ Record one table per screen reader. Add screenshots/issues numbers only when a r
 
 ### NVDA
 
-- Build / commit: `1.0.0-beta.1` (pending final tag)
+- Build / commit: `1.0.0-beta.1` (tag `v1.0.0-beta.1`)
 - NVDA version:
 - Windows version / WebView2 version:
 - Date / tester:
@@ -59,7 +59,7 @@ Record one table per screen reader. Add screenshots/issues numbers only when a r
 
 ### Windows Narrator
 
-- Build / commit: `1.0.0-beta.1` (pending final tag)
+- Build / commit: `1.0.0-beta.1` (tag `v1.0.0-beta.1`)
 - Narrator version / Windows version:
 - Date / tester:
 - Theme and scale tested:
