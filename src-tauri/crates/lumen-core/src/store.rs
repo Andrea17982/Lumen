@@ -1058,12 +1058,12 @@ mod service_tests {
         assert!(crate::dispatch(
             app.clone(),
             &f.core,
-            "create_session",
+            "delete_session",
             serde_json::json!({})
         )
         .await
         .unwrap_err()
-        .contains("workspace"));
+        .contains("id"));
         assert!(
             crate::dispatch(app, &f.core, "not_a_command", serde_json::json!({}))
                 .await

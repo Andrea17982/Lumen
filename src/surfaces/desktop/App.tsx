@@ -116,12 +116,13 @@ function Shell({ preferences }: { preferences: Preferences }) {
   }, [sync, activeId]);
   // Once chosen, the open project stays put: moving or updating a conversation never switches it.
   useEffect(() => {
-    const open = project?.id ?? (synced ? CHATS : null);
+    // With no projects known yet, wait for the first one instead of remembering the chats view.
+    const open = project?.id ?? (synced && workspaces.length > 0 ? CHATS : null);
     if (open && open !== projectId) {
       setProjectId(open);
       remember('lumen.project', open);
     }
-  }, [project, projectId, synced]);
+  }, [project, projectId, synced, workspaces]);
   const connected = useSyncState((st) => st.connection.state === 'connected');
   const [error, setError] = useState<string | null>(null);
   // Bound to the conversation it is about: an export that finishes after a switch shows nothing.
