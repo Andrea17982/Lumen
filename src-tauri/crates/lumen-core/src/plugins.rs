@@ -534,7 +534,7 @@ pub fn allowed_url(p: &Permissions, url: &str) -> Result<reqwest::Url, String> {
         || host == "localhost"
         || host.ends_with(".localhost")
     {
-        return Err("Plugins may not fetch local addresses".into());
+        return Err(LOCAL.into());
     }
     if !declared {
         return Err(format!(
@@ -833,15 +833,94 @@ pub fn panel_html(data: &Path, id: &str, panel: &str) -> Result<String, String> 
     std::fs::read_to_string(inside(&dir, &p.entry)?).map_err(|e| e.to_string())
 }
 
+const LOCAL: &str = "Plugins may not fetch local addresses";
+
+/// Resolves a declared host to its public addresses only, so a name such as `*.nip.io` cannot
+/// lead to this computer or the local network: the check is on the addresses connected to.
+struct PublicOnly;
+impl reqwest::dns::Resolve for PublicOnly {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        Box::pin(async move {
+            let public: Vec<std::net::SocketAddr> = tokio::net::lookup_host((name.as_str(), 0))
+                .await?
+                .filter(|a| public_ip(a.ip()))
+                .collect();
+            if public.is_empty() {
+                return Err(LOCAL.into());
+            }
+            Ok(Box::new(public.into_iter()) as reqwest::dns::Addrs)
+        })
+    }
+}
+
+/// Reachable on the public internet: not loopback, private, link-local, shared (CGNAT),
+/// reserved or documentation space, nor an IPv6 form that can carry such an IPv4 address.
+fn public_ip(ip: std::net::IpAddr) -> bool {
+    use std::net::IpAddr;
+    match ip {
+        IpAddr::V4(v4) => {
+            let [a, b, ..] = v4.octets();
+            !(v4.is_private()
+                || v4.is_loopback()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || v4.is_documentation()
+                || v4.is_multicast()
+                || a == 0
+                || a >= 240
+                || (a == 100 && (64..128).contains(&b))
+                || (a == 192 && b == 0 && v4.octets()[2] == 0)
+                || (a == 198 && (b == 18 || b == 19)))
+        }
+        IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return public_ip(IpAddr::V4(v4));
+            }
+            let s = v6.segments();
+            !(s[..6].iter().all(|x| *x == 0)
+                || v6.is_multicast()
+                || (s[0] & 0xfe00) == 0xfc00
+                || (s[0] & 0xffc0) == 0xfe80
+                || (s[0] & 0xffc0) == 0xfec0
+                || (s[0] == 0x2001 && s[1] == 0x0db8)
+                || s[0] == 0x2002
+                || (s[0] == 0x0064 && s[1] == 0xff9b))
+        }
+    }
+}
+
+/// No redirects, no proxy (it would resolve the name itself) and public addresses only.
+fn plugin_client() -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy()
+        .dns_resolver(std::sync::Arc::new(PublicOnly))
+        .timeout(std::time::Duration::from_secs(15))
+        .build()
+        .map_err(|e| e.to_string())
+}
+
+/// "Request failed", or the local-address refusal when that is why it failed.
+fn request_error(e: reqwest::Error) -> String {
+    let mut source: Option<&dyn std::error::Error> = Some(&e);
+    while let Some(error) = source {
+        if error.to_string() == LOCAL {
+            return LOCAL.into();
+        }
+        source = error.source();
+    }
+    "Request failed".into()
+}
+
 pub async fn panel_fetch(data: &Path, id: &str, url: &str) -> Result<Value, String> {
     let (_, m) = active_one(data, id)?;
     let url = allowed_url(&m.permissions, url)?;
-    let client = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(std::time::Duration::from_secs(15))
-        .build()
-        .map_err(|e| e.to_string())?;
-    let response = client.get(url).send().await.map_err(|_| "Request failed")?;
+    let response = plugin_client()?
+        .get(url)
+        .send()
+        .await
+        .map_err(request_error)?;
     let status = response.status().as_u16();
     let kind = response
         .headers()
@@ -962,6 +1041,43 @@ pub fn serve_mcp(data: &Path, id: &str, server: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_public_addresses_are_reachable() {
+        for local in [
+            "127.0.0.1",
+            "10.1.2.3",
+            "172.16.0.1",
+            "192.168.1.1",
+            "169.254.169.254",
+            "100.64.0.1",
+            "0.0.0.0",
+            "::1",
+            "fe80::1",
+            "fd00::1",
+            "::ffff:192.168.1.1",
+            "2002:c0a8:101::1",
+            "64:ff9b::a00:1",
+        ] {
+            assert!(!public_ip(local.parse().unwrap()), "{local}");
+        }
+        for public in ["1.1.1.1", "8.8.8.8", "2606:4700:4700::1111"] {
+            assert!(public_ip(public.parse().unwrap()), "{public}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_name_that_resolves_locally_is_refused_when_connecting() {
+        // The name check alone would let `*.nip.io` or `localtest.me` through; the resolver
+        // refuses what any name resolves to. `localhost` resolves offline, so it stands in here.
+        let error = plugin_client()
+            .unwrap()
+            .get("https://localhost:9/")
+            .send()
+            .await
+            .unwrap_err();
+        assert_eq!(request_error(error), LOCAL);
+    }
 
     fn folder(manifest: Value) -> crate::test_support::TempDir {
         let dir = crate::test_support::TempDir::new("lumen-plugin");
