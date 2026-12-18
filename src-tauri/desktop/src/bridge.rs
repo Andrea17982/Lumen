@@ -124,7 +124,9 @@ impl Bridge {
             }
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
-        Err("The Lumen service did not stop for the update. Try again.".into())
+        // It accepted the stop with no work running and refuses new work, so ending a slow
+        // exit loses nothing; otherwise it would stay up refusing every command.
+        self.stop_quietly().await
     }
 
     /// Stops the service on this data directory: asked first, ended if it does not answer.

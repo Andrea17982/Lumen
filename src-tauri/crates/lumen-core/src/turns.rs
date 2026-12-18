@@ -2022,6 +2022,9 @@ where
     let (tx, rx) = watch::channel(false);
     {
         let mut jobs = core.jobs.lock().map_err(|_| "Jobs lock failed")?;
+        if core.stopping.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err("Lumen is stopping".into());
+        }
         if jobs.contains_key(&id) {
             return Err("This conversation already has a running turn".into());
         }
