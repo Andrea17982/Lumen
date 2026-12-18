@@ -1,7 +1,8 @@
 name: Auto release
 # When CI passes on main after a version bump, tag that version and start the release builds.
 # A tag pushed with the workflow token starts no other workflow, so the release builds are
-# dispatched on the tag explicitly. Nothing happens when the tag already exists.
+# dispatched on the tag explicitly. A tag whose dispatch failed (no release and no release
+# builds run on it) gets its release builds started again; otherwise an existing tag is left alone.
 on:
   workflow_run:
     workflows: [CI]
@@ -26,7 +27,17 @@ jobs:
           version="$(node -p "require('./package.json').version")"
           tag="v${version}"
           if git ls-remote --exit-code --tags origin "refs/tags/${tag}" >/dev/null; then
-            echo "${tag} already exists: nothing to release."
+            if gh release view "${tag}" >/dev/null 2>&1; then
+              echo "${tag} is already released: nothing to do."
+              exit 0
+            fi
+            runs="$(gh run list --workflow release-builds.yml --branch "${tag}" --event workflow_dispatch --limit 1 --json databaseId --jq length)"
+            if [ "${runs}" != "0" ]; then
+              echo "${tag} already has release builds: nothing to do."
+              exit 0
+            fi
+            gh workflow run release-builds.yml --ref "${tag}"
+            echo "${tag} existed without release builds: started them."
             exit 0
           fi
           if [ ! -f "docs/release-notes/${version}.md" ]; then
