@@ -883,7 +883,7 @@ fn public_ip(ip: std::net::IpAddr) -> bool {
                 || (s[0] & 0xfe00) == 0xfc00
                 || (s[0] & 0xffc0) == 0xfe80
                 || (s[0] & 0xffc0) == 0xfec0
-                || (s[0] == 0x2001 && s[1] == 0x0db8)
+                || (s[0] == 0x2001 && (s[1] < 0x0200 || s[1] == 0x0db8))
                 || s[0] == 0x2002
                 || (s[0] == 0x0064 && s[1] == 0xff9b))
         }
@@ -1058,6 +1058,7 @@ mod tests {
             "::ffff:192.168.1.1",
             "2002:c0a8:101::1",
             "64:ff9b::a00:1",
+            "2001:0:4136:e378::1",
         ] {
             assert!(!public_ip(local.parse().unwrap()), "{local}");
         }
