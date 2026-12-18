@@ -8,6 +8,16 @@ import { randomUUID } from 'node:crypto';
 import net from 'node:net';
 import { daemonClient, sleep } from './daemon-harness.mjs';
 
+/** Waits until the daemon runs nothing. A timeout fails the smoke test instead of letting the
+ * next step run against a turn that has not finished. */
+async function waitIdle(daemon, timeout) {
+  const started = Date.now();
+  while (!(await daemon.call('__status')).idle) {
+    if (Date.now() - started > timeout) throw new Error(`The daemon was still busy after ${timeout} ms`);
+    await sleep(50);
+  }
+}
+
 const data = await mkdtemp(path.join(tmpdir(), 'lumen-daemon-'));
 const workspace = path.join(data, 'workspace');
 await mkdir(workspace);
@@ -158,7 +168,7 @@ console.log(spawnSync(process.execPath,['ipc-probe.mjs','nested'],{encoding:'utf
         text: scenario,
         options: { mode: account.provider, accountId: account.id, model, effort: 'low', accessMode: 'autopilot' },
       });
-      for (let i = 0; i < 200 && !(await client.call('__status')).idle; i++) await sleep(100);
+      await waitIdle(client, 20000);
       const delegatedReply = (await client.call('get_messages', { id: delegated.id })).at(-1);
       assert.match(delegatedReply.text.trim(), /^PARENT_RESULT(?: <!-- lumen-autopilot: done -->)?$/, JSON.stringify(delegatedReply.activity.filter((a) => a.kind === 'error')));
     }
@@ -170,7 +180,7 @@ console.log(spawnSync(process.execPath,['ipc-probe.mjs','nested'],{encoding:'utf
         text: 'WILL_RETRY_FIXTURE',
         options: { mode: 'gpt', accountId: codex.id, model: 'gpt-luna-fixture', effort: 'low', accessMode: 'autopilot' },
       });
-      for (let i = 0; i < 200 && !(await client.call('__status')).idle; i++) await sleep(100);
+      await waitIdle(client, 20000);
       const retriedReply = (await client.call('get_messages', { id: retried.id })).at(-1);
       assert.equal(retriedReply.text.trim(), 'RETRY_RECOVERED');
       const kinds = retriedReply.activity.map((a) => a.kind);
@@ -188,7 +198,7 @@ console.log(spawnSync(process.execPath,['ipc-probe.mjs','nested'],{encoding:'utf
       await sleep(50);
     }
     await client.call('cancel_run', { id: stoppedChat.id });
-    for (let i = 0; i < 100 && !(await client.call('__status')).idle; i++) await sleep(50);
+    await waitIdle(client, 5000);
     const stoppedReply = (await client.call('get_messages', { id: stoppedChat.id })).at(-1);
     assert.equal(stoppedReply.text.trim(), 'DAEMON_PARTIAL');
     const stoppedSession = (await client.call('list_sessions', { search: '', offset: 0 })).find((session) => session.id === stoppedChat.id);
@@ -213,7 +223,7 @@ console.log(spawnSync(process.execPath,['ipc-probe.mjs','nested'],{encoding:'utf
       }
       await client.call('queue_message', { id: queuedChat.id, text: 'QUEUED_AFTER_STOP', options: queueOptions });
       await client.call('cancel_run', { id: queuedChat.id });
-      for (let i = 0; i < 100 && !(await client.call('__status')).idle; i++) await sleep(50);
+      await waitIdle(client, 5000);
       const afterStop = await client.call('queued_messages', { id: queuedChat.id });
       assert.deepEqual(afterStop.map((m) => [m.text, m.starting]), [['QUEUED_AFTER_STOP', false]]);
       const duringStop = await client.call('get_messages', { id: queuedChat.id });
@@ -251,7 +261,7 @@ console.log(spawnSync(process.execPath,['ipc-probe.mjs','nested'],{encoding:'utf
         text: 'CLAUDE_ASK_SETTINGS_FIXTURE',
         options: { ...stopOptions, accessMode: 'ask' },
       });
-      for (let i = 0; i < 200 && !(await client.call('__status')).idle; i++) await sleep(100);
+      await waitIdle(client, 20000);
       const asked = (await client.call('get_messages', { id: askChat.id })).at(-1);
       assert.equal(asked.text.trim(), 'ASK_SETTINGS_OK', JSON.stringify(asked.activity.filter((a) => a.kind === 'error')));
       assert.deepEqual(
@@ -262,28 +272,28 @@ console.log(spawnSync(process.execPath,['ipc-probe.mjs','nested'],{encoding:'utf
       assert.deepEqual(leftover, [], 'the instructions file ends with the turn');
     }
     await client.call('send_message', { id: stoppedChat.id, text: 'DAEMON_RESUME_FIXTURE', options: stopOptions });
-    for (let i = 0; i < 100 && !(await client.call('__status')).idle; i++) await sleep(50);
+    await waitIdle(client, 5000);
     const resumed = (await client.call('get_messages', { id: stoppedChat.id })).at(-1);
     assert.match(resumed.text.trim(), /^DAEMON_RESUMED(?: <!-- lumen-autopilot: done -->)?$/);
     // A resumed Claude session can first close a stopped background task with an empty
     // result. That result is not the answer: the turn waits for the reply to this request.
     await client.call('send_message', { id: stoppedChat.id, text: 'CLAUDE_STALE_TASK_FIXTURE', options: stopOptions });
-    for (let i = 0; i < 100 && !(await client.call('__status')).idle; i++) await sleep(50);
+    await waitIdle(client, 5000);
     const afterStale = (await client.call('get_messages', { id: stoppedChat.id })).at(-1);
     assert.match(afterStale.text.trim(), /^STALE_TASK_ANSWERED(?: <!-- lumen-autopilot: done -->)?$/, JSON.stringify(afterStale.activity.filter((a) => a.kind === 'error')));
     // The queued result can carry text too: zero turns before the echo is still not the answer.
     await client.call('send_message', { id: stoppedChat.id, text: 'CLAUDE_STALE_RESULT_FIXTURE', options: stopOptions });
-    for (let i = 0; i < 100 && !(await client.call('__status')).idle; i++) await sleep(50);
+    await waitIdle(client, 5000);
     const afterStaleText = (await client.call('get_messages', { id: stoppedChat.id })).at(-1);
     assert.match(afterStaleText.text.trim(), /^STALE_RESULT_ANSWERED(?: <!-- lumen-autopilot: done -->)?$/, JSON.stringify(afterStaleText.activity.filter((a) => a.kind === 'error')));
     assert.ok(!JSON.stringify(afterStaleText).includes('STALE_QUEUED_ANSWER'), 'the queued answer stays out of this turn');
     // The process stays open in both cases below: the turn must end on the result, not on exit.
     await client.call('send_message', { id: stoppedChat.id, text: 'CLAUDE_NO_REPLAY_FIXTURE', options: stopOptions });
-    for (let i = 0; i < 100 && !(await client.call('__status')).idle; i++) await sleep(50);
+    await waitIdle(client, 5000);
     const noReplay = (await client.call('get_messages', { id: stoppedChat.id })).at(-1);
     assert.match(noReplay.text.trim(), /^NO_REPLAY_ANSWERED(?: <!-- lumen-autopilot: done -->)?$/, JSON.stringify(noReplay.activity.filter((a) => a.kind === 'error')));
     await client.call('send_message', { id: stoppedChat.id, text: 'CLAUDE_STALE_ERROR_FIXTURE', options: stopOptions });
-    for (let i = 0; i < 100 && !(await client.call('__status')).idle; i++) await sleep(50);
+    await waitIdle(client, 5000);
     const staleError = (await client.call('get_messages', { id: stoppedChat.id })).at(-1);
     assert.ok(staleError.activity.some((a) => a.kind === 'error' && a.text.includes('STALE_ERROR_REPORTED')), JSON.stringify(staleError.activity.map((a) => a.kind)));
     for (const [scenario, accessMode, status, reply, attempts] of [
@@ -319,7 +329,7 @@ console.log(spawnSync(process.execPath,['ipc-probe.mjs','nested'],{encoding:'utf
           : { mode: 'gpt', model: 'gpt-luna-fixture', effort: 'low', accessMode, attachments },
       });
       if (handoff) {
-        for (let i = 0; i < 200 && !(await client.call('__status')).idle; i++) await sleep(100);
+        await waitIdle(client, 20000);
         const stopped = (await client.call('get_messages', { id })).at(-1);
         const quota = JSON.parse(stopped.activity.find((a) => a.kind === 'quota-stop').text);
         assert.equal(quota.provider, 'claude');
@@ -341,7 +351,7 @@ console.log(spawnSync(process.execPath,['ipc-probe.mjs','nested'],{encoding:'utf
           answers: { priority: ['Quality'] },
         });
       }
-      for (let i = 0; i < 200 && !(await client.call('__status')).idle; i++) await sleep(100);
+      await waitIdle(client, 20000);
       const session = (await client.call('list_sessions', { search: '', offset: 0 })).find(
         (s) => s.id === id,
       );
@@ -373,7 +383,7 @@ console.log(spawnSync(process.execPath,['ipc-probe.mjs','nested'],{encoding:'utf
     }
     const spend = await client.call('create_session', { workspace });
     await client.call('send_message', { id: spend.id, text: 'CLAUDE_SPEND_FIXTURE', options: { ...stopOptions, model: 'opus' } });
-    for (let i = 0; i < 100 && !(await client.call('__status')).idle; i++) await sleep(100);
+    await waitIdle(client, 10000);
     const spendReply = (await client.call('get_messages', { id: spend.id })).at(-1);
     assert.match(JSON.stringify(spendReply.activity), /could not verify an account quota limit/);
     assert.ok(!spendReply.activity.some((step) => step.kind === 'quota-reset'));
@@ -404,7 +414,7 @@ console.log(spawnSync(process.execPath,['ipc-probe.mjs','nested'],{encoding:'utf
       text: 'VERIFY_AND_REVIEW_FIXTURE',
       options: { mode: 'claude', accountId: claude.id, model: 'sonnet', effort: 'low', accessMode: 'autopilot', autoReview: true },
     });
-    for (let i = 0; i < 200 && !(await client.call('__status')).idle; i++) await sleep(100);
+    await waitIdle(client, 20000);
     const verified = (await client.call('get_messages', { id: verificationChat.id })).at(-1);
     const activities = verified.activity.filter((step) => ['validation', 'review'].includes(step.kind));
     assert.deepEqual(activities.map((step) => step.kind === 'validation' ? JSON.parse(step.text).status : step.kind), ['failed', 'passed', 'review']);
@@ -423,7 +433,7 @@ console.log(spawnSync(process.execPath,['ipc-probe.mjs','nested'],{encoding:'utf
       text: 'VERIFY_HANDOFF_FIXTURE',
       options: { mode: 'gpt', accountId: codex.id, model: 'gpt-luna-fixture', effort: 'low', accessMode: 'read-only' },
     });
-    for (let i = 0; i < 200 && !(await client.call('__status')).idle; i++) await sleep(100);
+    await waitIdle(client, 20000);
     assert.equal((await client.call('get_messages', { id: verificationChat.id })).at(-1).text, 'VERIFICATION_HANDOFF_OK');
     // Outside Autopilot the project's checks run only with the user's consent: Skip runs nothing.
     await client.call('save_settings', { value: { ...settings, verifyChanges: true } });
@@ -445,7 +455,7 @@ console.log(spawnSync(process.execPath,['ipc-probe.mjs','nested'],{encoding:'utf
     assert.ok(checksRequest, 'File edits should ask before running the project checks');
     assert.deepEqual(checksRequest.checks, ['Verification probe: node verification-probe.cjs (in .)']);
     await client.call('answer_question', { id: checksRequest.id, answers: { checks: ['Skip'] } });
-    for (let i = 0; i < 200 && !(await client.call('__status')).idle; i++) await sleep(100);
+    await waitIdle(client, 20000);
     const unverified = (await client.call('get_messages', { id: consentChat.id })).at(-1);
     assert.deepEqual(unverified.activity.filter((step) => step.kind === 'validation').map((step) => JSON.parse(step.text).status), ['unavailable']);
     assert.ok(!unverified.activity.some((step) => step.kind === 'verify'), 'a skipped check must not run');
@@ -455,7 +465,7 @@ console.log(spawnSync(process.execPath,['ipc-probe.mjs','nested'],{encoding:'utf
     // the next request of the same kind is proposed on that pick; both answers are remembered.
     const confirmFolder = await mkdtemp(path.join(data, 'confirm-'));
     const idle = async () => {
-      for (let i = 0; i < 200 && !(await client.call('__status')).idle; i++) await sleep(100);
+      await waitIdle(client, 20000);
     };
     const askAuto = async (text) => {
       const chat = await client.call('create_session', { workspace: confirmFolder });
@@ -520,7 +530,7 @@ console.log(spawnSync(process.execPath,['ipc-probe.mjs','nested'],{encoding:'utf
     });
     assert.equal(plan.model, 'gpt-astra-fixture');
     assert.equal(plan.effort, 'max');
-    for (let i = 0; i < 200 && !(await client.call('__status')).idle; i++) await sleep(100);
+    await waitIdle(client, 20000);
     const result = (await client.call('get_messages', { id })).at(-1);
     assert.equal(result.text, 'Risposta alla domanda.');
     for (const [autoPolicy, expectedAccount, used] of [
@@ -534,7 +544,7 @@ console.log(spawnSync(process.execPath,['ipc-probe.mjs','nested'],{encoding:'utf
         text: 'Read the previous project context.',
         options: { mode: 'claude', effort: '', accessMode: 'read-only' },
       });
-      for (let i = 0; i < 200 && !(await client.call('__status')).idle; i++) await sleep(100);
+      await waitIdle(client, 20000);
       const now = Date.now() - 100;
       await writeFile(path.join(data, 'usage.json'), JSON.stringify(
         [codex, claude].map((account, i) => ({
@@ -550,7 +560,7 @@ console.log(spawnSync(process.execPath,['ipc-probe.mjs','nested'],{encoding:'utf
         options: { mode: 'auto', effort: '', accessMode: 'read-only', autoPolicy },
       });
       assert.equal(routed.accountId, expectedAccount, autoPolicy);
-      for (let i = 0; i < 200 && !(await client.call('__status')).idle; i++) await sleep(100);
+      await waitIdle(client, 20000);
     }
     const origin = await mkdtemp(path.join(data, 'auto-quota-'));
     const project = await client.call('add_workspace', { name: 'Quota project', folder: origin });
@@ -712,7 +722,7 @@ console.log(spawnSync(process.execPath,['ipc-probe.mjs','nested'],{encoding:'utf
         id, text: prompt, options: { mode: 'auto', effort: '', accessMode: 'read-only', autoPolicy },
       });
       assert.deepEqual([route.accountId, route.model, route.effort], [expected.id, model, effort], name);
-      for (let i = 0; i < 200 && !(await client.call('__status')).idle; i++) await sleep(100);
+      await waitIdle(client, 20000);
     }
 
     // D1: when the only available model is weaker than the task and the preferred account
@@ -755,7 +765,7 @@ console.log(spawnSync(process.execPath,['ipc-probe.mjs','nested'],{encoding:'utf
     assert.match(question, /No available model meets this task's retained difficulty\./, question);
     assert.match(question, /The Claude account has a suitable model, but its quota is exhausted and resets in about 2 hours\./, question);
     await client.call('answer_question', { id: waiting, answers: { switch: ['Continue'] } });
-    for (let i = 0; i < 200 && !(await client.call('__status')).idle; i++) await sleep(100);
+    await waitIdle(client, 20000);
     assert((await client.call('__status')).idle, 'the turn finished on the weaker model after consent');
 
     // Cursor (explicit, Autopilot only): a notice on stdout does not break the stream, separate
@@ -765,7 +775,7 @@ console.log(spawnSync(process.execPath,['ipc-probe.mjs','nested'],{encoding:'utf
     await client.call('set_session_access_mode', { id: cursorChat.id, mode: 'autopilot' });
     const cursorStarted = Date.now();
     await client.call('send_message', { id: cursorChat.id, text: 'CURSOR_MESSY_FIXTURE', options: { mode: 'cursor', accountId: cursor.id, model: 'composer-2.5', effort: '', accessMode: 'autopilot' } });
-    for (let i = 0; i < 300 && !(await client.call('__status')).idle; i++) await sleep(100);
+    await waitIdle(client, 30000);
     const cursorReply = (await client.call('get_messages', { id: cursorChat.id })).at(-1);
     assert.equal(cursorReply.text.trim(), 'First part.\n\nSecond part.', JSON.stringify(cursorReply.activity.filter((a) => a.kind === 'error')));
     assert.ok(Date.now() - cursorStarted < 25_000, 'the lingering CLI was stopped after its result');
@@ -798,7 +808,7 @@ console.log(spawnSync(process.execPath,['ipc-probe.mjs','nested'],{encoding:'utf
       }),
       /cannot read credentials/,
     );
-    for (let i = 0; i < 200 && !(await client.call('__status')).idle; i++) await sleep(100);
+    await waitIdle(client, 20000);
     await rm(path.join(data, 'opencode-stderr'));
     await writeFile(path.join(data, 'usage.json'), JSON.stringify(
       [codex, secondCodex, thirdCodex, claude, secondClaude].map((account) => {
@@ -825,7 +835,7 @@ console.log(spawnSync(process.execPath,['ipc-probe.mjs','nested'],{encoding:'utf
       [opencode.id, 'opencode-go/qwen4-max'],
       'the tier-two emergency model runs when every primary is exhausted',
     );
-    for (let i = 0; i < 200 && !(await client.call('__status')).idle; i++) await sleep(100);
+    await waitIdle(client, 20000);
     const emergencyReply = (await client.call('get_messages', { id: emergency.id })).at(-1);
     assert.match(emergencyReply.text, /OPENCODE_FIRST_OK/);
     const appSettings = await client.call('get_settings');
@@ -843,7 +853,7 @@ console.log(spawnSync(process.execPath,['ipc-probe.mjs','nested'],{encoding:'utf
       [opencode.id, 'opencode-go/deepseek-v4.1-flash'],
       'a pinned emergency model is the only one used',
     );
-    for (let i = 0; i < 200 && !(await client.call('__status')).idle; i++) await sleep(100);
+    await waitIdle(client, 20000);
     // Fresh quota alone must not prevent fallback when all primaries are confirmed signed out.
     await writeFile(path.join(data, 'usage.json'), '[]');
     for (const account of [codex, secondCodex, thirdCodex, claude, secondClaude]) {
@@ -858,7 +868,7 @@ console.log(spawnSync(process.execPath,['ipc-probe.mjs','nested'],{encoding:'utf
       options: { mode: 'auto', effort: '', accessMode: 'read-only' },
     });
     assert.equal(signedOutRoute.accountId, opencode.id, 'confirmed logout triggers emergency fallback');
-    for (let i = 0; i < 200 && !(await client.call('__status')).idle; i++) await sleep(100);
+    await waitIdle(client, 20000);
 
     // Stop while Auto is still preparing (here a slow sign-in check) cancels the turn: no message
     // is recorded and nothing starts afterwards.
@@ -1010,7 +1020,7 @@ console.log(spawnSync(process.execPath,['ipc-probe.mjs','nested'],{encoding:'utf
             autoReview: false,
           },
         });
-        for (let i = 0; i < 200 && !(await interop.call('__status')).idle; i++) await sleep(50);
+        await waitIdle(interop, 10000);
         assert.equal((await interop.call('__status')).idle, true, `${account.provider} turn is idle`);
         const reply = (await interop.call('get_messages', { id: chat.id })).at(-1);
         assert(
