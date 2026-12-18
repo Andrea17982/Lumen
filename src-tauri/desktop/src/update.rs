@@ -498,8 +498,12 @@ mod tests {
     }
 
     fn root() -> PathBuf {
+        // Tests run in parallel, and the clock can give two of them the same reading.
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let dir = std::env::temp_dir().join(format!(
-            "lumen-settle-{}",
+            "lumen-settle-{}-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()

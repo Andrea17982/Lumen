@@ -115,8 +115,15 @@ pub async fn read_packet(io: &mut (impl AsyncRead + Unpin)) -> Result<Vec<u8>, S
     if len == 0 || len > MAX_FRAME {
         return Err("Invalid local IPC frame length".into());
     }
-    let mut bytes = vec![0; len];
-    io.read_exact(&mut bytes).await.map_err(|e| e.to_string())?;
+    // Grows with what the peer actually sends, not with the length it announces.
+    let mut bytes = Vec::with_capacity(len.min(64 * 1024));
+    io.take(len as u64)
+        .read_to_end(&mut bytes)
+        .await
+        .map_err(|e| e.to_string())?;
+    if bytes.len() != len {
+        return Err("Truncated local IPC frame".into());
+    }
     Ok(bytes)
 }
 #[derive(Serialize, Deserialize)]
@@ -458,6 +465,22 @@ pub mod peer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_frame_shorter_than_announced_is_refused() {
+        let (mut peer, mut io) = tokio::io::duplex(64);
+        tokio::io::AsyncWriteExt::write_u32(&mut peer, MAX_FRAME as u32)
+            .await
+            .unwrap();
+        tokio::io::AsyncWriteExt::write_all(&mut peer, b"abc")
+            .await
+            .unwrap();
+        drop(peer);
+        assert_eq!(
+            read_packet(&mut io).await.unwrap_err(),
+            "Truncated local IPC frame"
+        );
+    }
     #[tokio::test]
     async fn lost_reply_retries_the_same_id_but_domain_errors_and_reads_do_not_retry() {
         for (command, attempts) in [("create_session", 2), ("list_sessions", 1)] {
