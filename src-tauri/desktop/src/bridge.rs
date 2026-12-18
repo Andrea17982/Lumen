@@ -344,9 +344,17 @@ fn end_process(pid: u32) -> Result<(), String> {
         c
     };
     hide(&mut c);
-    c.output()
-        .map(drop)
-        .map_err(|e| format!("Could not stop the Lumen service: {e}"))
+    let out = c
+        .output()
+        .map_err(|e| format!("Could not stop the Lumen service: {e}"))?;
+    // A process that ended on its own meanwhile is stopped all the same.
+    if out.status.success() || !is_service(pid) {
+        return Ok(());
+    }
+    Err(format!(
+        "Could not stop the Lumen service: {}",
+        String::from_utf8_lossy(&out.stderr).trim()
+    ))
 }
 
 /// Windows tools from System32, never from the app folder or the search path.
