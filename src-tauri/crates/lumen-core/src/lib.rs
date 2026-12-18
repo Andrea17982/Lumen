@@ -29,6 +29,7 @@ mod capability_catalog;
 mod catalog;
 mod command_receipts;
 mod compact_shell;
+mod intelligence;
 pub use command_receipts::dispatch as dispatch_receipted;
 mod cursor;
 mod droid;
@@ -264,7 +265,8 @@ async fn models_for(
         None
     };
     let allowed = |m: &ModelInfo| {
-        access.is_none_or(|access| access.allows(m))
+        (!a.provider.is_api() || m.is_default)
+            && access.is_none_or(|access| access.allows(m))
             && core
                 .limits
                 .eligible_model(&a.id, m.resolved_model(), crate::models::now())
@@ -295,8 +297,40 @@ async fn models_for(
         .lock()
         .map_err(|_| "Catalog lock failed")?
         .insert(a.id.clone(), (std::time::Instant::now(), models.clone()));
-    Ok(models.into_iter().filter(allowed).collect())
+    let models: Vec<_> = models.into_iter().filter(allowed).collect();
+    intelligence::discover(core, a, &models);
+    Ok(models)
 }
+/// Keep extra official IDs invisible to Direct, pinned routes and emergency
+/// fallbacks. Only the evidence-based comparison may nominate one.
+fn extend_api(core: &Core, a: &Account, models: &mut Vec<ModelInfo>) {
+    if !a.provider.is_api() {
+        return;
+    }
+    let Ok(cfg) = api::config(&core.root, &a.id) else {
+        return;
+    };
+    let Ok(settings) = core.settings.lock().map(|s| s.clone()) else {
+        return;
+    };
+    if !models.iter().any(|m| m.id == cfg.model) {
+        return;
+    }
+    if let Ok(cache) = core.catalogs.lock() {
+        if let Some((_, all)) = cache.get(&a.id) {
+            models.extend(
+                all.iter()
+                    .filter(|m| {
+                        !m.is_default
+                            && core.limits.eligible_model(&a.id, &m.id, models::now())
+                            && api::alternatives(&core.root, a, &settings, &cfg, m)
+                    })
+                    .cloned(),
+            );
+        }
+    }
+}
+
 async fn models_in(
     core: &Core,
     a: &Account,
@@ -1403,6 +1437,10 @@ pub async fn dispatch(
         "pending_questions" => interactions::__ipc_pending_questions(app, core, args).await,
         "answer_question" => interactions::__ipc_answer_question(app, core, args).await,
         "open_connector_url" => interactions::__ipc_open_connector_url(app, core, args).await,
+        "intelligence_status" => intelligence::__ipc_intelligence_status(app, core, args).await,
+        "intelligence_refresh" => intelligence::__ipc_intelligence_refresh(app, core, args).await,
+        "intelligence_reset" => intelligence::__ipc_intelligence_reset(app, core, args).await,
+        "intelligence_rollback" => intelligence::__ipc_intelligence_rollback(app, core, args).await,
         "auto_choices_count" => personal::__ipc_auto_choices_count(app, core, args).await,
         "reset_auto_choices" => personal::__ipc_reset_auto_choices(app, core, args).await,
         "account_cli" => __ipc_account_cli(app, core, args).await,
@@ -1565,6 +1603,7 @@ pub fn open(root: PathBuf, resources: PathBuf, app: host::EventHub) -> Result<Ar
         relay_approvals(app.clone(), keeper);
     }
     orchestra::recover(&core);
+    intelligence::start(&core);
     routines::start(app.clone(), &core);
     pr_watch::start(app.clone(), &core);
     license::start(app.clone(), &core);

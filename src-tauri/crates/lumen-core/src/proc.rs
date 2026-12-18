@@ -15,10 +15,12 @@ pub fn command(program: impl AsRef<std::ffi::OsStr>) -> tokio::process::Command 
 pub fn std_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
     #[cfg(unix)]
     if let Some(command) = owned::command(program.as_ref()) {
+        let mut command = command;
+        command.env_remove("ARTIFICIAL_ANALYSIS_API_KEY");
         return command;
     }
-    #[allow(unused_mut)]
     let mut c = std::process::Command::new(program);
+    c.env_remove("ARTIFICIAL_ANALYSIS_API_KEY");
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

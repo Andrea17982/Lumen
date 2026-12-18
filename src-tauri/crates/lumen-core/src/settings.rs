@@ -60,6 +60,12 @@ pub struct AppSettings {
     /// Auto shows its model and reasoning before a request runs, so the user can keep it or
     /// pick another; Lumen learns from those choices (`personal.rs`).
     pub confirm_auto: bool,
+    pub intelligence: bool,
+    pub intelligence_online: bool,
+    pub intelligence_learning: bool,
+    pub intelligence_api_pricing: bool,
+    pub intelligence_strategy: crate::intelligence::Strategy,
+    pub intelligence_benchmarks: u8,
     /// Every agent gets `context::LEAN_RULES`: terse replies, the smallest change, a lean
     /// context. Adapted from Chisle (MIT).
     pub lean_replies: bool,
@@ -87,6 +93,12 @@ impl Default for AppSettings {
             emergency_models: HashMap::new(),
             rlm_effort: crate::rlm::Effort::Medium,
             confirm_auto: true,
+            intelligence: true,
+            intelligence_online: false,
+            intelligence_learning: true,
+            intelligence_api_pricing: false,
+            intelligence_strategy: Default::default(),
+            intelligence_benchmarks: 0,
             lean_replies: true,
             compact_shell: true,
         }
@@ -122,6 +134,7 @@ impl AppSettings {
         .map_err(|e| e.to_string())
     }
     pub fn validate(&mut self) -> Result<(), String> {
+        self.intelligence_benchmarks = self.intelligence_benchmarks.min(10);
         self.review_rounds = self.review_rounds.clamp(1, 3);
         self.ollama_model = self.ollama_model.trim().chars().take(120).collect();
         let l = &mut self.orchestra_limits;

@@ -24,10 +24,11 @@ pub struct Pick {
     /// Model class (`router::model_tier`) and reasoning grade (`router::effort_grade`).
     pub tier: i32,
     pub grade: i32,
+    pub manual: bool,
 }
 
 impl Pick {
-    fn same_choice(&self, other: &Pick) -> bool {
+    pub(crate) fn same_choice(&self, other: &Pick) -> bool {
         self.provider == other.provider && self.model == other.model && self.effort == other.effort
     }
 }
@@ -224,6 +225,7 @@ mod tests {
             effort: effort.into(),
             tier,
             grade,
+            manual: false,
         }
     }
 
