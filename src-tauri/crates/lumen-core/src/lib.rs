@@ -1100,8 +1100,6 @@ fn read_usage_file(core: &Core) -> Result<Vec<AccountUsage>, String> {
     }
 }
 
-/// Replaces a file in one step: a crash during the write leaves the previous copy, never a
-/// truncated file, and a reader never sees half of it.
 /// An antivirus or indexer can hold the target open for a moment on Windows: the replace is
 /// retried for about a second before the error is returned.
 fn rename_retrying(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
@@ -1120,6 +1118,8 @@ fn rename_retrying(from: &std::path::Path, to: &std::path::Path) -> std::io::Res
         }
     }
 }
+/// Replaces a file in one step: a crash during the write leaves the previous copy, never a
+/// truncated file, and a reader never sees half of it.
 pub(crate) fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     let mut name = path.file_name().unwrap_or_default().to_os_string();

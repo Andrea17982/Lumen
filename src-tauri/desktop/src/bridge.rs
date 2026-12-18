@@ -351,10 +351,12 @@ fn end_process(pid: u32) -> Result<(), String> {
     if out.status.success() || !is_service(pid) {
         return Ok(());
     }
-    Err(format!(
-        "Could not stop the Lumen service: {}",
-        String::from_utf8_lossy(&out.stderr).trim()
-    ))
+    let detail = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    Err(if detail.is_empty() {
+        format!("Could not stop the Lumen service (exit {})", out.status)
+    } else {
+        format!("Could not stop the Lumen service: {detail}")
+    })
 }
 
 /// Windows tools from System32, never from the app folder or the search path.
