@@ -235,6 +235,10 @@ export const it: Catalog = {
     unknown: 'Lumen non ha potuto verificare se l’agente è ancora in attesa.',
     closed: 'L’agente non è più in attesa di questa risposta.',
     actions: { Accept: 'Accetta', Decline: 'Rifiuta', Cancel: 'Annulla' } as Record<string, string>,
+    checksTitle: 'Eseguire i controlli del progetto?',
+    checksQuestion: 'Lumen può verificare le modifiche con questi comandi. Eseguono codice del progetto, che l’agente potrebbe aver appena scritto. Solo Autopilot li esegue senza chiedere.',
+    checksOptions: { Run: 'Esegui i controlli', Skip: 'Salta' } as Record<string, string>,
+    checksHelp: { Run: 'Esegui ora questi comandi e riporta il risultato.', Skip: 'Non eseguire nulla. Le modifiche restano non verificate.' } as Record<string, string>,
   },
   recovery: {
     quotaReset: (time) => `Riprendi al ripristino della quota · ${time}`,

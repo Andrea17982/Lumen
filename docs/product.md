@@ -102,6 +102,8 @@ After a write turn, Lumen diffs the working tree against that turn's checkpoint.
 2. It runs the affected project checks: Rust, JS package scripts, C#, Go and Godot. You can override them with `verify:` in `LUMEN.md` or with `.lumen/checks.json` (entries need `"automatic": true`).
 3. It sends concrete errors back to the writer, for up to three corrections.
 
+Language servers and project checks run code from the project, which the agent may have just written. Only Autopilot starts them without asking. In File edits and Ask first, Lumen first lists every server and command it would start and waits for **Run** or **Skip**; it asks again if a correction changes that list. Skip runs nothing, and the reply says the changes were not verified. Compete in Orchestra asks once for all candidates.
+
 When verification is enabled, an independent reviewer sees the latest check results for the diff it reviews. Lumen also reuses the latest recorded evidence in a handoff. Failed checks include a compact excerpt. The verification step shows the captured log, within the output limit.
 
 Long successful output from common build, test and Git commands is compacted in Lumen's own tool loops and project checks. Warnings, errors and stack context stay; the full log is kept under `.lumen/spill/`. Failed commands, machine-readable formats and shell syntax with pipes or redirects are returned unchanged.

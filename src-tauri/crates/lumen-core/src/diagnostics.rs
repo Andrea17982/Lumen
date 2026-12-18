@@ -641,6 +641,44 @@ async fn run_server(
     result
 }
 
+/// The language servers `run` would start or reach for these files, one line each: what the
+/// user consents to outside Autopilot. A server that is not installed starts nothing.
+pub fn planned(root: &Path, files: &[String]) -> Vec<String> {
+    let Ok(root) = dunce::canonicalize(root) else {
+        return vec![];
+    };
+    let Ok(servers) = servers(&root) else {
+        return vec![];
+    };
+    servers
+        .into_iter()
+        .filter(|server| {
+            files.iter().take(80).any(|file| {
+                crate::context::jail(&root, file).is_ok_and(|path| {
+                    server
+                        .extensions
+                        .iter()
+                        .any(|e| path.extension().is_some_and(|x| x == e.as_str()))
+                })
+            })
+        })
+        .filter_map(|server| match server.address {
+            Some(address) => Some(format!("LSP {}: {address}", server.name)),
+            None if !server.command.is_empty() && which::which(&server.command).is_ok() => Some(
+                format!(
+                    "LSP {}: {} {}",
+                    server.name,
+                    server.command,
+                    server.args.join(" ")
+                )
+                .trim_end()
+                .to_string(),
+            ),
+            None => None,
+        })
+        .collect()
+}
+
 pub async fn run(
     root: &Path,
     files: &[String],

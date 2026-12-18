@@ -2037,6 +2037,7 @@ pub async fn execute(
             &mut patches,
             &rel,
             &orch,
+            options.access(),
             cancel.clone(),
         ))
         .await?;
@@ -2374,6 +2375,7 @@ async fn judge(
     patches: &mut HashMap<String, String>,
     rel: &Path,
     orch: &Account,
+    access: AccessMode,
     cancel: watch::Receiver<bool>,
 ) -> Result<(), String> {
     st.steps.push(Step {
@@ -2382,6 +2384,21 @@ async fn judge(
         detail: String::new(),
     });
     publish(app, core, s, out, st);
+    // Each candidate's checks run code its agent wrote: outside Autopilot, one question for all.
+    let planned: Vec<String> = st
+        .subtasks
+        .iter()
+        .filter(|t| t.status == "done")
+        .filter_map(|t| Some((t, patches.get(&t.id)?, lanes.get(&t.id)?)))
+        .flat_map(|(t, p, l)| {
+            let id = t.title.split(" · ").next().unwrap_or(&t.id).to_string();
+            crate::validation::planned(&l.path.join(rel), &patch_files(p))
+                .into_iter()
+                .map(move |c| format!("{id} · {c}"))
+        })
+        .collect();
+    let checked = !turns::needs_consent(access, &planned)
+        || turns::checks_allowed(app, core, s, out, &planned, cancel.clone()).await?;
     let mut cands = vec![];
     for t in &st.subtasks {
         let mut c = Candidate {
@@ -2394,8 +2411,10 @@ async fn judge(
         {
             c.ran = true;
             c.diff = diff_size(p);
-            (c.passed, c.failed, c.failure) =
-                check_candidate(&l.path.join(rel), p, cancel.clone()).await?;
+            if checked {
+                (c.passed, c.failed, c.failure) =
+                    check_candidate(&l.path.join(rel), p, cancel.clone()).await?;
+            }
         }
         cands.push(c);
     }
@@ -2433,7 +2452,12 @@ async fn judge(
                     )
                 })
                 .collect();
-            let prompt = format!("Conversation for reference:\n{}\n\nTwo independent implementations of the same request both pass the project's checks. Read-only: never edit files. Compare them for correctness, completeness, risk and simplicity. End your reply with exactly one line: WINNER: A or WINNER: B.\n\nRequest:\n{}\n\nClarifications:\n{}\n{shown}", st.context, st.task, st.answers);
+            let checks = if checked {
+                "both pass the project's checks"
+            } else {
+                "were not checked: the user did not allow the project checks"
+            };
+            let prompt = format!("Conversation for reference:\n{}\n\nTwo independent implementations of the same request {checks}. Read-only: never edit files. Compare them for correctness, completeness, risk and simplicity. End your reply with exactly one line: WINNER: A or WINNER: B.\n\nRequest:\n{}\n\nClarifications:\n{}\n{shown}", st.context, st.task, st.answers);
             if let Ok(reply) = hidden(
                 app,
                 core,

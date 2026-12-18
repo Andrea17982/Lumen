@@ -31,10 +31,12 @@ export function QuestionCard({ request, state, onAnswer, onOpenSignIn }: { reque
   const connector = request.kind === 'connector';
   // Lumen's own quota question: worded here from its facts, answered only with its options.
   const quota = request.kind === 'quota-fallback' ? request.quota : undefined;
+  // Lumen's own consent before it runs the project's checks: worded here, commands shown as sent.
+  const checks = request.kind === 'project-checks' ? (request.checks ?? []) : undefined;
   const answers = collect(request, chosen, typed);
   const enabled = state === 'open' && !sent && !working;
   const server = connector ? request.questions.find((q) => q.id === request.actionId)?.header : undefined;
-  const title = quota ? t.quota.switchTitle : connector ? (server ? t.attention.connector(visibleText(server)) : t.attention.connectorAny) : request.questions.length > 1 ? t.attention.questions : t.attention.question;
+  const title = checks ? t.attention.checksTitle : quota ? t.quota.switchTitle : connector ? (server ? t.attention.connector(visibleText(server)) : t.attention.connectorAny) : request.questions.length > 1 ? t.attention.questions : t.attention.question;
 
   async function submit() {
     if (!enabled || inFlight.current || !complete(request, answers)) return;
@@ -64,7 +66,7 @@ export function QuestionCard({ request, state, onAnswer, onOpenSignIn }: { reque
       }}
     >
       <header className={s.head}>
-        <Icon name={connector ? 'shield' : 'info'} />
+        <Icon name={connector || checks ? 'shield' : 'info'} />
         <h3>{title}</h3>
       </header>
       {request.worker && <p className={s.meta}>{t.attention.worker(visibleText(request.worker.task))}</p>}
@@ -78,10 +80,17 @@ export function QuestionCard({ request, state, onAnswer, onOpenSignIn }: { reque
           {t.attention.signInHelp}
         </p>
       )}
+      {checks && (
+        <pre className={s.command} aria-label={t.kinds.command}>
+          {checks.map(visibleText).join('\n')}
+        </pre>
+      )}
       {request.questions.map((q) => {
         const action = connector && q.id === request.actionId;
         const label = quota ? (
           <span>{switchText(t, quota)}</span>
+        ) : checks ? (
+          <span>{t.attention.checksQuestion}</span>
         ) : (
           <>
             {q.header && !action && <span className={s.header}>{visibleText(q.header)} </span>}
@@ -90,9 +99,13 @@ export function QuestionCard({ request, state, onAnswer, onOpenSignIn }: { reque
           </>
         );
         const optionLabel = (option: string) =>
-          quota && Object.hasOwn(t.quota.options, option) ? t.quota.options[option] : action && Object.hasOwn(t.attention.actions, option) ? t.attention.actions[option] : visibleText(option);
+          checks && Object.hasOwn(t.attention.checksOptions, option)
+            ? t.attention.checksOptions[option]
+            : quota && Object.hasOwn(t.quota.options, option) ? t.quota.options[option] : action && Object.hasOwn(t.attention.actions, option) ? t.attention.actions[option] : visibleText(option);
         const optionHelp = (option: string, description: string) =>
-          quota && Object.hasOwn(t.quota.optionHelp, option) ? t.quota.optionHelp[option] : description ? visibleText(description) : undefined;
+          checks && Object.hasOwn(t.attention.checksHelp, option)
+            ? t.attention.checksHelp[option]
+            : quota && Object.hasOwn(t.quota.optionHelp, option) ? t.quota.optionHelp[option] : description ? visibleText(description) : undefined;
         return (
           <div key={q.id} className={s.question} ref={(el) => { fields.current[q.id] = el; }}>
             {q.options.length > 0 ? (
@@ -111,7 +124,7 @@ export function QuestionCard({ request, state, onAnswer, onOpenSignIn }: { reque
             ) : (
               <p className={s.questionText}>{label}</p>
             )}
-            {!action && !quota && (q.options.length === 0 || q.secret || other[q.id] ? (
+            {!action && !quota && !checks && (q.options.length === 0 || q.secret || other[q.id] ? (
               <TextField
                 label={q.secret ? t.attention.secretAnswer : t.attention.yourAnswer}
                 type={q.secret ? 'password' : 'text'}

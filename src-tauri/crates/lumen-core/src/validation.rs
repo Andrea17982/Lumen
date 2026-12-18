@@ -188,6 +188,19 @@ pub fn checks(root: &Path, files: &[String]) -> Vec<CheckEntry> {
     selected
 }
 
+/// Every process `run` would start for these files, one line each, for the user's consent
+/// outside Autopilot: the agent may have written the checks or the code they execute.
+pub fn planned(root: &Path, files: &[String]) -> Vec<String> {
+    let mut commands = crate::diagnostics::planned(root, files);
+    commands.extend(
+        checks(root, files)
+            .into_iter()
+            .take(8)
+            .map(|c| format!("{}: {} (in {})", c.label, c.command, c.cwd)),
+    );
+    commands
+}
+
 pub async fn run(
     root: &Path,
     files: &[String],
@@ -339,6 +352,30 @@ mod tests {
         let passed = run(&fixture.root, &["code.txt".into()], rx).await.unwrap();
         assert_eq!(passed[0].status, "passed");
         assert!(failure_text(&passed).is_empty());
+    }
+
+    #[test]
+    fn planned_lists_every_process_the_checks_would_start() {
+        let fixture = Fixture::new();
+        std::fs::write(fixture.root.join("code.txt"), "edited").unwrap();
+        let config = fixture.directory(".lumen");
+        std::fs::write(
+            config.join("diagnostics.json"),
+            r#"{"servers":[{"name":"Local","address":"127.0.0.1:9","extensions":["txt"]},{"name":"Other","address":"127.0.0.1:9","extensions":["md"]}]}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            config.join("checks.json"),
+            r#"[{"name":"Regression","command":"run-regression","automatic":true},{"name":"Manual","command":"never"}]"#,
+        )
+        .unwrap();
+        assert_eq!(
+            planned(&fixture.root, &["code.txt".into()]),
+            vec![
+                "LSP Local: 127.0.0.1:9".to_string(),
+                "Regression: run-regression (in .)".to_string()
+            ]
+        );
     }
 
     #[tokio::test]

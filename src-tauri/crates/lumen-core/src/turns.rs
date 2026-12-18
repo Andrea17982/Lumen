@@ -3220,21 +3220,13 @@ pub(crate) async fn self_heal(
     if files.is_empty() {
         return Ok(String::new());
     }
-    if options.access() == AccessMode::Ask {
-        let report = crate::diagnostics::Report::unavailable("Automatic validation".into(), "Ask-first mode: checks must be run through the agent's approved tools; backend checks were not started".into());
-        record_validation(app, s, out, &report)?;
-        out.text.push_str("\n\n> Lumen: automatic backend validation was not run in Ask-first mode. Only checks performed through approved tools can be claimed.");
-        event(app, &s.id, &out.id, "replace", &out.text);
-        return Ok(format!(
-            "\n\nLumen verification:\n{}",
-            report.evidence(1200)
-        ));
-    }
     let repairs = if core.settings.lock().map(|s| s.self_heal).unwrap_or(true) {
         3
     } else {
         0
     };
+    // The command list the user allowed this turn; a repair that changes it asks again.
+    let mut allowed: Option<Vec<String>> = None;
     for attempt in 0..=repairs {
         let mut verification_files = files.clone();
         let impact = crate::impact::analyse(core, &workspace, &files, baseline.clone()).await?;
@@ -3249,6 +3241,24 @@ pub(crate) async fn self_heal(
         } else {
             String::new()
         };
+        let planned = crate::validation::planned(&workspace, &verification_files);
+        if needs_consent(options.access(), &planned) && allowed.as_ref() != Some(&planned) {
+            if !checks_allowed(app, core, s, out, &planned, cancel.clone()).await? {
+                let report = crate::diagnostics::Report::unavailable(
+                    "Automatic validation".into(),
+                    "The user did not allow the project checks, so none were run".into(),
+                );
+                record_validation(app, s, out, &report)?;
+                out.text.push_str("\n\n> Lumen: the changes were not verified, because running the project checks was not allowed.");
+                event(app, &s.id, &out.id, "replace", &out.text);
+                core.store.save_message(&s.id, out)?;
+                return Ok(format!(
+                    "\n\nLumen verification:\n{}",
+                    report.evidence(1200)
+                ));
+            }
+            allowed = Some(planned);
+        }
         note(
             app,
             &s.id,
@@ -3330,6 +3340,74 @@ pub(crate) async fn self_heal(
         files = crate::validation::changed_files(core, s, out).await?;
     }
     Ok(String::new())
+}
+
+/// Project checks and language servers run code from the workspace, which the agent may have
+/// written this turn. Only Autopilot runs them without asking.
+pub(crate) fn needs_consent(access: AccessMode, commands: &[String]) -> bool {
+    access != AccessMode::Autopilot && !commands.is_empty()
+}
+
+/// Asks the user whether Lumen may run `commands`; true only for an explicit Run. The client
+/// words the question from `checks`; the English text is for any other reader.
+pub(crate) async fn checks_allowed(
+    app: &crate::host::EventHub,
+    core: &Core,
+    s: &Session,
+    out: &mut Message,
+    commands: &[String],
+    mut cancel: watch::Receiver<bool>,
+) -> Result<bool, String> {
+    use crate::interactions::{Connection, OptionItem, Question};
+    if *cancel.borrow() {
+        return Err("Cancelled".into());
+    }
+    let connection = Connection::default();
+    let list: String = commands
+        .iter()
+        .map(|c| format!("\n- {}", c.chars().take(500).collect::<String>()))
+        .collect();
+    let (mut activity, receive) = connection.ask_permission(
+        vec![Question {
+            id: "checks".into(),
+            header: "Project checks".into(),
+            question: format!("Run these project commands to verify the changes? They can execute code the agent wrote in this turn.{list}"),
+            options: vec![
+                OptionItem {
+                    label: "Run".into(),
+                    description: "Run these checks now.".into(),
+                },
+                OptionItem {
+                    label: "Skip".into(),
+                    description: "Do not run them; the changes stay unverified.".into(),
+                },
+            ],
+            multi_select: false,
+            secret: false,
+            optional: false,
+        }],
+        "project-checks".into(),
+    )?;
+    let mut value: serde_json::Value =
+        serde_json::from_str(&activity.text).map_err(|e| e.to_string())?;
+    value["kind"] = "project-checks".into();
+    value["checks"] = serde_json::json!(commands);
+    activity.text = value.to_string();
+    note(app, &s.id, out, &activity.kind, activity.text);
+    core.store.save_message(&s.id, out)?;
+    let _ = core.store.status(&s.id, "waiting");
+    event(app, &s.id, &out.id, "status", "waiting");
+    let answer = tokio::select! {biased;_=cancel.changed()=>{connection.cancel("project-checks");None},answer=receive=>answer.ok()};
+    connection.drain(&mut |activity| note(app, &s.id, out, &activity.kind, activity.text));
+    core.store.save_message(&s.id, out)?;
+    let Some(answer) = answer else {
+        return Err("Cancelled".into());
+    };
+    let _ = core.store.status(&s.id, "running");
+    event(app, &s.id, &out.id, "status", "running");
+    Ok(answer
+        .get("checks")
+        .is_some_and(|v| v.as_slice() == ["Run"]))
 }
 
 fn record_validation(
@@ -4426,5 +4504,158 @@ mod resume_tests {
     fn graph_hint_can_be_removed_without_touching_the_rest() {
         let prompt = format!("before\n{GRAPH_OPEN}hint\n{GRAPH_CLOSE}after");
         assert_eq!(without_graph(&prompt), "before\nafter");
+    }
+}
+
+#[cfg(test)]
+mod verify_consent_tests {
+    use super::*;
+    use crate::test_support::Fixture;
+    use std::{collections::HashMap, time::Duration};
+
+    /// A project whose only automatic check leaves a marker file when it runs.
+    fn project(fixture: &Fixture) -> (Session, Message) {
+        let config = fixture.directory(".lumen");
+        std::fs::write(config.join("diagnostics.json"), r#"{"servers":[]}"#).unwrap();
+        #[cfg(windows)]
+        let command = "echo ran> ran.flag";
+        #[cfg(unix)]
+        let command = "echo ran > ran.flag";
+        std::fs::write(
+            config.join("checks.json"),
+            serde_json::json!([{"name":"Marker","command":command,"automatic":true}]).to_string(),
+        )
+        .unwrap();
+        std::fs::write(fixture.root.join("code.txt"), "edited").unwrap();
+        {
+            let mut settings = fixture.core.settings.lock().unwrap();
+            settings.verify_changes = true;
+            settings.self_heal = false;
+        }
+        let session = fixture
+            .core
+            .store
+            .create(fixture.root.to_string_lossy().into())
+            .unwrap();
+        let out = Message {
+            id: id(),
+            role: "assistant".into(),
+            text: "done".into(),
+            activity: vec![Activity {
+                kind: "file".into(),
+                text: "code.txt".into(),
+            }],
+        };
+        fixture.core.store.save_message(&session.id, &out).unwrap();
+        (session, out)
+    }
+
+    /// Runs the end-of-turn verification; `answer` is what the user replies to the question.
+    async fn verify(fixture: &Fixture, access: AccessMode, answer: Option<&str>) -> Message {
+        let (session, mut out) = project(fixture);
+        let writer = Account {
+            id: "acc".into(),
+            name: "A".into(),
+            provider: Provider::Claude,
+        };
+        let options = Fixture::options(access);
+        let (_tx, cancel) = watch::channel(false);
+        let app = crate::host::EventHub::default();
+        let answering = async {
+            let Some(answer) = answer else { return };
+            loop {
+                let asked = fixture
+                    .core
+                    .store
+                    .messages(&session.id)
+                    .unwrap()
+                    .iter()
+                    .flat_map(|m| m.activity.clone())
+                    .filter(|a| a.kind == "interaction")
+                    .filter_map(|a| serde_json::from_str::<serde_json::Value>(&a.text).ok())
+                    .find(|v| v["kind"] == "project-checks");
+                if let Some(asked) = asked {
+                    assert!(asked["checks"][0]
+                        .as_str()
+                        .unwrap()
+                        .starts_with("Marker: echo ran"));
+                    crate::interactions::answer_question(
+                        asked["id"].as_str().unwrap().into(),
+                        HashMap::from([("checks".to_string(), vec![answer.to_string()])]),
+                    )
+                    .unwrap();
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        let verified = self_heal(
+            &app,
+            &fixture.core,
+            &session,
+            &mut out,
+            &writer,
+            None,
+            "",
+            &options,
+            None,
+            cancel,
+        );
+        let (result, ()) = tokio::time::timeout(Duration::from_secs(60), async {
+            tokio::join!(verified, answering)
+        })
+        .await
+        .expect("verification neither asked as expected nor finished");
+        result.unwrap();
+        out
+    }
+
+    fn asked(out: &Message) -> bool {
+        out.activity
+            .iter()
+            .any(|a| a.kind == "interaction" && a.text.contains("project-checks"))
+    }
+
+    #[test]
+    fn only_autopilot_runs_checks_without_consent() {
+        let checks = vec!["Marker: echo ran (in .)".to_string()];
+        assert!(!needs_consent(AccessMode::Autopilot, &checks));
+        assert!(needs_consent(AccessMode::FileEdits, &checks));
+        assert!(needs_consent(AccessMode::Ask, &checks));
+        assert!(!needs_consent(AccessMode::FileEdits, &[]));
+    }
+
+    #[tokio::test]
+    async fn file_edits_skipped_checks_run_nothing_and_say_so() {
+        let fixture = Fixture::new();
+        let out = verify(&fixture, AccessMode::FileEdits, Some("Skip")).await;
+        assert!(asked(&out));
+        assert!(!fixture.root.join("ran.flag").exists());
+        assert!(out.text.contains("were not verified"));
+    }
+
+    #[tokio::test]
+    async fn file_edits_runs_checks_after_consent() {
+        let fixture = Fixture::new();
+        let out = verify(&fixture, AccessMode::FileEdits, Some("Run")).await;
+        assert!(asked(&out));
+        assert!(fixture.root.join("ran.flag").exists());
+        assert!(out.text.contains("Verification by Lumen"));
+    }
+
+    #[tokio::test]
+    async fn ask_first_also_offers_the_checks() {
+        let fixture = Fixture::new();
+        let out = verify(&fixture, AccessMode::Ask, Some("Run")).await;
+        assert!(asked(&out));
+        assert!(fixture.root.join("ran.flag").exists());
+    }
+
+    #[tokio::test]
+    async fn autopilot_runs_checks_without_asking() {
+        let fixture = Fixture::new();
+        let out = verify(&fixture, AccessMode::Autopilot, None).await;
+        assert!(!asked(&out));
+        assert!(fixture.root.join("ran.flag").exists());
     }
 }
