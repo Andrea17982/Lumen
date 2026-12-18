@@ -210,3 +210,26 @@ test('a new task without a project is a chat of its own, and can move into a pro
   await expect(page.getByRole('button', { name: /^Project: / })).toBeVisible();
   await expect(page.locator('main header h1')).toHaveText('New conversation');
 });
+
+test('a remembered conversation that was deleted is asked about once, not on every update', async ({ page }) => {
+  const gone = (await daemon.client.call('create_session', { workspace: daemon.workspace })) as { id: string };
+  await daemon.client.call('delete_session', { id: gone.id });
+  await page.addInitScript((id) => localStorage.setItem('lumen.session', id), gone.id);
+  let asked = 0;
+  let listed = 0;
+  page.on('request', (r) => {
+    if (r.url().endsWith('/call') && r.postData()?.includes('"get_session"')) asked++;
+    if (r.url().endsWith('/call') && r.postData()?.includes('"list_sessions"')) listed++;
+  });
+  await page.goto(daemon.url());
+  await expect.poll(() => asked).toBe(1);
+  // Each search reads the list again, and the shell watches the list.
+  await page.keyboard.press('Control+k');
+  for (const key of ['T', 'a', 's', 'k']) {
+    const before = listed;
+    await page.keyboard.type(key);
+    await expect.poll(() => listed).toBeGreaterThan(before);
+  }
+  await page.waitForTimeout(1_000);
+  expect(asked).toBe(1);
+});
