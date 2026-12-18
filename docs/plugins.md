@@ -84,7 +84,7 @@ parent.postMessage(
 // Replies arrive as { lumen: 1, id, result } or { lumen: 1, id, error }.
 ```
 
-`prompt.insert` puts text in the composer; invisible characters are shown escaped, so you read what an agent would get. `net.fetch` makes a GET request to a declared HTTPS host and returns the status, the content type and up to 1 MB of the body as text. IP addresses and `localhost` names are refused. Any other method is refused.
+`prompt.insert` puts text in the composer; invisible characters are shown escaped, so you read what an agent would get. `net.fetch` makes a GET request to a declared HTTPS host and returns the status, the content type and up to 1 MB of the body as text. IP addresses and `localhost` names (also written `localhost.`) are refused. Any other method is refused.
 
 ## What is enforced, and what is not
 

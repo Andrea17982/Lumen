@@ -18,7 +18,7 @@ Observed items/patches and `serverRequest/resolved`/turn completion update or re
 
 ## Claude
 
-The main executable branches before Tauri for `--lumen-gatekeeper-mcp`; helper stdout contains protocol frames only. The native bidirectional stream initializes before model input, keeps stdin open and handles questions/control callbacks. The session's loopback MCP bridge remains available for supported permission/capture tools.
+`lumen-daemon` branches for `--lumen-gatekeeper-mcp` before ownership, storage or service logging start; helper stdout contains protocol frames only. The native bidirectional stream initializes before model input, keeps stdin open and handles questions/control callbacks. The session's loopback MCP bridge remains available for supported permission/capture tools.
 
 Each real connection receives a fresh endpoint/capability and scope. Tokens/credentials never belong in transcript logs. Input previews describe the proposed operation, not an attestation of the current disk. The session directory is not proof of a Bash tool's effective cwd after earlier commands.
 

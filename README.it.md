@@ -29,9 +29,9 @@
 
 ## Tre motivi per usare Lumen
 
-1. **Un prompt, tutti gli agenti.** Auto sceglie agente, modello e ragionamento disponibili per ogni richiesta, mostra la scelta prima di partire e impara da quelli che cambi. Quando una quota finisce, un altro agente riprende da dove era rimasto.
+1. **Un prompt, tutti gli agenti.** Auto sceglie agente, modello e ragionamento disponibili per ogni richiesta, mostra la scelta prima di partire e impara dalle scelte che modifichi. Quando una quota finisce, un altro agente riprende da dove era rimasto.
 2. **Il lavoro grande è verificato e recuperabile.** Con Massima qualità, Orchestra pianifica un lavoro grande e lo divide fra i tuoi agenti, anche su abbonamenti diversi. I check girano dopo le modifiche, gli errori tornano allo scrittore, e checkpoint, worktree e registro audit rendono recuperabili Stop, quota esaurita, crash e passaggi di consegne — senza mai ripetere azioni osservate.
-3. **Locale, privato, tuo.** Progetti, conversazioni e chiavi restano sul tuo computer. Non ci sono cloud Lumen, telemetria né proxy di inferenza: ogni CLI conserva il proprio login, le chiavi API e il token annuale di Claude stanno nel portachiavi del sistema operativo, e Moli naviga in locale.
+3. **Locale, privato, tuo.** Progetti, conversazioni e chiavi restano sul tuo computer. Non ci sono cloud Lumen, telemetria né proxy di inferenza: ogni CLI conserva il proprio login, le chiavi API e l'accesso annuale di Claude Code stanno nel portachiavi del sistema operativo, e Moli naviga in locale.
 
 In più: una sola memoria di progetto in `LUMEN.md`, profili Sola lettura / Modifiche file / Chiedi prima / Autopilota, worker paralleli e Pubblica PR, output dei comandi compatto (RTK per Claude Code), Code Mode, browser Moli, task ricorrenti e verifiche.
 

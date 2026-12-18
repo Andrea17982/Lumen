@@ -7,11 +7,11 @@ Godot support for Lumen as a separate plugin. It replaces the Godot controls tha
 - **Skill `godot`** tells agents how to run, stop, reload and capture scenes through the project's own Godot MCP server, and to check the running game before saying a change works.
 - **Slash commands** `/godot-play` and `/godot-editor`.
 
-Running and capturing the game goes through the Godot MCP server your project declares in `.mcp.json` or `.codex/config.toml`, which every assistant already receives as a project MCP server. This plugin never starts that server.
+Running and capturing the game goes through the Godot MCP server your project declares in `.mcp.json` or `.codex/config.toml`, which assistants receive as a project MCP server in Ask first and Autopilot (Read only and File edits do not start servers a project declares). This plugin never starts that server.
 
 ## Install
 
-**Settings → Plugins → Choose folder**, then pick this folder. Needs Node.js.
+**Settings → Extensions → Add a plugin folder…**, then pick this folder. Needs Node.js.
 
 ## Permissions
 

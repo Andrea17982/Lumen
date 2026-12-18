@@ -31,7 +31,7 @@
 
 1. **One prompt, every agent.** Auto chooses an available agent, model and reasoning for each request, shows its choice before starting and learns from the ones you change. When a quota runs out, another agent picks up where it left off.
 2. **Big work, verified and recoverable.** At Best quality, Orchestra plans a large task and shares it among your agents across subscriptions. Checks run after edits, failed checks go back to the writer, and checkpoints, worktrees and audit logs keep Stop, quota stops, crashes and handovers recoverable — never replayed.
-3. **Local, private, yours.** Your projects, conversations and keys stay on your computer. There is no Lumen cloud, no telemetry and no inference proxy: each CLI keeps its own login, API keys and Claude's one-year token live in the OS keychain, and Moli browses locally.
+3. **Local, private, yours.** Your projects, conversations and keys stay on your computer. There is no Lumen cloud, no telemetry and no inference proxy: each CLI keeps its own login, API keys and Claude Code's one-year sign-in live in the OS keychain, and Moli browses locally.
 
 Everything else: one project memory in `LUMEN.md`, Read only / File edits / Ask first / Autopilot profiles, parallel workers and Publish PR, compact command output (RTK for Claude Code), Code Mode, Moli browser, recurring tasks and checks.
 
