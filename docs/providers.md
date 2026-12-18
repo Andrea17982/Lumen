@@ -77,6 +77,7 @@ A repository can carry its own agent configuration. In Read only, Ask first and 
 | OpenCode | `opencode.json`, its MCP servers and `.opencode/plugins` load in every profile, and plugins run code when the session starts. Lumen's session rules still decide each tool call. There is no official switch, and Lumen does not rewrite your global OpenCode configuration. |
 | Antigravity | Workspace hooks in `.agents/hooks.json` run in every profile; the CLI documents no switch. |
 | Cursor CLI, Factory Droid | The native profile applies, including the project's configuration. |
+| Ollama, Anthropic / OpenAI / Google API | Nothing in Read only and File edits: MCP servers the project declares are not started. In Ask first and Autopilot they start, and each call follows the profile. |
 
 ## Adapter capabilities
 
@@ -86,11 +87,11 @@ The versioned Rust contract (`capability_catalog.rs`) declares what each of the 
 | --- | --- | --- | --- | --- |
 | Claude Code | Native continuation | All four | Native MCP + filtered owner gateway | Input when emitted; no cost |
 | Codex | Native continuation | All four | Native MCP + filtered owner gateway | Input when emitted; no cost |
-| Antigravity | Context continuation | No Approve each | Native namespaces or gateway; graph only in File edits/Autopilot | Input when emitted; no cost |
+| Antigravity | Context continuation | All but Ask first | Native namespaces or gateway; graph only in File edits/Autopilot | Input when emitted; no cost |
 | OpenCode | ACP load/continuation | All four, verified session policy | Moli/graph + shared MCP via ACP | Unavailable |
 | Cursor CLI | Headless continuation | Autopilot only | Native profile only | Unavailable |
 | Factory Droid | Headless continuation | Read only, File edits, Autopilot (`--auto`) | Native profile only | Unavailable |
-| Ollama | Context continuation | No Approve each | Filtered host tool loop | Context estimate |
+| Ollama | Context continuation | All but Ask first | Filtered host tool loop | Context estimate |
 | OpenAI / Anthropic / Google API | Lumen context | All four | Common host tools | Reported usage + estimate, reserved budget |
 
 ## Shared integrations
@@ -102,7 +103,7 @@ Lumen discovers MCP servers, skills and Claude plugin components in standard pro
 - **stdio MCP** goes through a local relay. **Streamable HTTP MCP** uses the official Rust SDK. Headers are never forwarded through redirects.
 - **Codex account gateway.** Through direct RPC, another provider can call tools that belong to a Codex account, without starting a GPT turn.
 - **Consent.** MCP elicitation is answered in Lumen and expires on Stop. Answers are never saved as chat requirements.
-- **Restricted profiles.** Read only and File edits see only the filtered gateway. External MCP tools are hidden there: a server's `readOnlyHint` is advisory metadata, never a permission grant. Ask first shows the tool name and its exact arguments before the decision.
+- **Restricted profiles.** Read only and File edits see only the filtered gateway, and MCP servers a project declares (for example a cloned repository's `.mcp.json`) are not started, for CLI agents and for Ollama and API turns alike. Integrations you added in Settings stay available. External MCP tools are hidden there: a server's `readOnlyHint` is advisory metadata, never a permission grant. Ask first shows the tool name and its exact arguments before the decision.
 - Auto never transfers Claude connector authorizations to another provider.
 
 Not supported:

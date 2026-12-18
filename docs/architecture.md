@@ -7,7 +7,7 @@ The local daemon owns storage, accounts, process and API execution, permissions,
 | Crate | Role |
 | --- | --- |
 | `lumen-core` | All domain logic (modules below). |
-| `lumen-daemon` | Service entry point. Also `--lumen-code-mcp`, `--lumen-browser-mcp` and `--lumen-plugin-mcp` helper modes. |
+| `lumen-daemon` | Service entry point. Also runs as helpers for agent CLIs: `--lumen-code-mcp`, `--lumen-browser-mcp`, `--lumen-plugin-mcp`, `--lumen-graph-mcp`, `--lumen-gatekeeper-mcp`, `--lumen-native-account-mcp` and `--lumen-shared-stdio` (plus `--lumen-group-guard` and `--lumen-owned-child` on Unix). |
 | `lumen-ipc` | Local transport, peer authentication, protocol and build checks. |
 | `lumen-commands` | Typed command boundary. |
 | `lumen-gatekeeper` | Native approval broker for Claude and Codex, with protocol fixtures. |
@@ -43,6 +43,14 @@ The local daemon owns storage, accounts, process and API execution, permissions,
 | `repair.rs` | Repair Lumen (database check and backup, stale turns, leftover task folders) |
 | `compact_shell.rs` | Claude Code in Autopilot: the bundled RTK OSS edition as a Bash `PreToolUse` hook (`--settings`), PATH and a private savings history |
 | `license.rs` | Lumen Pro licence: activation, validation and deactivation with Polar's public licence endpoints, the key in the OS keychain, a daily check with 14 days offline. `SHIPPED` is on in the 1.0 beta; the store opens when build-time Polar store identifiers and purchase URL are configured (empty in the beta: activation says "not on sale yet" and no purchase button is shown) |
+| `models.rs`, `wire.rs` | Shared data types; the client wire format and its 16 KiB activity bound |
+| `adapter_contract.rs` | What each adapter declares it supports, the source for execution decisions and the settings matrix |
+| `mcp_projection.rs`, `shared_http.rs` | Projection of large JSON MCP results; the official Streamable HTTP MCP client |
+| `message_queue.rs`, `onboarding.rs` | Messages queued while a turn runs; first-launch setup and tour state |
+| `assets.rs`, `export.rs` | Godot `res://` integrity check (read only); plain-text conversation export |
+| `chat_search.rs`, `usage_history.rs`, `markdown_export.rs`, `remote.rs` | Lumen Pro: search across chats, usage and quota history, Markdown/PDF export, the remote control capability boundary |
+| `metadata_windows.rs`, `latency_probe.rs` | Windows Job Object process lifetime; metadata-only CLI probe |
+| `compete_corpus.rs`, `handoff_corpus.rs`, `code_mode_bench.rs`, `test_support.rs` | Offline Compete and handoff corpora, Code Mode benchmark, test helpers |
 
 ## Turn lifecycle
 
@@ -62,6 +70,7 @@ Native continuations send only the new request plus the Lumen context that chang
 - The app identifier is `io.github.andrea17982.lumen`.
 - `lumen.db` (SQLite, WAL) is opened **only by the daemon**, under one OS file lock per data directory. It holds sessions, messages and activity, account metadata (never tokens), projects and task state.
 - Older schemas upgrade in place, and a newer schema is refused. Back up the data directory before upgrading.
+- `settings.json` and `usage.json` are written atomically (a temporary file, then a rename). An unreadable `settings.json` is kept as `settings.json.damaged` and defaults are used; an unreadable `usage.json` is read as empty and rewritten by the next usage refresh.
 - Run events reach SQLite before any client. Snapshots carry sequence numbers, so clients can deduplicate streamed events against them. An event that cannot be stored is still delivered, followed by `lumen:resync`.
 - `service.log` holds the service's error output for its latest start. The app shows its last lines when the service exits while starting.
 - `backups/` holds the newest five database copies (`VACUUM INTO`) made by Repair Lumen. `backups/update/` holds the copy made before an update; the shell prunes older ones at startup, never the one `update.json` names. `update.json` records the version the last update replaced, for going back; a failed update puts the previous record back. `backups/kept/` holds a newer database that a Go back replaced.

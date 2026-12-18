@@ -1,10 +1,10 @@
 # P1 certification matrix
 
-Last updated: 16 December 2026. Scope: Lumen **1.0.0-beta.1** on Windows x64 (primary), plus macOS and Linux packages built from the same tag. This page records what was executed, how, and what remains unverified. It is not an independent security audit; the design rules and limits are in [Validation](validation.md), [Security](../SECURITY.md) and [Architecture](architecture.md).
+Last updated: 18 December 2026. Scope: the certification pass of Lumen **1.0.0-beta.1** (16 December 2026) on Windows x64 (primary), plus macOS and Linux packages built from the same tag, with the Pro sandbox acceptance of 17 December. The fixes in **1.0.0-beta.2** and the checks run for it are recorded in [Validation](validation.md#current-release-evidence); its packages passed the same `lifecycle` job. This page records what was executed, how, and what remains unverified. It is not an independent security audit; the design rules and limits are in [Validation](validation.md), [Security](../SECURITY.md) and [Architecture](architecture.md).
 
 ## How evidence is produced
 
-- **Offline fixtures.** The daemon and desktop tests run against offline CLI command scripts in `tests/fixtures/cli` (Claude Code, Codex, Antigravity, OpenCode, Cursor, plus API and MCP fixtures). They never reach a provider. Fixture tests are deterministic and run in CI on Windows (`cargo test`, `node tests/daemon-smoke.mjs`, `npx playwright test`, `node tests/app/*.mjs`) and on Linux/macOS where applicable. For the installed-package lifecycle, Windows uses `claude.cmd`; macOS and Linux use the executable `tests/fixtures/cli/claude`, which speaks Claude's bidirectional stream-json control handshake and the `DAEMON_TURN_FIXTURE` / `DAEMON_RESUME_FIXTURE` scripts.
+- **Offline fixtures.** The daemon and desktop tests run against offline CLI command scripts in `tests/fixtures/cli` (Claude Code, Codex, Antigravity, OpenCode, Cursor, Ollama, plus API and MCP fixtures). They never reach a provider. Fixture tests are deterministic and run in CI on Windows (`cargo test`, `node tests/daemon-smoke.mjs`, `npx playwright test`, `node tests/app/*.mjs`) and on Linux/macOS where applicable. For the installed-package lifecycle, Windows uses `claude.cmd`; macOS and Linux use the executable `tests/fixtures/cli/claude`, which speaks Claude's bidirectional stream-json control handshake and the `DAEMON_TURN_FIXTURE` / `DAEMON_RESUME_FIXTURE` scripts.
 - **Real app (debug shell).** `npx tauri build --debug --no-bundle --features webdriver` plus `tests/app/desktop.mjs` and `tests/app/transcript-uia.mjs` drive the actual Tauri shell over WebDriver with an isolated data folder (`LUMEN_TEST_DATA_DIR`).
 - **Installed package lifecycle.** The `release-builds` workflow builds the real release packages (NSIS installer/portable ZIP, macOS DMG, Linux .deb) and runs `tests/package-lifecycle.mjs` in the `lifecycle` job on each OS: it installs the package, launches the installed shell, runs a fixture turn in a task worktree, closes and reopens the shell, reinstalls the package over the previous installation, reopens again and checks the conversation, worktree and single recorded effect survived. On macOS the temporary bundle and work folder live directly under the runner's home because Tauri's starting-binary guard refuses an executable path with a symlink ancestor (such as `/var/folders`).
 - **Live evidence.** Targeted provider runs are listed in [Validation](validation.md). On 16 December 2026 metadata probes on the development Windows machine reported: Claude Code 2.1.348, Codex CLI 0.177.4, Antigravity `agy` 1.5.31, OpenCode 2.5.1. Cursor CLI, Factory Droid and Ollama were not installed on that machine. No provider account was modified by these probes and no live turn was run for this certification pass.
@@ -66,13 +66,13 @@ Operational notes for opening sales: one-time refunds need **Revoke Benefits** (
 | macOS / Linux interactive use | CI lifecycle runs headless/virtual display only | Manual smoke on macOS/Linux hardware |
 | Screen reader acceptance (NVDA / Narrator) | Requires a person listening to the real app | Follow [Accessibility checklist](accessibility.md) and record results |
 | Code signing / notarization | Builds are unsigned except ad-hoc macOS identity | Certificate/notarization accounts are owner decisions |
-| Package upgrade from a **different** prior version | Only one release version exists at this pass; the lifecycle test reinstalls the same package over itself | Run `package-lifecycle.mjs` with previous + next package once two versions exist |
+| Package upgrade from a **different** prior version | The lifecycle test reinstalls the same package over itself; 1.0.0-beta.1 and 1.0.0-beta.2 now both exist, but an upgrade run across them has not been recorded | Run `package-lifecycle.mjs` with the previous and the next package |
 
 ## Open data-loss / replay / permission-bypass issues
 
 - Open issues on `Andrea17982/Lumen`: **0** at 16 December 2026 (checked with `gh issue list --state open`).
 - No open data-loss, replay or permission-bypass finding from the ECC reviews on the Pro readiness and docs PRs; findings raised during review were fixed and covered by tests (store URL validation, buy button gating by licence state, test-harness store isolation).
-- PR #92 (unrelated guided-tour feature) remains open with red CI and is not part of this release.
+- PR #92 (guided tour) was not part of 1.0.0-beta.1; it shipped in 1.0.0-beta.2.
 - Known limits remain as documented in [Validation](validation.md#known-limits) (for example: Autopilot is not an OS sandbox; native CLIs in Autopilot run their own tools while Lumen logs them; database/ignored/external files are not rolled back).
 
 ## Reproduce

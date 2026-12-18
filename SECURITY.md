@@ -7,6 +7,7 @@ Lumen is a public beta, AI-written local application with no independent securit
 - The profiles (Read only, File edits, Autopilot, Ask first) map onto native provider controls and Lumen's own tool loops. **They are not an OS sandbox.**
 - Autopilot grants every available tool under the current OS user. It does not bypass UAC, OS ACLs or provider policy.
 - Reviewers are read-only. Questions and past approvals never raise the profile.
+- In Read only and File edits, MCP servers a project declares (such as `.mcp.json`) are not started, for any agent.
 - Risky commands always ask in Lumen's own loops (APIs and Ollama). Native CLIs in Autopilot are logged, not pre-blocked. See [autonomy](docs/product.md#recoverable-autonomy).
 
 ## Credentials

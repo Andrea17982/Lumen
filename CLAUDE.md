@@ -15,7 +15,7 @@ Claude Code is the only agent developing this repository. Product code that inte
 | Path | What |
 | --- | --- |
 | `src-tauri/crates/lumen-core` | All domain logic: turns, routing, adapters, Orchestra, store, autonomy, Code Mode. Module map in `docs/architecture.md`. |
-| `src-tauri/crates/lumen-daemon` | Headless service entry point; also `--lumen-code-mcp` MCP server mode. It owns processes, sessions and the queue. |
+| `src-tauri/crates/lumen-daemon` | Headless service entry point; also MCP and helper modes for agent CLIs (`--lumen-code-mcp`, browser, plugin, graph, gatekeeper; see `docs/architecture.md`). It owns processes, sessions and the queue. |
 | `src-tauri/crates/lumen-ipc` | Authenticated local transport. Every client talks to the daemon only through this. |
 | `src-tauri/crates/lumen-commands` | Typed command boundary. |
 | `src-tauri/crates/lumen-gatekeeper` | Native approval broker for Claude and Codex, with protocol fixtures. |
@@ -23,7 +23,7 @@ Claude Code is the only agent developing this repository. Product code that inte
 | `src-tauri/desktop` | Tauri shell: `bridge.rs` starts or joins the daemon, relays `__events` on `lumen:event` and passes commands through `lumen_ipc::Client::call`. Kept outside the Cargo workspace so the Rust CI needs no WebView or `dist/`; CI checks it in the Windows client job. The `webdriver` feature embeds a WebDriver server for tests and refuses to compile in release. |
 | `tests/` | Node 24 headless harness: `daemon-harness.mjs` (shared daemon launcher), `daemon-smoke.mjs` (offline CLI fixtures, isolated data dir), `docs-check.mjs`, `package-lifecycle.mjs` (installs the real release package, runs a fixture worktree turn, reopens, reinstalls and reopens; runs in the release-builds `lifecycle` job) and `fixtures/`. `ui/` holds the Playwright specs (gallery, conversation, attention, sessions, accounts, Orchestra, settings and extensions, task worktree, maintenance (sign-in, Repair), crash recovery, Pro, search/usage/export/remote, 5,000-message budget), `app/` drives the real app over WebDriver (shell recovery, plugin panel cannot reach IPC, UI Automation reach of a long transcript), `support/` has the test-only HTTP bridge, a minimal W3C WebDriver client, the app launcher and a seeded transcript generator. `tests/manual/transcript-5k.mjs` opens the app on 5,000 messages for screen reader checks. `tests/manual/` is opt-in only. |
 | `plugins/` | Lumen plugins (Godot, examples). |
-| `scripts/` | `prepare-moli.mjs` (bundled browser) and `prepare-daemon.mjs`. |
+| `scripts/` | `prepare-moli.mjs` (bundled browser), `prepare-rtk.mjs` (bundled RTK), `prepare-daemon.mjs` and `update-manifest.mjs` (updater manifest). |
 | `docs/` | Public user docs. Keep them describing the shipped product. Matrix and gaps in `docs/certification.md`; screen reader checklist in `docs/accessibility.md`; legal pages in `docs/legal/`. |
 
 ## Commands

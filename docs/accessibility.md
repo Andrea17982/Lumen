@@ -1,6 +1,6 @@
 # Screen reader acceptance checklist (NVDA and Narrator)
 
-Status: **ready for the owner's run; results not yet recorded.** Automated accessibility checks (Axe on the gallery and UI surfaces, keyboard tests, 150% text, high contrast) pass in CI, but they do not replace a real screen reader session. Fill in the result tables below after testing the installed **1.0.0-beta.1** Windows app.
+Status: **ready for the owner's run; results not yet recorded.** Automated accessibility checks (Axe on the gallery and UI surfaces, keyboard tests, 150% text, high contrast) pass in CI, but they do not replace a real screen reader session. Fill in the result tables below after testing the installed **1.0.0-beta.2** Windows app.
 
 ## Before you start
 
@@ -30,7 +30,7 @@ Status: **ready for the owner's run; results not yet recorded.** Automated acces
 | C4 | Quota stop and **Continue with another model** choice | Quota stop named; partial reply still readable; choice buttons and provider/reset wording announced | ☐ | ☐ |
 | C5 | Stop a running turn; then rewind a writing turn | Interrupted/stopped state announced; Rewind dialog names files and returns the prompt to the composer | ☐ | ☐ |
 | C6 | Crash or force-restart the service mid-turn, then reconnect | Reconnecting/Connected status announced; interrupted reply appears once with the explanation | ☐ | ☐ |
-| C7 | Task branch bar: Publish PR, Discard, Ready to merge | Branch and status announced; confirmations name the branch/PR and focus order is clear | ☐ | ☐ |
+| C7 | Task branch bar: Publish PR, Undo changes, Ready to merge | Branch and status announced; confirmations name the branch/PR and focus order is clear | ☐ | ☐ |
 
 ## Settings, Pro, Maintenance and extensions
 
@@ -49,7 +49,7 @@ Record one table per screen reader. Add screenshots/issues numbers only when a r
 
 ### NVDA
 
-- Build / commit: `1.0.0-beta.1` (tag `v1.0.0-beta.1`)
+- Build / commit: `1.0.0-beta.2` (tag `v1.0.0-beta.2`)
 - NVDA version:
 - Windows version / WebView2 version:
 - Date / tester:
@@ -59,7 +59,7 @@ Record one table per screen reader. Add screenshots/issues numbers only when a r
 
 ### Windows Narrator
 
-- Build / commit: `1.0.0-beta.1` (tag `v1.0.0-beta.1`)
+- Build / commit: `1.0.0-beta.2` (tag `v1.0.0-beta.2`)
 - Narrator version / Windows version:
 - Date / tester:
 - Theme and scale tested:

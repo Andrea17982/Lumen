@@ -41,7 +41,7 @@ npx tauri dev --config src-tauri/desktop/tauri.conf.json   # the app with hot re
 node tests/package-lifecycle.mjs release   # installed-package lifecycle on packages built by release-builds.yml
 ```
 
-CI runs the service checks on Windows, macOS and Linux, and the desktop checks on Windows. The release-builds workflow also packages Windows, macOS and Linux installers and runs `tests/package-lifecycle.mjs` against the real artifacts on each OS. The per-area evidence and gaps are tracked in [Certification](certification.md); screen reader acceptance is in the [accessibility checklist](accessibility.md). Use the last command for local hot reload.
+CI runs the service checks on Windows, macOS and Linux, and the desktop checks on Windows. The release-builds workflow also packages Windows, macOS and Linux installers and runs `tests/package-lifecycle.mjs` against the real artifacts on each OS. The per-area evidence and gaps are tracked in [Certification](certification.md); screen reader acceptance is in the [accessibility checklist](accessibility.md). Use `npx tauri dev` for local hot reload.
 
 ## Manual harnesses
 

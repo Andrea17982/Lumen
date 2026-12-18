@@ -42,6 +42,8 @@ How Compete works:
 
 In an offline corpus of six tasks, Compete solved 5/6 and Single 3/6, at twice the worker runs. Save quota and Balanced never compete.
 
+When integration fails, **Keep the branches** commits each subtask's work to its branch before removing its folder (if a commit fails, the folder stays, the run stays failed and you can try again), and **Discard** deletes them. A subtask that edited files and then failed or was interrupted has its edits saved as a patch in `orchestra-interrupted` in Lumen's data folder; if that is impossible its folder stays on disk and the run says where.
+
 Every Orchestra run ends with **Team result by Lumen**. Lumen writes this summary itself from observed results, not from model claims. It lists subtasks done and failed, the audit verdict, and says so when a writing task ran no check.
 
 ## Questions, quota and continuation
@@ -69,7 +71,7 @@ A request that names an existing branch or pull request (`work on branch feat/x`
 - **The bar above the composer** shows the branch and its commits. **Publish PR** pushes to that branch on the GitHub repository configured as `origin` and opens or updates its pull request. **Undo changes** returns the conversation to the project and shows where the branch and task files are kept for recovery. Stopping before the task changed anything removes the worktree.
 - **After Publish**, Lumen checks the pull request every minute.
   - Failed CI and change requests from people with write access come back as a correction turn. CI logs and review text are passed as data, not instructions.
-  - Lumen stops after three rounds or after a correction that produces no commit.
+  - Lumen stops after three rounds, after a correction that produces no commit, or when someone else moves the branch on GitHub (a push, **Update branch**); the bar says why.
   - Lumen pushes its corrections to the pull request branch on its own, but never merges on its own, in any permission mode. Once all checks are green and no change is requested, the bar shows **Ready to merge** and **Merge**. Merge asks for confirmation and merges exactly the commit whose checks passed; when branch protection blocks the merge, it enables GitHub auto-merge for that commit instead. If the pull request changed in the meantime, Lumen checks it again first.
 
 Publish needs an `origin` remote and a signed-in GitHub CLI.
@@ -116,7 +118,7 @@ The code graph is pattern-based, not a compiler. It feeds pre- and post-edit imp
 | Risky | `rm -rf`, `git reset --hard`, `git push --force`, `DROP TABLE`, `terraform destroy` | Lumen's own tool loops (APIs, Ollama) always ask, even in Autopilot. |
 | External | `git push`, `npm publish`, `gh pr create`, `curl -X POST`, `ssh`, DB clients, browser click/fill, third-party MCP | Lumen's own tool calls ask once in every profile, Autopilot included: an external action never inherits the delegation. Moli and shared MCP keep their own gates. Logged as not undone by rollback. |
 
-Classification (`autonomy.rs`) matches command words and tool names. **It is not a sandbox.** Native CLIs in Autopilot run their own tools: Lumen logs those actions but does not block them beforehand.
+Classification (`autonomy.rs`) reads each command, including split or grouped flags, reordered Windows switches, program paths and extensions, PowerShell abbreviations, git's global options, wrappers (`sudo`, `env`, `xargs`, `cmd /c`, `powershell -Command`) and quoted commands, and tool names. It is a heuristic. **It is not a sandbox.** Native CLIs in Autopilot run their own tools: Lumen logs those actions but does not block them beforehand.
 
 - **Audit log.** Every conversation has one, covering commands, tools, file changes, browser actions and Lumen's own decisions. Rollbacks are also written to `audit/<conversation>.jsonl`.
 - **Checkpoints.** Before each writing turn, Lumen snapshots tracked and untracked files through a private Git index, byte-exact, with filter drivers disabled. It never touches your index, HEAD or branches.
