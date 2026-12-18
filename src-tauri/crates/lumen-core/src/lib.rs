@@ -1102,6 +1102,24 @@ fn read_usage_file(core: &Core) -> Result<Vec<AccountUsage>, String> {
 
 /// Replaces a file in one step: a crash during the write leaves the previous copy, never a
 /// truncated file, and a reader never sees half of it.
+/// An antivirus or indexer can hold the target open for a moment on Windows: the replace is
+/// retried for about a second before the error is returned.
+fn rename_retrying(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    let mut attempt = 0;
+    loop {
+        match std::fs::rename(from, to) {
+            Err(e)
+                if attempt < 20
+                    && (e.kind() == std::io::ErrorKind::PermissionDenied
+                        || e.raw_os_error() == Some(32)) =>
+            {
+                attempt += 1;
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            result => return result,
+        }
+    }
+}
 pub(crate) fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     let mut name = path.file_name().unwrap_or_default().to_os_string();
@@ -1109,7 +1127,7 @@ pub(crate) fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Res
     let partial = path.with_file_name(name);
     let written = std::fs::File::create(&partial)
         .and_then(|mut f| f.write_all(bytes).and_then(|()| f.sync_all()))
-        .and_then(|()| std::fs::rename(&partial, path));
+        .and_then(|()| rename_retrying(&partial, path));
     if written.is_err() {
         let _ = std::fs::remove_file(&partial);
     }
@@ -1607,5 +1625,30 @@ mod update_stop_tests {
         drop(busy);
         assert!(stop_if_idle(&fixture.core));
         assert!(turns::PreparingJob::reserve(&fixture.core, "next").is_err());
+    }
+}
+
+#[cfg(all(test, windows))]
+mod write_atomic_tests {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    #[test]
+    fn a_target_held_open_for_a_moment_is_still_replaced() {
+        let dir = crate::test_support::TempDir::new("lumen-atomic");
+        let path = dir.join("state.json");
+        std::fs::write(&path, "old").unwrap();
+        // Like an antivirus scan: open without delete sharing, so a replace fails meanwhile.
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(&path)
+            .unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            drop(held);
+        });
+        super::write_atomic(&path, b"new").unwrap();
+        release.join().unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "new");
     }
 }
