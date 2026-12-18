@@ -43,7 +43,50 @@ struct Device {
     account: String,
     expires: Instant,
     rate: Rate,
-    writes: std::collections::HashSet<String>,
+    /// Write ids seen recently, so a retried write runs once; older ones are forgotten.
+    writes: HashMap<String, Instant>,
+}
+/// A write id is remembered this long: far beyond any retry, and at 90 requests a minute the
+/// set stays well under its cap, so a long-lived grant never fills it.
+const WRITE_WINDOW: Duration = Duration::from_secs(600);
+impl Device {
+    fn fresh_write(&mut self, nonce: &str, now: Instant) -> bool {
+        self.writes
+            .retain(|_, at| now.saturating_duration_since(*at) < WRITE_WINDOW);
+        if self.writes.len() >= 4096 || self.writes.contains_key(nonce) {
+            return false;
+        }
+        self.writes.insert(nonce.to_owned(), now);
+        true
+    }
+}
+/// Open connections per address: one device on the network cannot hold every slot.
+const PER_IP: usize = 8;
+#[derive(Clone, Default)]
+struct Slots(Arc<std::sync::Mutex<HashMap<Ipv4Addr, usize>>>);
+struct Slot(Slots, Ipv4Addr);
+impl Slots {
+    fn take(&self, ip: Ipv4Addr) -> Option<Slot> {
+        let mut open = self.0.lock().ok()?;
+        let count = open.entry(ip).or_default();
+        if *count >= PER_IP {
+            return None;
+        }
+        *count += 1;
+        Some(Slot(self.clone(), ip))
+    }
+}
+impl Drop for Slot {
+    fn drop(&mut self) {
+        if let Ok(mut open) = (self.0).0.lock() {
+            if let Some(count) = open.get_mut(&self.1) {
+                *count -= 1;
+                if *count == 0 {
+                    open.remove(&self.1);
+                }
+            }
+        }
+    }
 }
 struct Invitation {
     hash: String,
@@ -279,6 +322,39 @@ impl Manager {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn device() -> Device {
+        Device {
+            id: "d".into(),
+            project: String::new(),
+            account: String::new(),
+            expires: Instant::now() + Duration::from_secs(86400),
+            rate: Rate::default(),
+            writes: Default::default(),
+        }
+    }
+    #[test]
+    fn write_ids_refuse_a_retry_but_never_fill_a_long_grant() {
+        let mut d = device();
+        let start = Instant::now();
+        assert!(d.fresh_write("a", start));
+        assert!(!d.fresh_write("a", start + Duration::from_secs(1)));
+        // A day of writes at the device rate limit: never refused for space.
+        for i in 0..(24 * 60 * 90) {
+            let at = start + Duration::from_millis(i as u64 * 667);
+            assert!(d.fresh_write(&format!("{i:032x}"), at), "write {i}");
+        }
+    }
+    #[test]
+    fn one_address_cannot_hold_every_connection() {
+        let slots = Slots::default();
+        let a = Ipv4Addr::new(192, 168, 1, 2);
+        let held: Vec<_> = (0..PER_IP).map(|_| slots.take(a).unwrap()).collect();
+        assert!(slots.take(a).is_none());
+        assert!(slots.take(Ipv4Addr::new(192, 168, 1, 3)).is_some());
+        drop(held);
+        assert!(slots.take(a).is_some());
+        assert!(slots.0.lock().unwrap().is_empty());
+    }
     #[test]
     fn refuses_wildcard_public_and_injected_hosts() {
         let mut c = Config {
