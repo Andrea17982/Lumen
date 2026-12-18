@@ -1576,3 +1576,36 @@ pub async fn shutdown(core: &Core) -> Result<(), String> {
 pub fn idle(core: &Core) -> bool {
     core.jobs_idle()
 }
+/// For an update: refuses new work only if none runs, under the lock every new job takes, so
+/// no job can start between the check and the refusal. Nothing running is ever cancelled.
+pub fn stop_if_idle(core: &Core) -> bool {
+    let Ok(jobs) = core.jobs.lock() else {
+        return false;
+    };
+    if !jobs.is_empty() {
+        return false;
+    }
+    core.stopping
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    true
+}
+
+#[cfg(test)]
+mod update_stop_tests {
+    use super::*;
+    use crate::test_support::Fixture;
+
+    #[test]
+    fn update_stop_refuses_while_work_runs_and_then_blocks_new_work() {
+        let fixture = Fixture::new();
+        let busy = turns::PreparingJob::reserve(&fixture.core, "running").unwrap();
+        assert!(!stop_if_idle(&fixture.core));
+        assert!(!fixture
+            .core
+            .stopping
+            .load(std::sync::atomic::Ordering::SeqCst));
+        drop(busy);
+        assert!(stop_if_idle(&fixture.core));
+        assert!(turns::PreparingJob::reserve(&fixture.core, "next").is_err());
+    }
+}

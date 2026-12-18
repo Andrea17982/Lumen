@@ -323,7 +323,7 @@ async fn run(
     write(root, &record)?;
     bridge.pause(true);
     let result = async {
-        bridge.stop_quietly().await?;
+        bridge.stop_for_update().await?;
         update.install(bytes).map_err(|e| e.to_string())
     }
     .await;

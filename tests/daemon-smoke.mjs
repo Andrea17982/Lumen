@@ -134,10 +134,16 @@ console.log(spawnSync(process.execPath,['ipc-probe.mjs','nested'],{encoding:'utf
   stream = await client.open('__events');
   assert.equal((await stream.next()).result.Ok.ready, true);
   await assert.rejects(client.call('__prepare_update'), /Close every/);
+  // The desktop shell may keep its own event connection, but not a second window's.
+  let other = await client.open('__events');
+  assert.equal((await other.next()).result.Ok.ready, true);
+  await assert.rejects(client.call('__prepare_update', { shellEvents: true }), /Close every/);
+  other.io.destroy();
+  other = undefined;
+  for (let i = 0; i < 40 && (await client.call('__status')).interfaces > 1; i++) await sleep(100);
+  assert.equal((await client.call('__prepare_update', { shellEvents: true })).stopped, true);
   stream.io.destroy();
   stream = undefined;
-  for (let i = 0; i < 40 && (await client.call('__status')).interfaces; i++) await sleep(100);
-  assert.equal((await client.call('__prepare_update')).stopped, true);
   await new Promise((resolve) =>
     daemon.exitCode !== null ? resolve() : daemon.once('exit', resolve),
   );
@@ -1158,7 +1164,7 @@ console.log(spawnSync(process.execPath,['ipc-probe.mjs','nested'],{encoding:'utf
           'lost reply and concurrent duplicate command replay without repeated effects',
           'command payload binding and receipt persistence across restart',
           'event subscription',
-          'connected update refusal',
+          'connected update refusal, except the updating shell\'s own connection',
           'drain and restart preserving data',
           ...(process.platform === 'win32' ? [
             'Claude -> Codex -> OpenCode interoperability: shared history, graph server at every step, LUMEN.md untouched',
