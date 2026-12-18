@@ -111,6 +111,22 @@ impl Bridge {
         stopped
     }
 
+    /// For an update: the service stops only while no work runs and no other window is
+    /// connected, checked atomically by the service. It is never ended by force, so an update
+    /// can never cut running work short.
+    pub async fn stop_for_update(&self) -> Result<(), String> {
+        self.client
+            .call("__prepare_update", json!({"shellEvents": true}))
+            .await?;
+        for _ in 0..40 {
+            if lumen_ipc::absent(&self.client.endpoint).await {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        Err("The Lumen service did not stop for the update. Try again.".into())
+    }
+
     /// Stops the service on this data directory: asked first, ended if it does not answer.
     pub async fn stop_quietly(&self) -> Result<(), String> {
         const UNKNOWN: &str = "The Lumen service does not answer and cannot be stopped from here. Restart the computer, then open Lumen again.";

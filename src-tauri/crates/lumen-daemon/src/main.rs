@@ -352,9 +352,12 @@ async fn serve_peer(mut io: Peer, service: Arc<Service>) -> Result<(), String> {
                     stopping.store(false, Ordering::SeqCst);
                     Err(error)
                 }
+                // The desktop shell updating itself keeps its own event connection open.
                 Ok(_exclusive)
                     if request.command == "__prepare_update"
-                        && (!lumen_core::idle(core) || connections.load(Ordering::SeqCst) > 0) =>
+                        && (connections.load(Ordering::SeqCst)
+                            > usize::from(request.args["shellEvents"] == true)
+                            || !lumen_core::stop_if_idle(core)) =>
                 {
                     stopping.store(false, Ordering::SeqCst);
                     Err(
