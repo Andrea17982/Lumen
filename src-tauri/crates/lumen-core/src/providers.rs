@@ -1561,23 +1561,51 @@ pub(crate) async fn run_command(
         return Err(e);
     }
     // The CLI has closed its output: a writer still blocked on its input cannot finish,
-    // and Stop must not wait for it.
-    let joined = tokio::select! {
-        biased;
-        _ = cancel.changed() => {
-            writer.abort();
-            let _ = child.finish(false).await;
-            diagnostics.abort();
-            return Err("Cancelled".into());
+    // and Stop must not wait for it. Nor must the end of the CLI: a descendant that inherited
+    // its input and never reads it keeps the pipe open, so the request is abandoned then.
+    let mut exited = None;
+    let joined = loop {
+        tokio::select! {
+            biased;
+            _ = cancel.changed() => {
+                writer.abort();
+                let _ = child.finish(false).await;
+                diagnostics.abort();
+                return Err("Cancelled".into());
+            }
+            j = &mut writer => break Some(j),
+            s = child.wait(), if exited.is_none() => match s {
+                Ok(s) => exited = Some(s),
+                Err(e) => {
+                    writer.abort();
+                    let _ = child.finish(false).await;
+                    diagnostics.abort();
+                    return Err(e);
+                }
+            },
+            // A moment for the last bytes, or the broken pipe, to reach the writer.
+            _ = tokio::time::sleep(std::time::Duration::from_millis(500)), if exited.is_some() => {
+                writer.abort();
+                break None;
+            }
         }
-        j = &mut writer => j,
     };
-    let (written, input) = joined.map_err(|e| e.to_string())?;
-    drop(input);
     // A CLI that stops before reading the whole prompt (sign-in, quota) closes the pipe:
     // its own error, classified below, is the one to report, not "the pipe is being closed".
-    let unread = written.err();
-    let status = tokio::select! { biased; _=cancel.changed()=>{let _ = child.finish(false).await;diagnostics.abort();return Err("Cancelled".into());}, r=child.wait()=>r? };
+    let unread = match joined {
+        Some(j) => {
+            let (written, input) = j.map_err(|e| e.to_string())?;
+            drop(input);
+            written.err().map(|e| e.to_string())
+        }
+        None => Some("it ended before reading it".to_string()),
+    };
+    let status = match exited {
+        Some(status) => status,
+        None => {
+            tokio::select! { biased; _=cancel.changed()=>{let _ = child.finish(false).await;diagnostics.abort();return Err("Cancelled".into());}, r=child.wait()=>match r { Ok(s) => s, Err(e) => { let _ = child.finish(false).await; diagnostics.abort(); return Err(e); } } }
+        }
+    };
     // Descendants the CLI left running end with its turn.
     let _ = child.finish(true).await;
     let stderr_tail = diagnostics.await.unwrap_or_default();
@@ -2129,6 +2157,34 @@ mod tests {
                 if stay { "Stop" } else { "the end of the turn" }
             );
         }
+    }
+    /// A CLI that exits without reading its request while a descendant it started still holds
+    /// its input (and only its input): the request can never be written, and the turn must
+    /// not wait for it.
+    #[tokio::test]
+    async fn a_cli_that_exits_unread_does_not_hang_on_a_descendant_holding_its_input() {
+        // Windows runs it with Git's sh; only Unix shells let a descendant keep just stdin.
+        if which::which("sh").is_err() {
+            eprintln!("skipped: no sh on PATH");
+            return;
+        }
+        let mut cli = crate::proc::command("sh");
+        cli.args([
+            "-c",
+            r#"sleep 60 <&0 >/dev/null 2>&1 & echo '{"type":"item.completed","item":{"type":"agent_message","text":"done"}}'"#,
+        ]);
+        let (_tx, rx) = watch::channel(false);
+        // More than the input pipe and tokio's write buffer take without a reader.
+        let prompt = "x".repeat(8 << 20);
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(15),
+            run_command(cli, &prompt, &Provider::Gpt, rx, |_| {}),
+        )
+        .await
+        .expect("the turn waited for a request nobody reads");
+        assert!(result
+            .unwrap_err()
+            .contains("did not read the whole request"));
     }
     #[cfg(windows)]
     #[tokio::test]
