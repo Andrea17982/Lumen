@@ -231,7 +231,9 @@ export interface Question {
 export interface Interaction {
   id: string;
   questions: Question[];
-  kind?: 'connector' | 'permission' | 'quota-fallback' | 'auto-choice';
+  kind?: 'connector' | 'permission' | 'quota-fallback' | 'auto-choice' | 'project-checks';
+  /** For project checks outside Autopilot: every command Lumen would run, one per line. */
+  checks?: string[];
   /** For Auto's choice before a request runs: the facts the client words in the user's language. */
   autoChoice?: AutoChoice;
   /** For connectors: the question whose answer is Accept, Decline or Cancel. */

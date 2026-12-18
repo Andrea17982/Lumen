@@ -425,6 +425,32 @@ console.log(spawnSync(process.execPath,['ipc-probe.mjs','nested'],{encoding:'utf
     });
     for (let i = 0; i < 200 && !(await client.call('__status')).idle; i++) await sleep(100);
     assert.equal((await client.call('get_messages', { id: verificationChat.id })).at(-1).text, 'VERIFICATION_HANDOFF_OK');
+    // Outside Autopilot the project's checks run only with the user's consent: Skip runs nothing.
+    await client.call('save_settings', { value: { ...settings, verifyChanges: true } });
+    const consentChat = await client.call('create_session', { workspace: verification });
+    await client.call('send_message', {
+      id: consentChat.id,
+      text: 'VERIFY_AND_REVIEW_FIXTURE',
+      options: { mode: 'claude', accountId: claude.id, model: 'sonnet', effort: 'low', accessMode: 'file-edits' },
+    });
+    let checksRequest;
+    for (let i = 0; i < 200 && !checksRequest; i++) {
+      checksRequest = (await client.call('get_messages', { id: consentChat.id }))
+        .flatMap((message) => message.activity)
+        .filter((step) => step.kind === 'interaction')
+        .map((step) => JSON.parse(step.text))
+        .find((asked) => asked.kind === 'project-checks');
+      if (!checksRequest) await sleep(100);
+    }
+    assert.ok(checksRequest, 'File edits should ask before running the project checks');
+    assert.deepEqual(checksRequest.checks, ['Verification probe: node verification-probe.cjs (in .)']);
+    await client.call('answer_question', { id: checksRequest.id, answers: { checks: ['Skip'] } });
+    for (let i = 0; i < 200 && !(await client.call('__status')).idle; i++) await sleep(100);
+    const unverified = (await client.call('get_messages', { id: consentChat.id })).at(-1);
+    assert.deepEqual(unverified.activity.filter((step) => step.kind === 'validation').map((step) => JSON.parse(step.text).status), ['unavailable']);
+    assert.ok(!unverified.activity.some((step) => step.kind === 'verify'), 'a skipped check must not run');
+    assert.match(unverified.text, /were not verified/);
+    await client.call('save_settings', { value: settings });
     // Auto shows its choice before anything is sent. "Choose another" runs the user's pick, and
     // the next request of the same kind is proposed on that pick; both answers are remembered.
     const confirmFolder = await mkdtemp(path.join(data, 'confirm-'));
@@ -1139,7 +1165,7 @@ console.log(spawnSync(process.execPath,['ipc-probe.mjs','nested'],{encoding:'utf
             'Codex Autopilot resumes while work advances, stops repeated checks or after 10 attempts as partial work, and waits for answers',
             'Claude and Codex deny child requests and wait for the parent result',
             'Stop terminates owned children and a follow-up preserves the existing effect',
-            'Compact verification evidence survives repair, independent review and account handoff',
+            'Compact verification evidence survives repair, independent review and account handoff; outside Autopilot the checks wait for consent',
             'Auto shows its choice before sending, runs the model picked instead and proposes it next time',
             'Auto selects a sufficient model from another catalog',
             'Auto resumes the same model, effort and project folder after quota and a daemon crash without replay',

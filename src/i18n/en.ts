@@ -235,6 +235,10 @@ export const en = {
     unknown: 'Lumen could not check whether the agent is still waiting.',
     closed: 'The agent is no longer waiting for this answer.',
     actions: { Accept: 'Accept', Decline: 'Decline', Cancel: 'Cancel' } as Record<string, string>,
+    checksTitle: 'Run the project checks?',
+    checksQuestion: 'Lumen can verify the changes with these commands. They run code from the project, which the agent may have just written. Only Autopilot runs them without asking.',
+    checksOptions: { Run: 'Run the checks', Skip: 'Skip' } as Record<string, string>,
+    checksHelp: { Run: 'Run these commands now and report the result.', Skip: 'Run nothing. The changes stay unverified.' } as Record<string, string>,
   },
   recovery: {
     quotaReset: (time: string) => `Resume when the quota resets · ${time}`,

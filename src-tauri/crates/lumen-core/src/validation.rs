@@ -188,6 +188,31 @@ pub fn checks(root: &Path, files: &[String]) -> Vec<CheckEntry> {
     selected
 }
 
+/// Every process `run` would start for these files, one line each, for the user's consent
+/// outside Autopilot: the agent may have written the checks or the code they execute.
+/// Each entry is one line: a newline in an agent-written name or command cannot forge another.
+pub fn planned(root: &Path, files: &[String]) -> Vec<String> {
+    let mut commands = crate::diagnostics::planned(root, files);
+    commands.extend(
+        checks(root, files)
+            .into_iter()
+            .take(8)
+            .map(|c| format!("{}: {} (in {})", c.label, c.command, c.cwd)),
+    );
+    commands.iter().map(|c| one_line(c)).collect()
+}
+
+/// Control characters escaped, and at most 300 characters with the rest counted.
+fn one_line(text: &str) -> String {
+    let escaped: String = text.chars().flat_map(char::escape_debug).collect();
+    let total = escaped.chars().count();
+    if total <= 300 {
+        return escaped;
+    }
+    let shown: String = escaped.chars().take(300).collect();
+    format!("{shown}… ({} more characters)", total - 300)
+}
+
 pub async fn run(
     root: &Path,
     files: &[String],
@@ -339,6 +364,38 @@ mod tests {
         let passed = run(&fixture.root, &["code.txt".into()], rx).await.unwrap();
         assert_eq!(passed[0].status, "passed");
         assert!(failure_text(&passed).is_empty());
+    }
+
+    #[test]
+    fn planned_lists_every_process_the_checks_would_start() {
+        let fixture = Fixture::new();
+        std::fs::write(fixture.root.join("code.txt"), "edited").unwrap();
+        let config = fixture.directory(".lumen");
+        std::fs::write(
+            config.join("diagnostics.json"),
+            r#"{"servers":[{"name":"Local","address":"127.0.0.1:9","extensions":["txt"]},{"name":"Other","address":"127.0.0.1:9","extensions":["md"]}]}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            config.join("checks.json"),
+            r#"[{"name":"Regression","command":"run-regression","automatic":true},{"name":"Manual","command":"never"}]"#,
+        )
+        .unwrap();
+        assert_eq!(
+            planned(&fixture.root, &["code.txt".into()]),
+            vec![
+                "LSP Local: 127.0.0.1:9".to_string(),
+                "Regression: run-regression (in .)".to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn planned_entries_cannot_forge_lines_or_hide_their_end() {
+        assert_eq!(one_line("Lint: a\nTests: b"), "Lint: a\\nTests: b");
+        let long = one_line(&"x".repeat(310));
+        assert!(long.ends_with("… (10 more characters)"));
+        assert!(!long.contains('\n'));
     }
 
     #[tokio::test]
