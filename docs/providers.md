@@ -22,7 +22,7 @@ Lumen uses each provider only through its official interface. Subscription login
 - Catalogs are cached for 5 minutes. Lumen accepts only model and reasoning combinations the provider advertises, and never fabricates a list.
 - Cursor and Droid are always selected explicitly. OpenCode is explicit too, and the only automatic fallback: Auto uses it when every Claude and ChatGPT account is unavailable (absent, in cooldown, out of quota, or confirmed signed out), with one curated model per difficulty tier (or the single emergency model pinned in Settings). Failed or ambiguous sign-in checks do not count as signed out. Console-credit models are never automatic. None of them are Orchestra workers.
 - The composer starts with a named Claude model when available. The Claude Code account default delegates model selection to Claude Code and shows the resolved identifier when the CLI reports it.
-- Auto reads the connected catalogs and prefers newer versions within recognized families and capability tiers. A new name with no recognized family enters the balanced tier until Lumen can classify it. OpenCode exposes the effort variants advertised for each model.
+- Auto starts with a preference for newer versions within recognized families and capability tiers. Unrecognized families start in the balanced tier. [Lumen Intelligence](#lumen-intelligence) compares candidates using evidence for the task. OpenCode exposes the effort variants advertised for each model.
 - Ollama runs on loopback only. Lumen rejects remote hosts, proxies, redirects and cloud models, and never pulls a model automatically.
 
 ### Sign-in
@@ -45,6 +45,29 @@ CODEX_HOME='/path/to/lumen/accounts/<uuid>' codex login
 ```
 
 A Claude Code login from the terminal renews itself like any CLI sign-in and counts only for an account without a one-year sign-in, which comes from Lumen's own **Sign in**.
+
+## Lumen Intelligence
+
+Open **Settings → General → Lumen Intelligence** to inspect observed models, outcomes and recent changes to Auto's proposals. The connected account determines which models can run. A public listing alone cannot enable a provider, install a model or change a Direct selection.
+
+Local comparison and learning across projects are enabled by default. A completed response can still contain mistakes. Treat completion counts as operational signals, particularly when a project has no checks. **Exclude** blocks a model from future Intelligence promotions across projects. The standard router can still select it. **Clear Intelligence data** clears the local registry, including exclusions. Your manual preferences, conversations, metadata cache and daily test budget remain separate.
+
+### Optional online data
+
+**Check prices and benchmarks online** starts off. Enable it for the following downloads or use **Update online data** while enabled.
+
+| Source | Coverage | Refresh interval | Discard from comparisons after |
+| --- | --- | --- | --- |
+| [Models.dev](https://models.dev/) | OpenAI, Anthropic and Google catalog capabilities and base text rates in USD per million tokens | 12 hours | 48 hours |
+| [Artificial Analysis](https://artificialanalysis.ai/data-api) | Intelligence and coding indices when published for a matching creator and model slug | 24 hours | 7 days |
+
+Models.dev needs no key. For Artificial Analysis, supply your own `ARTIFICIAL_ANALYSIS_API_KEY` in the environment that starts the Lumen daemon and restart the daemon. Keep this secret out of project files and version control. The daemon sends the key only to Artificial Analysis. Scores come from Artificial Analysis under your account's terms. Without a key, only Models.dev is queried. Missing scores and prices stay unknown. Public API prices cannot tell you how much subscription quota an agent uses.
+
+### Optional synthetic tests
+
+**Daily test call limit** starts at zero. Choose 1–10 calls per UTC day across all accounts to allow background tests independently of online catalog updates. These calls can consume Claude Code or Codex quota or run locally through Ollama. Direct API accounts are excluded. Lumen reserves a call before each attempt, so failures count too.
+
+When idle, Lumen looks for a recently listed model without a recent test. One prompt asks six fixed questions covering Git, review, refactoring, editing, reasoning and data analysis. Lumen checks the answers against expected JSON values. Native agents start in an empty temporary directory with restricted options. An incompatible CLI can fail the test. The result gives a small signal about these exercises, with no measurement of repository-scale coding or tool use.
 
 ## Permission profiles
 
@@ -116,9 +139,11 @@ Not supported:
 ## Official APIs and budget
 
 1. Add an API slot and save the key. It goes to the OS keychain. There is no plaintext fallback, and a locked keychain blocks API use.
-2. Enter an exact model ID with its highest input and output USD rates per million tokens. One slot covers one priced model.
+2. Enter an exact model ID with its highest input and output USD rates per million tokens. These rates stay bound to the configured model.
 3. Set a cumulative USD budget and an output cap of 256–32768 tokens.
 4. **Allow Auto to use this API** is a separate setting and is off by default.
+
+**Allow new API models at public rates** is an additional opt-in in Lumen Intelligence. It requires online updates and an API account already enabled for Auto. An alternative needs current flat input and output rates at or below your corresponding configured rates, tool support and room in the same budget. Auto skips deprecated entries and unsupported pricing schemes. The configured model keeps its custom rates. Public prices are estimates and may differ from your contract or bill. Leave this option off to keep each API account tied to one priced model.
 
 `api.sqlite` reserves the maximum estimated cost in a transaction **before every HTTP request**, including each tool-loop step. Reported usage then replaces the reservation. Stops, crashes and uncertain responses keep the reservation. The displayed cost is an estimate, not an invoice.
 

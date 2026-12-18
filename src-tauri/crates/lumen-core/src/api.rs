@@ -34,7 +34,7 @@ fn db(root: &Path) -> Result<Connection, String> {
     c.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS config(account TEXT PRIMARY KEY,value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS charges(id TEXT PRIMARY KEY,account TEXT NOT NULL,model TEXT NOT NULL,micros INTEGER NOT NULL,status TEXT NOT NULL);").map_err(|_|"API budget database unavailable")?;
     Ok(c)
 }
-fn config(root: &Path, id: &str) -> Result<Config, String> {
+pub(crate) fn config(root: &Path, id: &str) -> Result<Config, String> {
     let raw: Option<String> = db(root)?
         .query_row("SELECT value FROM config WHERE account=?", [id], |r| {
             r.get(0)
@@ -152,6 +152,58 @@ fn cached_cost(
         .ok_or("API cost overflow")?;
     i64::try_from((a + b + d + e).div_ceil(1_000_000)).map_err(|_| "API cost overflow".into())
 }
+/// Only Auto may use a second ID. Recheck permissions and freshness on each
+/// request under the same transaction as the user-confirmed budget.
+fn public_rates(
+    c: &Config,
+    provider: &Provider,
+    id: &str,
+    p: &crate::intelligence::feeds::Profile,
+) -> Option<Config> {
+    let (input, output) = (p.input?, p.output?);
+    if !c.auto_enabled
+        || !c.rates_confirmed
+        || p.tools != Some(true)
+        || p.deprecated
+        || p.tiered
+        || p.output_limit? < u64::from(c.max_output_tokens)
+        || (*provider == Provider::Anthropicapi
+            && (p.cache_read? > input * 0.1 || p.cache_write? > input * 1.25))
+        || input <= 0.0
+        || output <= 0.0
+        || input > c.input_per_million
+        || output > c.output_per_million
+    {
+        return None;
+    }
+    let result = Config {
+        model: id.to_owned(),
+        input_per_million: input,
+        output_per_million: output,
+        ..c.clone()
+    };
+    validate(&result).ok()?;
+    Some(result)
+}
+pub(crate) fn alternatives(
+    root: &Path,
+    a: &Account,
+    settings: &crate::settings::AppSettings,
+    c: &Config,
+    m: &ModelInfo,
+) -> bool {
+    settings.intelligence
+        && settings.intelligence_online
+        && settings.intelligence_api_pricing
+        && public_rates(
+            c,
+            &a.provider,
+            &m.id,
+            &crate::intelligence::feeds::Catalog::load(root).lookup(&a.provider, &m.id),
+        )
+        .is_some()
+}
+#[cfg(test)]
 fn reserve(
     root: &Path,
     id: &str,
@@ -159,6 +211,17 @@ fn reserve(
     input: u64,
     output_limit: (u32, u32),
     automatic: bool,
+) -> Result<(String, Config, i64), String> {
+    reserve_for(root, id, model, input, output_limit, automatic, None)
+}
+fn reserve_for(
+    root: &Path,
+    id: &str,
+    model: &str,
+    input: u64,
+    output_limit: (u32, u32),
+    automatic: bool,
+    account: Option<&Account>,
 ) -> Result<(String, Config, i64), String> {
     let mut d = db(root)?;
     let tx = d
@@ -169,13 +232,25 @@ fn reserve(
             r.get(0)
         })
         .map_err(|_| "Configure API pricing and budget in Accounts")?;
-    let c: Config = serde_json::from_str(&raw).map_err(|_| "Invalid API settings")?;
+    let mut c: Config = serde_json::from_str(&raw).map_err(|_| "Invalid API settings")?;
     validate(&c)?;
     if automatic && !c.auto_enabled {
         return Err("API use in Auto is disabled".into());
     }
     if c.model != model {
-        return Err("API pricing belongs to another model. Update its rates in Accounts before switching models.".into());
+        const WRONG_MODEL:&str="API pricing belongs to another model. Update its rates in Accounts before switching models.";
+        let a = account
+            .filter(|a| automatic && a.id == id)
+            .ok_or(WRONG_MODEL)?;
+        let settings = crate::settings::AppSettings::load(root);
+        if !(settings.intelligence
+            && settings.intelligence_online
+            && settings.intelligence_api_pricing)
+        {
+            return Err(WRONG_MODEL.into());
+        }
+        let profile = crate::intelligence::feeds::Catalog::load(root).lookup(&a.provider, model);
+        c = public_rates(&c, &a.provider, model, &profile).ok_or(WRONG_MODEL)?;
     }
     if c.max_output_tokens != output_limit.0 || !(1..=output_limit.0).contains(&output_limit.1) {
         return Err(
@@ -345,9 +420,7 @@ pub async fn models(a: &Account, dir: &Path) -> Result<Vec<ModelInfo>, String> {
             .as_str()
             .unwrap_or("")
             .trim_start_matches("models/");
-            if id != cfg.model {
-                continue;
-            }
+
             if id.is_empty() {
                 continue;
             }
@@ -369,7 +442,7 @@ pub async fn models(a: &Account, dir: &Path) -> Result<Vec<ModelInfo>, String> {
                 description: "Official API · prices and budget configured in Accounts".into(),
                 efforts: vec![],
                 default_effort: String::new(),
-                is_default: true,
+                is_default: id == cfg.model,
             });
         }
         let next = if *p == Provider::Googleapi {
@@ -394,7 +467,7 @@ pub async fn models(a: &Account, dir: &Path) -> Result<Vec<ModelInfo>, String> {
             break;
         }
     }
-    if rows.is_empty() {
+    if !rows.iter().any(|m| m.is_default) {
         return Err("No API models available for this key".into());
     }
     Ok(rows)
@@ -449,16 +522,18 @@ impl<'a> Client<'a> {
             && history.len() > 1
             && !tools.is_empty();
         let bound = (bytes.len() as u64 + 8192) * if caching { 5 } else { 4 } / 4;
-        let (request, c, reserved) = reserve(
+        let configured = c.model == self.model;
+        let (request, c, reserved) = reserve_for(
             self.data,
             &self.account.id,
             self.model,
             bound,
             (c.max_output_tokens, max),
             self.automatic,
+            Some(self.account),
         )?;
         let activity = |value: i64, status: &str| {
-            Activity{kind:"api-cost".into(),text:json!({"requestId":request,"model":self.model,"estimatedUsd":value as f64/1e6,"status":status,"source":"user-confirmed model rates"}).to_string()}
+            Activity{kind:"api-cost".into(),text:json!({"requestId":request,"model":self.model,"estimatedUsd":value as f64/1e6,"status":status,"source":if configured {"user-confirmed model rates"}else{"Models.dev · Auto"}}).to_string()}
         };
         emit(activity(reserved, "reserved"));
         let url = format!("{}{}", base(&self.account.provider), path);
@@ -732,6 +807,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn public_rate_switch_is_bounded_by_account_and_output_limit() {
+        let c = Config {
+            model: "sol".into(),
+            auto_enabled: true,
+            rates_confirmed: true,
+            budget_usd: 2.,
+            input_per_million: 2.,
+            output_per_million: 10.,
+            max_output_tokens: 4096,
+        };
+        let mut p = crate::intelligence::feeds::Profile {
+            tools: Some(true),
+            input: Some(2.),
+            output: Some(9.),
+            output_limit: Some(4096),
+            ..Default::default()
+        };
+        let rates = |p: &crate::intelligence::feeds::Profile| {
+            public_rates(&c, &Provider::Openaiapi, "astra", p)
+        };
+        assert_eq!(rates(&p).unwrap().model, "astra");
+        assert!(public_rates(&c, &Provider::Anthropicapi, "astra", &p).is_none());
+        p.output_limit = Some(1024);
+        assert!(rates(&p).is_none());
+        p.output_limit = Some(4096);
+        p.input = Some(2.01);
+        assert!(rates(&p).is_none());
+        p.input = Some(1.);
+        p.tiered = true;
+        assert!(rates(&p).is_none());
+        p.tiered = false;
+        p.output = None;
+        assert!(rates(&p).is_none());
+    }
+    #[test]
     fn cache_reads_are_cheaper_and_writes_cost_more_than_uncached_input() {
         let c = Config {
             input_per_million: 2.0,
@@ -776,6 +886,51 @@ mod tests {
         assert!(reserve(&f.root, "a", "test", 10, (4096, 64), true).is_err());
     }
 
+    #[test]
+    fn switching_requires_current_opt_in_on_every_reservation() {
+        let f = crate::test_support::Fixture::new();
+        bench_configure(&f.root, "a", "sol", 2., 10., 1.).unwrap();
+        let mut c = config(&f.root, "a").unwrap();
+        c.auto_enabled = true;
+        db(&f.root)
+            .unwrap()
+            .execute(
+                "UPDATE config SET value=? WHERE account='a'",
+                [serde_json::to_string(&c).unwrap()],
+            )
+            .unwrap();
+        let a = Account {
+            id: "a".into(),
+            name: "test".into(),
+            provider: Provider::Openaiapi,
+        };
+        let data = json!({"updated":now(),"benchmark_at":0,"models":{"openai/astra":{"input":1.5,"output":9.0,"tools":true,"outputLimit":32768,"deprecated":false,"tiered":false}},"benchmarks":{}});
+        std::fs::write(f.root.join("intelligence-feeds-v1.json"), data.to_string()).unwrap();
+        let attempt = |auto| {
+            reserve_for(
+                &f.root,
+                "a",
+                "astra",
+                100,
+                (c.max_output_tokens, 64),
+                auto,
+                Some(&a),
+            )
+        };
+        assert!(attempt(true).is_err());
+        let mut settings = crate::settings::AppSettings {
+            intelligence_online: true,
+            intelligence_api_pricing: true,
+            ..Default::default()
+        };
+        settings.save(&f.root).unwrap();
+        assert!(attempt(false).is_err());
+        assert_eq!(attempt(true).unwrap().1.output_per_million, 9.);
+        assert_eq!(config(&f.root, "a").unwrap().model, "sol");
+        settings.intelligence_online = false;
+        settings.save(&f.root).unwrap();
+        assert!(attempt(true).is_err());
+    }
     #[test]
     fn reservations_are_durable_and_pricing_bound() {
         let f = crate::test_support::Fixture::new();

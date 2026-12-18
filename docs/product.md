@@ -16,6 +16,14 @@ A quick tour can follow: New task, projects, the composer, the agent and access 
 
 The service stores whether you finished or skipped each part. **Settings › General** opens the setup or the tour again. An existing installation that updates gets a small invitation instead of the full screen.
 
+## Lumen Intelligence
+
+For a fresh Auto request, the standard router selects an account and a baseline model. Intelligence compares other models in that account before personal preferences and quota balancing. Explicit choices, short continuations, emergency pins and Direct keep their existing behavior. Orchestra still uses its own worker assignments.
+
+- **Evidence.** A rolling window of 30 days separates Git, review, refactoring, editing, research, questions and other work. Project checks contribute to success estimates for comparable difficulty and reasoning effort. A returned answer alone counts as a completion. Median writer time and reported API costs per completed task can break ties after eight completions. History records changes to proposals, even if you later choose another model.
+- **Adoption.** Balanced requires at least eight checked outcomes per model and separated Wilson intervals for a local quality improvement, or a gain of five points on the relevant external index. Conservative uses twelve outcomes or eight index points with a passing synthetic check. Experimental uses five outcomes or three points and can use a synthetic win within a tier. A clear local regression vetoes an external improvement. Sparse evidence leaves the standard version preference in place.
+- **Control.** Save quota avoids promotions across subscription tiers. A candidate below the retained difficulty still requires confirmation. You can exclude a promotion in General settings. [Sources, budgets and limits](providers.md#lumen-intelligence) explain what gets downloaded, tested and charged.
+
 ## Modes
 
 - **Direct.** You pick a provider and model. Lumen never overrides that choice, even when the request mentions architecture or security.

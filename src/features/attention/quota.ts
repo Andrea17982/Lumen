@@ -89,7 +89,7 @@ export function autoChoiceOf(request: Interaction): AutoChoice | null {
   if (!v || !isProvider(v.provider)) return null;
   const { account, accountId, model, modelName, effort, personalized, weaker, problem } = v;
   if (typeof account !== 'string' || typeof accountId !== 'string' || typeof model !== 'string' || typeof modelName !== 'string' || typeof effort !== 'string' || typeof personalized !== 'boolean' || typeof weaker !== 'boolean') return null;
-  return { provider: v.provider, account, accountId, model, modelName, effort, personalized, weaker, ...(typeof problem === 'string' && problem ? { problem } : {}) };
+  return { provider: v.provider, account, accountId, model, modelName, effort, personalized, weaker, ...(typeof v.intelligence === 'string' ? { intelligence: v.intelligence } : {}), ...(typeof problem === 'string' && problem ? { problem } : {}) };
 }
 
 /** "Model · effort" for Auto's choice, in the user's language when the effort is the default. */

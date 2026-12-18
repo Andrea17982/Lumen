@@ -263,6 +263,7 @@ export interface AutoChoice {
   effort: string;
   /** Auto adapted the choice to the user's earlier choices. */
   personalized: boolean;
+  intelligence?: string;
   /** No available model meets the task's difficulty. */
   weaker: boolean;
   /** Why the previous answer could not be used, in the daemon's words. */
