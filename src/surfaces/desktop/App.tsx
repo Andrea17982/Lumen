@@ -79,6 +79,8 @@ function Shell({ preferences }: { preferences: Preferences }) {
   const workspaces = useSyncState((st) => st.workspaces);
   const [selected, setSelected] = useState<string | null>(() => remembered('lumen.session'));
   const [outsideList, setOutsideList] = useState<Session | null>(null);
+  // A remembered conversation the daemon no longer has: asked about once, not on every update.
+  const [missing, setMissing] = useState<string | null>(null);
   const [projectId, setProjectId] = useState<string | null>(() => remembered('lumen.project'));
   const [hidden, setHidden] = useState(() => remembered('lumen.sidebar') === 'hidden');
   const [details, setDetails] = useState<'project' | 'routines' | null>(null);
@@ -94,14 +96,18 @@ function Shell({ preferences }: { preferences: Preferences }) {
   const showWelcome = welcome ?? (onboarding?.setup === 'pending' && !onboarding.existing);
   const tourSection = tour !== null && tourTargets[tour] === 'maintenance' ? 'maintenance' : undefined;
   useEffect(() => {
-    if (!selected || !synced || sessions.some((s) => s.id === selected)) return;
+    if (!selected || !synced || selected === missing || sessions.some((s) => s.id === selected)) return;
     let live = true;
     sync.call<Session>('get_session', { id: selected }).then(
       (session) => { if (live) setOutsideList(session); },
-      () => { if (live) setOutsideList(null); },
+      () => {
+        if (!live) return;
+        setOutsideList(null);
+        setMissing(selected);
+      },
     );
     return () => { live = false; };
-  }, [sync, selected, synced, sessions]);
+  }, [sync, selected, synced, sessions, missing]);
   const candidate = sessions.find((x) => x.id === selected) ?? (outsideList?.id === selected ? outsideList : null);
   // A conversation moved to another project stays open: the open project follows its owner,
   // derived during the same render so the conversation is never unmounted for a frame.
