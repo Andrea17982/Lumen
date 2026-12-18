@@ -27,6 +27,7 @@ fn json_reply(value: Value) -> Reply {
 }
 pub(super) async fn serve(listener: TcpListener, tls: TlsAcceptor, state: Arc<State>) {
     let mut tasks = JoinSet::new();
+    let slots = Slots::default();
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     loop {
         tokio::select! {
@@ -50,9 +51,11 @@ pub(super) async fn serve(listener: TcpListener, tls: TlsAcceptor, state: Arc<St
                 };
                 let std::net::IpAddr::V4(ip)=peer.ip() else{continue};
                 if !local(ip){continue}
+                let Some(slot)=slots.take(ip) else{continue};
                 let state=state.clone();
                 let tls=tls.clone();
                 tasks.spawn(async move{
+                    let _slot=slot;
                     let Ok(Ok(stream))=timeout(Duration::from_secs(4),tls.accept(stream)).await else{return};
                     let handler=service_fn(move |request|{
                         let state=state.clone();
@@ -177,7 +180,7 @@ async fn handle(
             .and_then(|v| v.to_str().ok())
             .filter(|s| s.len() == 32 && s.bytes().all(|c| c.is_ascii_hexdigit()))
             .ok_or(S::BAD_REQUEST)?;
-        if device.writes.len() >= 4096 || !device.writes.insert(nonce.to_owned()) {
+        if !device.fresh_write(nonce, Instant::now()) {
             return Err(S::CONFLICT);
         }
     }
