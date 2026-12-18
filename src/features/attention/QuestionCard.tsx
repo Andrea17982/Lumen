@@ -32,7 +32,7 @@ export function QuestionCard({ request, state, onAnswer, onOpenSignIn }: { reque
   // Lumen's own quota question: worded here from its facts, answered only with its options.
   const quota = request.kind === 'quota-fallback' ? request.quota : undefined;
   // Lumen's own consent before it runs the project's checks: worded here, commands shown as sent.
-  const checks = request.kind === 'project-checks' ? (request.checks ?? []) : undefined;
+  const checks = request.kind === 'project-checks' ? (Array.isArray(request.checks) ? request.checks.filter((c) => typeof c === 'string') : []) : undefined;
   const answers = collect(request, chosen, typed);
   const enabled = state === 'open' && !sent && !working;
   const server = connector ? request.questions.find((q) => q.id === request.actionId)?.header : undefined;

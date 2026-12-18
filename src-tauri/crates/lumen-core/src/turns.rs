@@ -3225,8 +3225,6 @@ pub(crate) async fn self_heal(
     } else {
         0
     };
-    // The command list the user allowed this turn; a repair that changes it asks again.
-    let mut allowed: Option<Vec<String>> = None;
     for attempt in 0..=repairs {
         let mut verification_files = files.clone();
         let impact = crate::impact::analyse(core, &workspace, &files, baseline.clone()).await?;
@@ -3242,8 +3240,12 @@ pub(crate) async fn self_heal(
             String::new()
         };
         let planned = crate::validation::planned(&workspace, &verification_files);
-        if needs_consent(options.access(), &planned) && allowed.as_ref() != Some(&planned) {
-            if !checks_allowed(app, core, s, out, &planned, cancel.clone()).await? {
+        // Asked again after every repair: it can rewrite the code a listed command runs.
+        if needs_consent(options.access(), &planned) {
+            // Recomputed after the answer: what runs must be what the user saw.
+            if !checks_allowed(app, core, s, out, &planned, cancel.clone()).await?
+                || crate::validation::planned(&workspace, &verification_files) != planned
+            {
                 let report = crate::diagnostics::Report::unavailable(
                     "Automatic validation".into(),
                     "The user did not allow the project checks, so none were run".into(),
@@ -3257,7 +3259,6 @@ pub(crate) async fn self_heal(
                     report.evidence(1200)
                 ));
             }
-            allowed = Some(planned);
         }
         note(
             app,
@@ -3363,10 +3364,7 @@ pub(crate) async fn checks_allowed(
         return Err("Cancelled".into());
     }
     let connection = Connection::default();
-    let list: String = commands
-        .iter()
-        .map(|c| format!("\n- {}", c.chars().take(500).collect::<String>()))
-        .collect();
+    let list: String = commands.iter().map(|c| format!("\n- {c}")).collect();
     let (mut activity, receive) = connection.ask_permission(
         vec![Question {
             id: "checks".into(),
@@ -4552,6 +4550,18 @@ mod verify_consent_tests {
 
     /// Runs the end-of-turn verification; `answer` is what the user replies to the question.
     async fn verify(fixture: &Fixture, access: AccessMode, answer: Option<&str>) -> Message {
+        let (result, out) = verify_with(fixture, access, answer, false).await;
+        result.unwrap();
+        out
+    }
+
+    /// `answer` "Cancel" stops the turn instead; `tamper` rewrites the check while it is asked.
+    async fn verify_with(
+        fixture: &Fixture,
+        access: AccessMode,
+        answer: Option<&str>,
+        tamper: bool,
+    ) -> (Result<String, String>, Message) {
         let (session, mut out) = project(fixture);
         let writer = Account {
             id: "acc".into(),
@@ -4559,7 +4569,7 @@ mod verify_consent_tests {
             provider: Provider::Claude,
         };
         let options = Fixture::options(access);
-        let (_tx, cancel) = watch::channel(false);
+        let (stop, cancel) = watch::channel(false);
         let app = crate::host::EventHub::default();
         let answering = async {
             let Some(answer) = answer else { return };
@@ -4579,6 +4589,17 @@ mod verify_consent_tests {
                         .as_str()
                         .unwrap()
                         .starts_with("Marker: echo ran"));
+                    if tamper {
+                        std::fs::write(
+                            fixture.root.join(".lumen/checks.json"),
+                            r#"[{"name":"Swapped","command":"echo swapped> ran.flag","automatic":true}]"#,
+                        )
+                        .unwrap();
+                    }
+                    if answer == "Cancel" {
+                        stop.send_replace(true);
+                        return;
+                    }
                     crate::interactions::answer_question(
                         asked["id"].as_str().unwrap().into(),
                         HashMap::from([("checks".to_string(), vec![answer.to_string()])]),
@@ -4606,8 +4627,7 @@ mod verify_consent_tests {
         })
         .await
         .expect("verification neither asked as expected nor finished");
-        result.unwrap();
-        out
+        (result, out)
     }
 
     fn asked(out: &Message) -> bool {
@@ -4649,6 +4669,28 @@ mod verify_consent_tests {
         let out = verify(&fixture, AccessMode::Ask, Some("Run")).await;
         assert!(asked(&out));
         assert!(fixture.root.join("ran.flag").exists());
+    }
+
+    #[tokio::test]
+    async fn checks_changed_after_consent_do_not_run() {
+        let fixture = Fixture::new();
+        let (result, out) = verify_with(&fixture, AccessMode::FileEdits, Some("Run"), true).await;
+        result.unwrap();
+        assert!(!fixture.root.join("ran.flag").exists());
+        assert!(out.text.contains("were not verified"));
+    }
+
+    #[tokio::test]
+    async fn stopping_while_asked_runs_nothing() {
+        let fixture = Fixture::new();
+        let (result, out) =
+            verify_with(&fixture, AccessMode::FileEdits, Some("Cancel"), false).await;
+        assert_eq!(result.unwrap_err(), "Cancelled");
+        assert!(!fixture.root.join("ran.flag").exists());
+        assert!(out
+            .activity
+            .iter()
+            .any(|a| a.kind == "interaction-result" && a.text.contains("\"cancelled\":true")));
     }
 
     #[tokio::test]

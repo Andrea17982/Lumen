@@ -2500,6 +2500,11 @@ async fn judge(
     let last = st.steps.len() - 1;
     st.steps[last].status = "done".into();
     st.steps[last].detail = compete_verdict(&cands, winner);
+    if !checked {
+        st.steps[last]
+            .detail
+            .push_str("; the project checks were not run because the user did not allow them");
+    }
     publish(app, core, s, out, st);
     Ok(())
 }

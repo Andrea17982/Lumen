@@ -190,6 +190,7 @@ pub fn checks(root: &Path, files: &[String]) -> Vec<CheckEntry> {
 
 /// Every process `run` would start for these files, one line each, for the user's consent
 /// outside Autopilot: the agent may have written the checks or the code they execute.
+/// Each entry is one line: a newline in an agent-written name or command cannot forge another.
 pub fn planned(root: &Path, files: &[String]) -> Vec<String> {
     let mut commands = crate::diagnostics::planned(root, files);
     commands.extend(
@@ -198,7 +199,18 @@ pub fn planned(root: &Path, files: &[String]) -> Vec<String> {
             .take(8)
             .map(|c| format!("{}: {} (in {})", c.label, c.command, c.cwd)),
     );
-    commands
+    commands.iter().map(|c| one_line(c)).collect()
+}
+
+/// Control characters escaped, and at most 300 characters with the rest counted.
+fn one_line(text: &str) -> String {
+    let escaped: String = text.chars().flat_map(char::escape_debug).collect();
+    let total = escaped.chars().count();
+    if total <= 300 {
+        return escaped;
+    }
+    let shown: String = escaped.chars().take(300).collect();
+    format!("{shown}… ({} more characters)", total - 300)
 }
 
 pub async fn run(
@@ -376,6 +388,14 @@ mod tests {
                 "Regression: run-regression (in .)".to_string()
             ]
         );
+    }
+
+    #[test]
+    fn planned_entries_cannot_forge_lines_or_hide_their_end() {
+        assert_eq!(one_line("Lint: a\nTests: b"), "Lint: a\\nTests: b");
+        let long = one_line(&"x".repeat(310));
+        assert!(long.ends_with("… (10 more characters)"));
+        assert!(!long.contains('\n'));
     }
 
     #[tokio::test]
