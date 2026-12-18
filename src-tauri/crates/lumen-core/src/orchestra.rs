@@ -520,6 +520,20 @@ pub async fn check_candidate(
     Ok((count("passed"), count("failed"), failure))
 }
 
+/// A finished worker whose edits cannot be read has failed, without a retry (its work was
+/// observed): the scheduler must not start dependents that would miss those edits.
+fn with_edits(
+    patch: Option<&Result<String, String>>,
+    otherwise: impl FnOnce() -> scheduling::Outcome,
+) -> scheduling::Outcome {
+    match patch {
+        Some(Err(e)) => {
+            scheduling::Outcome::Stopped(format!("Lumen could not read this subtask's edits: {e}"))
+        }
+        _ => otherwise(),
+    }
+}
+
 /// Candidate index from a reviewer reply ending in `WINNER: A` or `WINNER: B`.
 pub fn parse_choice(reply: &str) -> Option<usize> {
     let up = reply.to_uppercase();
@@ -1903,7 +1917,16 @@ pub async fn execute(
         let Some(Ok((id, acc, result, replay_safe, partial))) = joined else {
             continue;
         };
-        sched.finish(&id, outcome_of(core, &acc, &result, replay_safe), now());
+        // The edits are read before the scheduler hears the outcome: edits that cannot be read
+        // are a failure, so no dependent starts without them.
+        let patch = match (&result, lanes.get(&id)) {
+            (Ok(_), Some(l)) => Some(gitops::lane_patch(&l.path, &l.start).await),
+            _ => None,
+        };
+        let outcome = with_edits(patch.as_ref(), || {
+            outcome_of(core, &acc, &result, replay_safe)
+        });
+        sched.finish(&id, outcome, now());
         let Some(t) = st.subtasks.iter_mut().find(|t| t.id == id) else {
             continue;
         };
@@ -1916,25 +1939,18 @@ pub async fn execute(
                     Some(n) => format!("{n}\n\n{text}"),
                     None => text,
                 };
-                if let Some(l) = lanes.get(&id) {
-                    match gitops::lane_patch(&l.path, &l.start).await {
-                        Ok(p) => {
-                            if !p.trim().is_empty() {
-                                t.patch = p.clone();
-                                patches.insert(id.clone(), p);
-                            }
-                        }
-                        // Edits that cannot be read must not count as done: the subtask
-                        // fails and its lane is kept below, instead of being cleaned up.
-                        Err(e) => {
-                            t.status = "failed".into();
-                            t.output = format!(
-                                "{}\n\nLumen could not read this subtask's edits: {e}",
-                                t.output
-                            );
-                        }
+                if let Some(Ok(p)) = patch {
+                    if !p.trim().is_empty() {
+                        t.patch = p.clone();
+                        patches.insert(id.clone(), p);
                     }
                 }
+            }
+            // Edits that cannot be read must not count as done: the subtask fails, keeping
+            // its reply, and its lane is kept below instead of being cleaned up.
+            (Some(scheduling::State::Failed), Ok(text)) if matches!(patch, Some(Err(_))) => {
+                t.status = "failed".into();
+                t.output = format!("{text}\n\n{}", sched.error(&id).unwrap_or_default());
             }
             (Some(scheduling::State::Pending), Err(e)) => {
                 t.status = "pending".into();
@@ -3014,6 +3030,27 @@ mod tests {
             detail: "Round 2: revising".into(),
         });
         assert!(team_summary(&st).contains("Audit by GPT: not approved (Round 2: revising)"));
+    }
+
+    #[test]
+    fn unreadable_edits_stop_the_subtask_instead_of_finishing_it() {
+        let stopped = with_edits(Some(&Err("bad object".into())), || {
+            scheduling::Outcome::Done
+        });
+        assert_eq!(
+            stopped,
+            scheduling::Outcome::Stopped(
+                "Lumen could not read this subtask's edits: bad object".into()
+            )
+        );
+        assert_eq!(
+            with_edits(Some(&Ok(String::new())), || scheduling::Outcome::Done),
+            scheduling::Outcome::Done
+        );
+        assert_eq!(
+            with_edits(None, || scheduling::Outcome::Cancelled),
+            scheduling::Outcome::Cancelled
+        );
     }
 
     #[test]
