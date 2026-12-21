@@ -52,7 +52,9 @@ jobs:
       - run: node scripts/prepare-moli.mjs
       - run: node scripts/prepare-rtk.mjs
       - run: cargo build --manifest-path src-tauri/Cargo.toml -p lumen-daemon --locked
-      - run: npx playwright test
+      # Keep the transcript timing budget independent of concurrent browser and CLI fixtures.
+      - run: npx playwright test tests/ui/performance.spec.ts
+      - run: npx playwright test --grep-invert "performance\.spec\.ts"
       # A failing UI test leaves its page snapshot and screenshot for diagnosis.
       - if: failure()
         uses: actions/upload-artifact@v4

@@ -429,6 +429,33 @@ pub(crate) async fn submit(
                 }
             }
         }
+        let mut promotion = None;
+        if requested.is_none()
+            && !resumed
+            && reused.is_none()
+            && !options.route_chosen
+            && options.audit_of.is_none()
+            && plan.account_id == a.id
+        {
+            let mut catalog = models;
+            crate::extend_api(&core, &a, &mut catalog);
+            if a.provider.is_api() {
+                crate::intelligence::discover(&core, &a, &catalog);
+            }
+            if let Some((model, decision)) = crate::intelligence::choose(
+                &core,
+                &a,
+                &selected,
+                &catalog,
+                router::task_kind(&text),
+                target,
+                &plan.effort,
+                &options.auto_policy,
+            ) {
+                selected = model;
+                promotion = Some(decision);
+            }
+        }
         // The user's own choices for this kind of request come before quota balancing: the
         // preferred account is already known to be available.
         let before = candidates
@@ -467,6 +494,12 @@ pub(crate) async fn submit(
                 .await
             }
         };
+        if let Some(d) = promotion.filter(|_| routed.is_none() && plan.provider == a.provider) {
+            if d.model == format!("{}/{}", plan.provider.id(), selected.resolved_model()) {
+                plan.reason = format!("Lumen Intelligence · {}", d.reason);
+                crate::intelligence::proposed(&core, d);
+            }
+        }
         if resumed && plan.account_id == a.id {
             plan.reason
                 .push_str(" · same assistant as the previous reply");
@@ -1079,6 +1112,20 @@ async fn personalize(
     let kind = router::task_kind(text);
     let model = match crate::personal::preference(&history, kind, task.tier, task.effort, now())? {
         crate::personal::Preference::Exact(pick) => {
+            // Accepting Auto's proposal is not a permanent pin. Preserve actual
+            // overrides while allowing later evidence to supersede a default.
+            if core.settings.lock().is_ok_and(|s| s.intelligence)
+                && !history.iter().any(|c| {
+                    c.kind == kind
+                        && c.tier == task.tier
+                        && c.effort == task.effort
+                        && c.chosen.same_choice(&pick)
+                        && c.chosen.account_id == pick.account_id
+                        && (c.chosen.manual || c.recommended != c.chosen)
+                })
+            {
+                return None;
+            }
             let a = crate::personal::account_for(&pick, candidates)?;
             let models = models_in(core, a, false, None, workspace).await.ok()?;
             let model = models.iter().find(|m| m.id == pick.model)?.clone();
@@ -1172,6 +1219,7 @@ fn pick_of(a: &Account, model: &ModelInfo, effort: &str) -> crate::personal::Pic
         effort: effort.into(),
         tier: router::model_tier(model),
         grade: router::effort_grade(effort),
+        manual: false,
     }
 }
 
@@ -1202,7 +1250,8 @@ async fn chosen_route(
     next.model = Some(model.id.clone());
     next.effort = resolve_effort(model, &route.effort);
     next.reason = "Model and reasoning chosen by the user".into();
-    let pick = pick_of(&a, model, &next.effort);
+    let mut pick = pick_of(&a, model, &next.effort);
+    pick.manual = true;
     Ok((next, Some(pick)))
 }
 
@@ -1231,6 +1280,7 @@ async fn confirm_choice(
         "modelName": model_name,
         "effort": plan.effort,
         "personalized": plan.reason.contains(PERSONALIZED),
+        "intelligence": plan.reason.strip_prefix("Lumen Intelligence · ").and_then(|s|s.split(" · ").next()),
         "weaker": choice.weaker,
     });
     let mut problem: Option<String> = None;
@@ -1639,7 +1689,7 @@ async fn stage_observed(
     if !out.activity.iter().any(|a| a.kind == "workspace-root") {
         note(app, &s.id, out, "workspace-root", s.workspace.clone());
     }
-    let models = match models_in(core, a, false, Some(cancel.clone()), &s.workspace).await {
+    let mut models = match models_in(core, a, false, Some(cancel.clone()), &s.workspace).await {
         Ok(models) => models,
         Err(e) => {
             trace.finish(&Err(e.clone()));
@@ -1647,6 +1697,9 @@ async fn stage_observed(
             return Err(e);
         }
     };
+    if a.provider.is_api() && model.is_some_and(|id| !models.iter().any(|m| m.id == id)) {
+        crate::extend_api(core, a, &mut models);
+    }
     let selected = if let Some(id) = model {
         models.iter().find(|m| m.id == id)
     } else {
@@ -2870,6 +2923,7 @@ async fn run_plan(
             note(app, &s.id, out, "read-only-edit", String::new());
         }
     }
+    let mut observation = None;
     let mut confirmed = None;
     let writer = account(core, &plan.account_id)?;
     if options.mode == "auto" {
@@ -2881,7 +2935,9 @@ async fn run_plan(
         let target = crate::classify::previous(&history)
             .map(|v| v.task.tier)
             .unwrap_or(0);
-        let models = models_in(core, &writer, false, Some(cancel.clone()), &s.workspace).await?;
+        let mut models =
+            models_in(core, &writer, false, Some(cancel.clone()), &s.workspace).await?;
+        crate::extend_api(core, &writer, &mut models);
         let weaker = !explicit
             && plan
                 .model
@@ -2958,6 +3014,11 @@ async fn run_plan(
                 return Err("Cancelled".into());
             }
         }
+        let actual = confirmed.as_ref().unwrap_or(plan);
+        if actual.account_id == writer.id && !explicit {
+            observation =
+                crate::intelligence::Observation::begin(core, actual, &models, request, target);
+        }
     }
     let plan = confirmed.as_ref().unwrap_or(plan);
     let writer = account(core, &plan.account_id)?;
@@ -3024,6 +3085,7 @@ async fn run_plan(
             "Continuing the native session with the new request and current permissions.".into(),
         );
     }
+    let started = std::time::Instant::now();
     let mut draft = writer_turn(
         app,
         core,
@@ -3059,7 +3121,26 @@ async fn run_plan(
     if out.activity.iter().any(|a| a.kind == AUTOPILOT_STOPPED) {
         return Ok(());
     }
-    let mut verification = verify_draft(out).await?;
+    let elapsed = started.elapsed().as_millis() as u64;
+    let before_checks = out.activity.len();
+    let checked = verify_draft(out).await;
+    if let Some(o) = observation {
+        match &checked {
+            Ok(_) => {
+                let passed = out.activity.iter().skip(before_checks).any(|a| {
+                    a.kind == "validation"
+                        && serde_json::from_str::<serde_json::Value>(&a.text)
+                            .is_ok_and(|v| v["status"] == "passed")
+                });
+                o.finish(core, out, passed.then_some(true), elapsed)
+            }
+            Err(e) if e.starts_with("Validation still fails") => {
+                o.finish(core, out, Some(false), elapsed)
+            }
+            _ => {}
+        }
+    }
+    let mut verification = checked?;
     if plan.strategy == "review" {
         draft = out.text.clone();
         let reviewer = plan

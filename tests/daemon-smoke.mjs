@@ -413,6 +413,16 @@ console.log(spawnSync(process.execPath,['ipc-probe.mjs','nested'],{encoding:'utf
       process.exitCode = broken ? 3 : 0;
     `);
     const settings = await client.call('get_settings');
+    assert.equal(settings.intelligence, true);
+    assert.equal(settings.intelligenceOnline, false);
+    assert.equal(settings.intelligenceBenchmarks, 0);
+    assert.equal(settings.intelligenceApiPricing, false);
+    const intelligence = await client.call('intelligence_status');
+    assert.ok(intelligence.models.length > 0);
+    assert.equal(intelligence.feed.models, 0);
+    await assert.rejects(client.call('intelligence_refresh'), /disabled/);
+    await client.call('intelligence_reset');
+    assert.deepEqual((await client.call('intelligence_status')).history, []);
     await client.call('save_settings', { value: { ...settings, verifyChanges: true } });
     const verificationChat = await client.call('create_session', { workspace: verification });
     await client.call('send_message', {

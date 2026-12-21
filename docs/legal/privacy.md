@@ -1,6 +1,6 @@
 # Lumen — Privacy Notice
 
-Last updated: 16 December 2026 · [Italiano](privacy.it.md)
+Last updated: 18 December 2026 · [Italiano](privacy.it.md)
 
 Lumen is a local desktop application. It has no Lumen cloud, no analytics, no telemetry and no user tracking. This notice explains what stays on your device and the limited network requests Lumen itself makes.
 
@@ -17,6 +17,8 @@ Lumen stores data only in its local data directory (and in the folders you add a
 - for Pro: the licence record (`license.json`, no key) and the licence key in the OS keychain; optional encrypted/plain Moli profiles and screenshots under `.lumen/`;
 - diagnostic files such as `service.log`, `logins.log` and update markers in the data folder.
 
+Lumen Intelligence keeps a local registry of model IDs, request categories, difficulty, reasoning effort, durations, outcome indicators, estimated costs when available, synthetic scores and routing decisions. These records exclude prompt text, replies and project files. Resetting Intelligence clears its registry. The separate metadata cache and daily benchmark counters remain in the data folder.
+
 These files stay on your device and are not uploaded by Lumen. They may contain personal data you put into prompts, files, screenshots or CLI output. Keep your OS account and disk secure, redact before sharing, and delete conversations/accounts or the data folder when you no longer need them. Removing an account also removes its Lumen-managed keychain entries where supported.
 
 ## 3. Network requests Lumen itself makes
@@ -27,6 +29,9 @@ Lumen has no inference proxy and no Lumen-operated server. The application itsel
 2. **Update check.** Release builds check the project's GitHub Releases (`github.com/Andrea17982/Lumen`) at startup and every six hours for a newer signed version. GitHub receives the usual connection data (IP address, user agent, time). Nothing is downloaded until you ask to install; downloads and update manifests come from GitHub Releases. The legal basis is our legitimate interest in delivering secure updates (or consent where required).
 3. **Web browsing through Moli.** If an agent uses Moli's browser/search tools (DuckDuckGo, then Brave) or navigates a URL, Moli fetches those pages and searches directly from your device. Those sites receive normal request data and cookies/profiles in the app's isolated Moli profile. This is initiated by your task; do not browse pages you do not trust.
 4. **Your configured agents and API providers.** Claude Code, Codex, Antigravity, OpenCode, Cursor CLI, Factory Droid, Ollama and any API account you add connect to their own providers under their own accounts, terms and privacy notices, directly from your device. Lumen does not receive those requests. API requests go to fixed HTTPS endpoints without proxies or redirects.
+
+5. **Optional Intelligence updates.** If you enable online updates, Lumen downloads model specifications and prices from `models.dev`. If you also supply `ARTIFICIAL_ANALYSIS_API_KEY` in the daemon environment, Lumen sends that key to `artificialanalysis.ai` to retrieve benchmark scores. Both services receive ordinary connection data such as IP address and time. Lumen requests whole catalogs without sending account lists, local model selections, project data, prompts or usage history.
+6. **Optional synthetic tests.** Setting a positive daily test limit allows background requests using a fixed exercise through Claude Code, Codex or local Ollama. Tests can consume subscription quota independently of the online updates switch. Lumen supplies no conversation or project content with the exercise. Set the limit to zero to stop scheduling tests.
 
 A local loopback MCP/browser broker is used inside your computer (random capability in memory; not exposed on a network interface). Remote Control, when you enable it, starts a TLS listener only for a project you choose on a private LAN/VPN; the phone talks only to that daemon endpoint, with device pairing and session keys, and the audit log keeps actions without prompt text or keys.
 

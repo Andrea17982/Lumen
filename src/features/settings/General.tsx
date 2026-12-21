@@ -4,10 +4,11 @@ import { styles, type Appearance } from '../../design/appearance';
 import type { ThemePreference } from '../../design/theme';
 import { useT } from '../../i18n';
 import { useSyncClient } from '../../sync/react';
+import { Intelligence, type IntelligenceSettings } from './Intelligence';
 import s from './Settings.module.css';
 
 /** The daemon's settings as it stores them. The client changes only the fields it shows. */
-export type AppSettings = Record<string, unknown> & { codeMode: 'off' | 'auto' | 'on'; openAtLogin: boolean; closeToTray: boolean; confirmAuto?: boolean; leanReplies?: boolean; compactShell?: boolean };
+export type AppSettings = Record<string, unknown> & IntelligenceSettings & { codeMode: 'off' | 'auto' | 'on'; openAtLogin: boolean; closeToTray: boolean; confirmAuto?: boolean; leanReplies?: boolean; compactShell?: boolean };
 export type Language = 'system' | 'en' | 'it';
 
 /** Reads the daemon's settings and saves a change merged into the latest copy. */
@@ -103,6 +104,7 @@ export function General({ preferences }: { preferences: Preferences }) {
               </span>
             </Switch>
             <LearnedChoices />
+            <Intelligence value={value} save={save} />
           </div>
           <div className={s.option}>
             <Switch isSelected={value.openAtLogin} onChange={(openAtLogin) => void save({ openAtLogin })}>

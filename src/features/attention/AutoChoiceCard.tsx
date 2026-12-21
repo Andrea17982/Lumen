@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { Button } from '../../design/components';
 import { Icon } from '../../design/icons';
-import { useT } from '../../i18n';
+import { daemonText, useT } from '../../i18n';
 import type { Answers, AutoChoice, Interaction } from '../../protocol/types';
 import { autoChoiceLabel } from './quota';
 import { visibleText, type QuestionState } from './requests';
@@ -53,6 +53,7 @@ export function AutoChoiceCard({ request, choice, state, onAnswer, onChoose }: {
       <p className={s.reason}>
         {t.autoChoice.choice(autoChoiceLabel(t, choice), visibleText(choice.account))} {t.autoChoice.question}
       </p>
+      {choice.intelligence && <p className={s.meta}>{t.intelligence.name} · {daemonText(t, choice.intelligence)}</p>}
       {choice.personalized && <p className={s.meta}>{t.autoChoice.personalized}</p>}
       {choice.weaker && <p className={s.meta}>{t.quota.switchWeaker}</p>}
       {choice.problem && (

@@ -17,6 +17,8 @@ The local daemon owns storage, accounts, process and API execution, permissions,
 | Module | Responsibility |
 | --- | --- |
 | `turns.rs`, `router.rs`, `classify.rs` | Direct/Auto/review lifecycle, routing, classification |
+| `intelligence/mod.rs`, `intelligence/rank.rs` | Observed provider models, task outcomes, candidate comparisons, exclusions and recent decisions |
+| `intelligence/feeds.rs`, `intelligence/bench.rs` | Optional rate and benchmark downloads, synthetic tests and deterministic scoring |
 | `personal.rs` | The user's Auto choices by kind and difficulty of request, recency-weighted preferences, global across projects |
 | `native_claude.rs`, `approvals_codex.rs` | Native Claude stream; Codex app-server |
 | `opencode.rs`, `opencode_acp.rs`, `cursor.rs`, `droid.rs` | OpenCode catalogs and ACP; Cursor and Factory Droid headless runners |
@@ -64,6 +66,16 @@ The local daemon owns storage, accounts, process and API execution, permissions,
 Replay guard: a missing native session or a quota error may fall back once, and only before any observed work. Tools, thinking, input and unknown activity all block replay.
 
 Native continuations send only the new request plus the Lumen context that changed: project notes, and check evidence for the current chat and workspace. A switch to another account uses a full bounded handoff and never reuses another account's session ID.
+
+## Lumen Intelligence
+
+The daemon observes model IDs as connected account catalogs refresh. It records outcomes locally by provider and model, with request category, difficulty and reasoning effort. The registry in SQLite retains up to 2,000 samples and 80 recent decisions. Manual preferences remain in the separate personalization system. The client can inspect the registry, exclude promotions, clear the registry and request a feed update through authenticated IPC.
+
+The comparison runs within an eligible account. It checks effort and capability floors, then compares local outcomes from the last 30 days for the same task category, difficulty and reasoning effort. Verified outcomes use Wilson intervals to account for sample size. The adoption strategy sets the sample threshold and the required gain on external scores. Coding scores cover Git, edits, reviews and refactors. Questions and research use the general intelligence index. API price comparisons use the configured rates for the original model and check both input and output ceilings for alternatives.
+
+The background worker checks for due work once per minute. Online metadata updates and synthetic test calls have independent opt-ins. The [metadata sources](providers.md#optional-online-data) receive fixed HTTPS catalog requests with no redirects or proxies. The daemon bounds each response to 24 MiB, extracts selected fields, caches them in memory and replaces `intelligence-feeds-v1.json` atomically. Failed downloads leave the previous source data available until expiry. Automatic retries wait 30 minutes after failure. Model selection reads cached data without waiting for outbound requests.
+
+Synthetic tests share the inference concurrency limit. The daemon reserves the daily allowance in SQLite before starting an invocation. A fixed prompt and expected JSON results allow local scoring without executing the response. API billing uses a separate [reservation path](providers.md#official-apis-and-budget) that rechecks settings and alternative-model pricing before spending.
 
 ## Persistence
 
