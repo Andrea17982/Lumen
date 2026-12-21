@@ -20,22 +20,25 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Release jobs run on Avrea runners (GitHub Actions schedules them; labels in
-          # https://docs.avrea.com/runners/). macOS ships for Apple silicon only: no Intel or
-          # universal build.
+          # Tag and manual runs use Avrea runners (https://docs.avrea.com/runners/), billed from a
+          # monthly credit; pull requests use the free GitHub-hosted runners. macOS ships for Apple
+          # silicon only: no Intel or universal build.
           - os: avrea-windows-2025-8-vcpu
+            pr: windows-latest
             target: x86_64-pc-windows-msvc
             bundle: nsis
             artifact: lumen-Windows
           - os: avrea-macos-26-8-vcpu
+            pr: macos-latest
             target: aarch64-apple-darwin
             bundle: app,dmg
             artifact: lumen-macOS
           - os: avrea-ubuntu-24.04-8-vcpu-16gb
+            pr: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
             bundle: deb
             artifact: lumen-Linux
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ github.event_name == 'pull_request' && matrix.pr || matrix.os }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -159,13 +162,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: avrea-windows-2025-4-vcpu
+          - os: avrea-windows-2025-2-vcpu
+            pr: windows-latest
             artifact: lumen-Windows
           - os: avrea-macos-26-8-vcpu
+            pr: macos-latest
             artifact: lumen-macOS
-          - os: avrea-ubuntu-24.04-4-vcpu-8gb
+          - os: avrea-ubuntu-24.04-2-vcpu
+            pr: ubuntu-24.04
             artifact: lumen-Linux
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ github.event_name == 'pull_request' && matrix.pr || matrix.os }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
