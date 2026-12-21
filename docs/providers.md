@@ -61,7 +61,7 @@ Local comparison and learning across projects are enabled by default. A complete
 | [Models.dev](https://models.dev/) | OpenAI, Anthropic and Google catalog capabilities and base text rates in USD per million tokens | 12 hours | 48 hours |
 | [Artificial Analysis](https://artificialanalysis.ai/data-api) | Intelligence and coding indices when published for a matching creator and model slug | 24 hours | 7 days |
 
-Models.dev needs no key. For Artificial Analysis, supply your own `ARTIFICIAL_ANALYSIS_API_KEY` in the environment that starts the Lumen daemon and restart the daemon. Keep this secret out of project files and version control. The daemon sends the key only to Artificial Analysis. Scores come from Artificial Analysis under your account's terms. Without a key, only Models.dev is queried. Missing scores and prices stay unknown. Public API prices cannot tell you how much subscription quota an agent uses.
+Models.dev needs no key. For Artificial Analysis, supply your own `ARTIFICIAL_ANALYSIS_API_KEY` in the environment that starts the Lumen daemon and restart the daemon. Keep this secret out of project files and version control. The daemon sends the key only to Artificial Analysis. Lumen reads the paginated [public subset](https://artificialanalysis.ai/data-api/docs/reference) with any valid key tier. Scores come from Artificial Analysis under your account's terms. Without a key, only Models.dev is queried. Missing scores and prices stay unknown. Public API prices cannot tell you how much subscription quota an agent uses.
 
 ### Optional synthetic tests
 

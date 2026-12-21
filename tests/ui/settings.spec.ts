@@ -65,6 +65,24 @@ async function seriousViolations(page: Page) {
 type Settings = { codeMode: string; closeToTray: boolean; codeModeChosen: boolean; confirmAuto?: boolean; leanReplies?: boolean; compactShell?: boolean };
 const daemonSettings = async () => (await daemon.client.call('get_settings')) as Settings;
 
+test('Intelligence defaults to local evidence and respects the learning switch', async ({ page }) => {
+  await openSettings(page, 'General');
+  const area = settings(page);
+  await area.locator('summary').filter({ hasText: 'Lumen Intelligence' }).click();
+  const learning = area.getByRole('switch', { name: /Learn from task outcomes/ });
+  await expect(learning).toBeChecked();
+  await expect(area.getByRole('switch', { name: /Check prices/ })).not.toBeChecked();
+  await expect(area.getByRole('switch', { name: /Allow new API/ })).toHaveCount(0);
+  await learning.focus();
+  await page.keyboard.press('Space');
+  await expect.poll(daemonSettings).toMatchObject({ intelligenceLearning: false, intelligenceBenchmarks: 0 });
+  await expect(area.getByText('Observed models', { exact: false })).toBeVisible();
+  expect(await seriousViolations(page)).toEqual([]);
+  await learning.focus();
+  await page.keyboard.press('Space');
+  await expect.poll(daemonSettings).toMatchObject({ intelligenceLearning: true });
+});
+
 test('General has few choices, each saved where it belongs', async ({ page }) => {
   await openSettings(page, 'General');
   // Code Mode is a plain switch over the daemon's setting.

@@ -13,7 +13,7 @@ use std::{
 
 const HOUR: i64 = 3_600_000;
 const MODELS: &str = "https://models.dev/api.json";
-const AA: &str = "https://artificialanalysis.ai/api/v2/language/models";
+const AA: &str = "https://artificialanalysis.ai/api/v2/language/models/free";
 const LIMIT: usize = 24 * 1024 * 1024;
 const CACHE: &str = "intelligence-feeds-v1.json";
 
@@ -203,7 +203,44 @@ fn benchmarks(value: &Value) -> HashMap<String, Profile> {
     result
 }
 
-async fn get(url: &'static str, key: Option<&str>) -> Option<Value> {
+// Publish only a complete set from one index version, never a partial refresh.
+#[derive(Default)]
+struct Pages {
+    scores: HashMap<String, Profile>,
+    version: Option<f64>,
+    total: Option<u64>,
+}
+impl Pages {
+    fn append(&mut self, page: u64, value: &Value) -> Option<bool> {
+        let meta = &value["pagination"];
+        let total = meta["total_pages"].as_u64()?;
+        let version = value["intelligence_index_version"].as_f64()?;
+        if total > 10
+            || page > total
+            || meta["page"].as_u64()? != page
+            || meta["has_more"].as_bool()? != (page < total)
+            || *self.total.get_or_insert(total) != total
+            || *self.version.get_or_insert(version) != version
+            || value["data"].as_array()?.is_empty()
+        {
+            return None;
+        }
+        self.scores.extend(benchmarks(value));
+        Some(page == total)
+    }
+}
+async fn indices(key: &str) -> Option<HashMap<String, Profile>> {
+    let mut pages = Pages::default();
+    for page in 1..=10 {
+        let response = get(AA, Some((key, page))).await?;
+        if pages.append(page, &response)? {
+            return Some(pages.scores);
+        }
+    }
+    None
+}
+
+async fn get(url: &'static str, key: Option<(&str, u64)>) -> Option<Value> {
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .https_only(true)
@@ -212,13 +249,13 @@ async fn get(url: &'static str, key: Option<&str>) -> Option<Value> {
         .build()
         .ok()?;
     let mut request = client.get(url);
-    if let Some(key) = key {
+    if let Some((key, page)) = key {
         if url != AA {
             return None;
         }
         let mut secret = reqwest::header::HeaderValue::from_str(key).ok()?;
         secret.set_sensitive(true);
-        request = request.header("x-api-key", secret);
+        request = request.query(&[("page", page)]).header("x-api-key", secret);
     }
     let mut response = request.send().await.ok()?;
     if !response.status().is_success()
@@ -305,10 +342,10 @@ async fn download(root: &Path, mut data: Data, prices: bool, scores: bool) -> Re
             .ok()
             .filter(|k| !k.trim().is_empty())
         {
-            let current = get(AA, Some(&key))
+            let current = tokio::time::timeout(Duration::from_secs(60), indices(&key))
                 .await
-                .as_ref()
-                .map(benchmarks)
+                .ok()
+                .flatten()
                 .unwrap_or_default();
             if current.is_empty() {
                 errors.push("Artificial Analysis unavailable")
@@ -346,6 +383,24 @@ mod tests {
                 &json!({"data":[{"slug":"gpt-6-2-sol","model_creator":{"name":"OpenAI"},"evaluations":{"artificial_analysis_intelligence_index":65,"artificial_analysis_coding_index":150}}]}),
             ),
         }
+    }
+
+    #[test]
+    fn free_index_requires_complete_consistent_pages() {
+        let mut pages = Pages::default();
+        let response = |page: u64, version: u64| {
+            json!({
+                "intelligence_index_version":version,
+                "pagination":{"page":page,"total_pages":2,"has_more":page==1},
+                "data":[{"slug":format!("sol-{page}"),"model_creator":{"name":"OpenAI"},
+                    "evaluations":{"artificial_analysis_coding_index":80}}]
+            })
+        };
+        assert_eq!(pages.append(1, &response(1, 5)), Some(false));
+        assert_eq!(pages.append(2, &response(1, 5)), None);
+        assert_eq!(pages.append(2, &response(2, 6)), None);
+        assert_eq!(pages.append(2, &response(2, 5)), Some(true));
+        assert_eq!(pages.scores.len(), 2);
     }
 
     #[test]
