@@ -1,0 +1,19 @@
+[package]
+name = "lumen-worktree"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.90"
+license = "MIT"
+publish = false
+
+[dependencies]
+lumen-models = { path = "../lumen-models" }
+tokio = { version = "1", features = ["process", "io-util", "time", "rt", "macros"] }
+dunce = "1"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+serde_json = "1"
+futures-util = "0.3"

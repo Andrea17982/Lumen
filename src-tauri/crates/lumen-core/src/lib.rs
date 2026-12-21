@@ -16,11 +16,11 @@ impl std::ops::Deref for CoreRef<'_> {
         self.0
     }
 }
-mod activity;
+use lumen_models::activity;
 mod adapter_contract;
 mod api;
 mod api_tools;
-mod api_wire;
+use lumen_providers as api_wire;
 mod approvals;
 mod approvals_codex;
 mod assets;
@@ -55,7 +55,7 @@ mod connectors;
 mod context;
 mod diagnostics;
 mod execution;
-mod gitops;
+use lumen_worktree as gitops;
 mod graph_mcp;
 mod impact;
 mod integrations;
@@ -70,8 +70,8 @@ mod mcp_projection;
 mod media;
 #[cfg(windows)]
 mod metadata_windows;
-mod migrations;
-mod models;
+use lumen_models as models;
+use lumen_storage::migrations;
 mod native_mcp;
 pub mod remote;
 pub async fn serve_native_account(
@@ -103,7 +103,7 @@ mod repomap;
 mod review;
 mod rlm;
 mod router;
-mod scheduling;
+use lumen_orchestra as scheduling;
 mod screens;
 mod settings;
 mod shared_http;
@@ -118,7 +118,7 @@ mod turns;
 mod usage;
 mod usage_history;
 mod validation;
-mod wire;
+use lumen_models::wire;
 mod workspace;
 mod workstate;
 use models::*;
@@ -133,6 +133,8 @@ mod export;
 mod markdown_export;
 mod onboarding;
 
+type ModelCatalog = (std::time::Instant, Arc<[ModelInfo]>);
+
 pub struct Core {
     stopping: std::sync::atomic::AtomicBool,
     store: Arc<store::Store>,
@@ -143,7 +145,8 @@ pub struct Core {
     inference: Arc<Semaphore>,
     workspace_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     command_locks: Mutex<HashMap<String, std::sync::Weak<tokio::sync::Mutex<()>>>>,
-    catalogs: Mutex<HashMap<String, (std::time::Instant, Vec<ModelInfo>)>>,
+    catalogs: Mutex<HashMap<String, ModelCatalog>>,
+    intelligence: Mutex<Option<lumen_intelligence::rank::Registry>>,
     usage_lock: Mutex<()>,
     limits: limits::Limits,
     settings: Mutex<settings::AppSettings>,
@@ -229,6 +232,7 @@ impl Core {
             workspace_locks: Mutex::new(HashMap::new()),
             command_locks: Mutex::new(HashMap::new()),
             catalogs: Mutex::new(HashMap::new()),
+            intelligence: Mutex::new(None),
             usage_lock: Mutex::new(()),
             orchestra_raises: Mutex::new(HashMap::new()),
             logins: Default::default(),
@@ -272,12 +276,13 @@ async fn models_for(
                 .eligible_model(&a.id, m.resolved_model(), crate::models::now())
     };
     if !refresh {
-        if let Some((at, models)) = core
+        let cached = core
             .catalogs
             .lock()
             .map_err(|_| "Catalog lock failed")?
             .get(&a.id)
-        {
+            .cloned();
+        if let Some((at, models)) = cached {
             if at.elapsed().as_secs() < 300 {
                 return Ok(models.iter().filter(|m| allowed(m)).cloned().collect());
             }
@@ -293,11 +298,12 @@ async fn models_for(
     } else {
         catalog::discover(a, &config_dir(core, a), cancel).await?
     };
+    let models: Arc<[ModelInfo]> = models.into();
     core.catalogs
         .lock()
         .map_err(|_| "Catalog lock failed")?
         .insert(a.id.clone(), (std::time::Instant::now(), models.clone()));
-    let models: Vec<_> = models.into_iter().filter(allowed).collect();
+    let models: Vec<_> = models.iter().filter(|m| allowed(m)).cloned().collect();
     intelligence::discover(core, a, &models);
     Ok(models)
 }
@@ -316,18 +322,21 @@ fn extend_api(core: &Core, a: &Account, models: &mut Vec<ModelInfo>) {
     if !models.iter().any(|m| m.id == cfg.model) {
         return;
     }
-    if let Ok(cache) = core.catalogs.lock() {
-        if let Some((_, all)) = cache.get(&a.id) {
-            models.extend(
-                all.iter()
-                    .filter(|m| {
-                        !m.is_default
-                            && core.limits.eligible_model(&a.id, &m.id, models::now())
-                            && api::alternatives(&core.root, a, &settings, &cfg, m)
-                    })
-                    .cloned(),
-            );
-        }
+    let cached = core
+        .catalogs
+        .lock()
+        .ok()
+        .and_then(|cache| cache.get(&a.id).cloned());
+    if let Some((_, all)) = cached {
+        models.extend(
+            all.iter()
+                .filter(|m| {
+                    !m.is_default
+                        && core.limits.eligible_model(&a.id, &m.id, models::now())
+                        && api::alternatives(&core.root, a, &settings, &cfg, m)
+                })
+                .cloned(),
+        );
     }
 }
 
@@ -579,8 +588,7 @@ fn get_messages(
     before: Option<String>,
     limit: Option<usize>,
 ) -> Result<Vec<serde_json::Value>, String> {
-    let mut messages = core.store.message_snapshots(&id)?;
-    wire::page(&mut messages, before.as_deref(), limit)?;
+    let mut messages = core.store.message_page(&id, before.as_deref(), limit)?;
     wire::project_messages(&mut messages);
     Ok(messages)
 }

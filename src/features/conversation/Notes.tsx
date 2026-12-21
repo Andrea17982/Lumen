@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Button } from '../../design/components';
+import { MessageAction } from '../../design/components';
 import { useT } from '../../i18n';
 import type { Message } from '../../protocol/types';
 import { useSyncClient } from '../../sync/react';
@@ -44,9 +44,9 @@ export function Notes({ sessionId, message }: { sessionId: string; message: Mess
         <p key={key}>
           {kept || done.has(key) ? t.notes.saved : ask}: {visibleText(fact)}{' '}
           {!kept && !done.has(key) && (
-            <Button variant="plain" onPress={() => save(key, command, { fact })}>
+            <MessageAction onClick={() => save(key, command, { fact })}>
               {t.notes.save}
-            </Button>
+            </MessageAction>
           )}
         </p>
       ))}
@@ -55,9 +55,9 @@ export function Notes({ sessionId, message }: { sessionId: string; message: Mess
       ) : (
         !done.has('recipe') && (
           <div className={s.messageActions}>
-            <Button variant="plain" onPress={() => save('recipe', 'save_recipe', {})}>
+            <MessageAction onClick={() => save('recipe', 'save_recipe', {})}>
               {t.notes.recipe}
-            </Button>
+            </MessageAction>
           </div>
         )
       )}

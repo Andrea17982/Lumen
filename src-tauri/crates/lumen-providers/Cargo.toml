@@ -1,0 +1,11 @@
+[package]
+name = "lumen-providers"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.90"
+license = "MIT"
+publish = false
+
+[dependencies]
+lumen-models = { path = "../lumen-models" }
+serde_json = "1"

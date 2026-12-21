@@ -1,5 +1,5 @@
 //! Provider wire formats stay separate from permissions and budget enforcement.
-use crate::models::Provider;
+use lumen_models::Provider;
 use serde_json::{json, Value};
 pub struct Call {
     pub id: String,

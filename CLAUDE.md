@@ -14,7 +14,7 @@ Claude Code is the only agent developing this repository. Product code that inte
 
 | Path | What |
 | --- | --- |
-| `src-tauri/crates/lumen-core` | All domain logic: turns, routing, adapters, Orchestra, store, autonomy, Code Mode. Module map in `docs/architecture.md`. |
+| `src-tauri/crates/lumen-core` | Coordinates turns, routing, adapters, permissions and eight domain crates. Crate and module map in `docs/architecture.md`. |
 | `src-tauri/crates/lumen-daemon` | Headless service entry point; also MCP and helper modes for agent CLIs (`--lumen-code-mcp`, browser, plugin, graph, gatekeeper; see `docs/architecture.md`). It owns processes, sessions and the queue. |
 | `src-tauri/crates/lumen-ipc` | Authenticated local transport. Every client talks to the daemon only through this. |
 | `src-tauri/crates/lumen-commands` | Typed command boundary. |

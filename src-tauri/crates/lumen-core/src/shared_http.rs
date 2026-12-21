@@ -115,7 +115,7 @@ impl Session {
         let address = crate::capability_catalog::expand(
             config["url"].as_str().ok_or("Missing HTTP MCP address")?,
         )?;
-        let url = reqwest_mcp::Url::parse(&address).map_err(|_| "Invalid HTTP MCP address")?;
+        let url = reqwest::Url::parse(&address).map_err(|_| "Invalid HTTP MCP address")?;
         if !matches!(url.scheme(), "http" | "https")
             || url.host_str().is_none()
             || !url.username().is_empty()
@@ -124,9 +124,9 @@ impl Session {
         {
             return Err("HTTP MCP needs HTTP(S) without embedded credentials".into());
         }
-        let http = reqwest_mcp::Client::builder()
+        let http = reqwest::Client::builder()
             .no_proxy()
-            .redirect(reqwest_mcp::redirect::Policy::none())
+            .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(5))
             .timeout(Duration::from_secs(600))
             .build()
@@ -136,7 +136,7 @@ impl Session {
         settings.max_sse_event_size = 2_000_000;
         settings.max_concurrent_requests = 1;
         for (key, value) in config["headers"].as_object().into_iter().flatten() {
-            let key = reqwest_mcp::header::HeaderName::from_bytes(key.as_bytes())
+            let key = reqwest::header::HeaderName::from_bytes(key.as_bytes())
                 .map_err(|_| "Invalid MCP header name")?;
             if matches!(
                 key.as_str(),
@@ -153,7 +153,7 @@ impl Session {
                 crate::capability_catalog::expand(value.as_str().ok_or("Invalid MCP header")?)?;
             settings.custom_headers.insert(
                 key,
-                reqwest_mcp::header::HeaderValue::from_str(&value)
+                reqwest::header::HeaderValue::from_str(&value)
                     .map_err(|_| "Invalid MCP header value")?,
             );
         }

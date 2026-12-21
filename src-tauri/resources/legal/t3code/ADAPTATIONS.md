@@ -35,7 +35,7 @@ Lumen-specific changes: the restore scope is the Git top level rather than a thr
 
 Source: [WireProjection.ts](https://github.com/pingdotgg/t3code/blob/375343aaf35133f659435554cd01634bab333a7d/apps/server/src/orchestration-v2/WireProjection.ts) (idea: project large payloads to a bounded head with totals and a truncation marker, and fetch detail on demand).
 
-Lumen independently implements the idea in Rust in `src-tauri/crates/lumen-core/src/wire.rs`, applied to `get_messages` snapshots and to live `lumen:run` events after they are persisted in full (`host.rs`). Detail is fetched with `activity_detail` and located by a SHA-256 digest of the full text, so no extra table or identifier is stored. Lumen-specific: a fixed 16 KiB limit on UTF-8 boundaries, only plain-text kinds (`tool`, `command`, `file`, `tool-end`), and a UI control in `MessageView.tsx`. No upstream code is copied.
+Lumen independently implements the idea in Rust in `src-tauri/crates/lumen-models/src/wire.rs`, applied to `get_messages` snapshots and to live `lumen:run` events after they are persisted in full (`host.rs`). Detail is fetched with `activity_detail` and located by a SHA-256 digest of the full text, so no extra table or identifier is stored. Lumen-specific: a fixed 16 KiB limit on UTF-8 boundaries, only plain-text kinds (`tool`, `command`, `file`, `tool-end`), and a UI control in `MessageView.tsx`. No upstream code is copied.
 
 ## Transcript regression scenarios
 

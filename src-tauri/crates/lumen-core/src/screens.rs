@@ -1,172 +1,16 @@
-//! Screenshots for prompts and visual review. Captures are taken only when the user asks and are
-//! saved inside the project, in `.lumen/screenshots/`, with a sidecar describing label,
-//! resolution and source. That folder ignores itself in git, so screen contents are never
-//! committed by accident.
 use base64::Engine;
-use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
+use lumen_browser::root_of;
+#[cfg(test)]
+use lumen_browser::save;
+#[cfg(test)]
+use lumen_browser::DIR;
+pub use lumen_browser::{is_image, list, save_mcp_image, CaptureTarget, Screenshot};
+use std::path::Path;
 
-pub const DIR: &str = ".lumen/screenshots";
-const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "webp", "gif"];
-
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct Screenshot {
-    /// Image path relative to the project, usable as an attachment.
-    pub path: String,
-    pub label: String,
-    pub width: u32,
-    pub height: u32,
-    /// `Screen`, a window title, or `Imported from <file name>`.
-    pub source: String,
-    /// Milliseconds since the epoch.
-    pub captured: i64,
-}
-
-#[derive(Serialize, Clone, Debug)]
-#[serde(rename_all = "camelCase")]
-pub struct CaptureTarget {
-    pub id: u32,
-    pub pid: u32,
-    pub title: String,
-    pub app: String,
-}
-
-pub fn is_image(path: &str) -> bool {
-    Path::new(path)
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| IMAGE_EXTENSIONS.contains(&e.to_lowercase().as_str()))
-}
-
-fn root_of(folder: &str) -> Result<PathBuf, String> {
-    let root = dunce::canonicalize(folder).map_err(|_| "Choose an existing folder")?;
-    if root.is_dir() {
-        Ok(root)
-    } else {
-        Err("Choose an existing folder".into())
-    }
-}
-
-fn store(root: &Path) -> Result<PathBuf, String> {
-    let dir = root.join(DIR);
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let ignore = dir.join(".gitignore");
-    if !ignore.exists() {
-        std::fs::write(&ignore, "# Lumen screenshots stay local\n*\n")
-            .map_err(|e| e.to_string())?;
-    }
-    Ok(dir)
-}
-
-fn sidecar(image: &Path) -> PathBuf {
-    image.with_extension("json")
-}
-
-fn save(
-    root: &Path,
-    image: &xcap::image::RgbaImage,
-    label: &str,
-    source: String,
-) -> Result<Screenshot, String> {
-    let dir = store(root)?;
-    let captured = chrono_now();
-    let name = format!("shot-{captured}-{}.png", uuid::Uuid::new_v4().simple());
-    let file = dir.join(&name);
-    image.save(&file).map_err(|e| e.to_string())?;
-    let shot = Screenshot {
-        path: format!("{DIR}/{name}"),
-        label: if label.trim().is_empty() {
-            source.clone()
-        } else {
-            label.trim().to_string()
-        },
-        width: image.width(),
-        height: image.height(),
-        source,
-        captured,
-    };
-    write_sidecar(&file, &shot)?;
-    Ok(shot)
-}
-
-fn write_sidecar(image: &Path, shot: &Screenshot) -> Result<(), String> {
-    let text = serde_json::to_string_pretty(shot).map_err(|e| e.to_string())?;
-    std::fs::write(sidecar(image), text).map_err(|e| e.to_string())
-}
-
-pub(crate) fn save_mcp_image(root: &Path, data: &str, label: &str) -> Result<Screenshot, String> {
-    if data.len() > 20 * 1024 * 1024 {
-        return Err("The viewport image exceeds 20 MB".into());
-    }
-    let bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, data)
-        .map_err(|_| "Invalid viewport image")?;
-    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
-        .with_guessed_format()
-        .map_err(|e| e.to_string())?;
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(8192);
-    limits.max_image_height = Some(8192);
-    limits.max_alloc = Some(256 * 1024 * 1024);
-    reader.limits(limits);
-    let image = reader.decode().map_err(|e| e.to_string())?;
-    save(root, &image.to_rgba8(), label, label.into())
-}
-
-fn chrono_now() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or_default()
-}
-
-pub fn list(root: &Path) -> Vec<Screenshot> {
-    let Ok(entries) = std::fs::read_dir(root.join(DIR)) else {
-        return vec![];
-    };
-    let mut out: Vec<Screenshot> = entries
-        .flatten()
-        .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
-        .filter_map(|e| {
-            serde_json::from_str::<Screenshot>(&std::fs::read_to_string(e.path()).ok()?).ok()
-        })
-        .filter(|s| root.join(&s.path).is_file())
-        .collect();
-    out.sort_by_key(|s| std::cmp::Reverse(s.captured));
-    out
-}
-
-/// Windows that can be captured, such as a running game. Lumen's own window is left out.
 #[crate::command]
 pub async fn capture_targets() -> Result<Vec<CaptureTarget>, String> {
-    tokio::task::spawn_blocking(|| {
-        let own = std::process::id();
-        let mut out: Vec<CaptureTarget> = xcap::Window::all()
-            .map_err(|e| e.to_string())?
-            .into_iter()
-            .filter(|w| w.pid().is_ok_and(|p| p != own))
-            .filter(|w| !w.is_minimized().unwrap_or(true))
-            .filter(|w| w.width().unwrap_or(0) > 80 && w.height().unwrap_or(0) > 80)
-            .filter_map(|w| {
-                let title = w.title().ok()?;
-                (!title.trim().is_empty()).then_some(())?;
-                Some(CaptureTarget {
-                    id: w.id().ok()?,
-                    pid: w.pid().ok()?,
-                    title,
-                    app: w.app_name().unwrap_or_default(),
-                })
-            })
-            .collect();
-        out.sort_by_key(|t| t.title.to_lowercase());
-        Ok(out)
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    lumen_browser::capture_targets().await
 }
-
-/// Captures the screen Lumen is on (Lumen hides itself for the moment of the capture) or one
-/// window by id, and saves it in the project.
 #[crate::command]
 pub async fn capture_screenshot(
     folder: String,
@@ -174,71 +18,15 @@ pub async fn capture_screenshot(
     label: String,
     point: Option<(i32, i32)>,
 ) -> Result<Screenshot, String> {
-    let root = root_of(&folder)?;
-    if let Some(id) = window {
-        let (image, title) = tokio::task::spawn_blocking(move || {
-            let target = xcap::Window::all()
-                .map_err(|e| e.to_string())?
-                .into_iter()
-                .find(|w| w.id().is_ok_and(|i| i == id))
-                .ok_or("That window is no longer open")?;
-            let title = target.title().unwrap_or_default();
-            target
-                .capture_image()
-                .map(|i| (i, title))
-                .map_err(|e| e.to_string())
-        })
-        .await
-        .map_err(|e| e.to_string())??;
-        return save(&root, &image, &label, title);
-    }
-    let captured = tokio::task::spawn_blocking(move || {
-        let monitor = match point {
-            Some((x, y)) => xcap::Monitor::from_point(x, y).ok(),
-            None => None,
-        }
-        .or_else(|| {
-            xcap::Monitor::all()
-                .ok()?
-                .into_iter()
-                .find(|m| m.is_primary().unwrap_or(false))
-        })
-        .ok_or("No screen to capture")?;
-        monitor.capture_image().map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|e| e.to_string());
-    save(&root, &captured??, &label, "Screen".into())
+    lumen_browser::capture_screenshot(folder, window, label, point).await
 }
-
-/// Stores an image pasted from the system clipboard in Lumen's private app-data directory.
 #[crate::command]
 pub fn save_pasted_image(
     core: crate::CoreRef<'_>,
     data: String,
     mime: String,
 ) -> Result<String, String> {
-    if data.len() > 32 * 1024 * 1024 {
-        return Err("Clipboard image exceeds the 24 MB limit".into());
-    }
-    let format = match mime.as_str() {
-        "image/png" => ("png", image::ImageFormat::Png),
-        "image/jpeg" => ("jpg", image::ImageFormat::Jpeg),
-        "image/webp" => ("webp", image::ImageFormat::WebP),
-        "image/gif" => ("gif", image::ImageFormat::Gif),
-        _ => return Err("Clipboard content is not a supported image".into()),
-    };
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(data)
-        .map_err(|_| "Clipboard image could not be decoded")?;
-    if bytes.len() > 24 * 1024 * 1024 || image::guess_format(&bytes).ok() != Some(format.1) {
-        return Err("Clipboard image is invalid or exceeds the 24 MB limit".into());
-    }
-    let dir = core.root.join("attachments");
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let path = dir.join(format!("clipboard-{}.{}", uuid::Uuid::new_v4(), format.0));
-    std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
-    Ok(path.to_string_lossy().into_owned())
+    lumen_browser::save_pasted_image(&core.root, data, mime)
 }
 
 /// Stores a file the user attached (picked or dropped) in Lumen's private app-data directory.

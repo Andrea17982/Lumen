@@ -15,6 +15,7 @@
   transition: background-color var(--motion);
   outline: none;
 }
+.button[data-message-action]:focus-visible,
 .button[data-focus-visible] {
   box-shadow: var(--focus-ring);
 }
@@ -34,6 +35,7 @@
   color: var(--text-primary);
 }
 .button[data-variant='secondary'][data-hovered],
+.button[data-message-action]:hover,
 .button[data-variant='plain'][data-hovered] {
   background: var(--surface-hover);
 }
@@ -45,6 +47,7 @@
   background: var(--status-danger);
   color: var(--text-on-accent);
 }
+.button[data-message-action]:active,
 .button[data-pressed] {
   transform: translateY(0.5px);
 }

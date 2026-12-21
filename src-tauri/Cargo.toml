@@ -5,8 +5,49 @@ strip = true
 opt-level = 3
 
 [workspace]
-members = ["crates/lumen-core", "crates/lumen-commands", "crates/lumen-ipc", "crates/lumen-daemon", "crates/lumen-gatekeeper"]
+members = ["crates/lumen-*"]
 resolver = "2"
 default-members = ["crates/lumen-daemon"]
-# The desktop shell joins the workspace in M2, together with its CI dependencies.
+# Keep Tauri system dependencies out of headless workspace checks.
 exclude = ["desktop"]
+
+[profile.dev.package.lumen-core]
+debug = "line-tables-only"
+
+[profile.dev.package.lumen-daemon]
+debug = "line-tables-only"
+
+[profile.dev.package.lumen-models]
+debug = "line-tables-only"
+
+[profile.dev.package.lumen-storage]
+debug = "line-tables-only"
+
+[profile.dev.package.lumen-providers]
+debug = "line-tables-only"
+
+[profile.dev.package.lumen-intelligence]
+debug = "line-tables-only"
+
+[profile.dev.package.lumen-orchestra]
+debug = "line-tables-only"
+
+[profile.dev.package.lumen-worktree]
+debug = "line-tables-only"
+
+[profile.dev.package.lumen-browser]
+debug = "line-tables-only"
+
+[profile.dev.package.lumen-code-mode]
+debug = "line-tables-only"
+
+# Both processes verify the full daemon binary at startup, even in debug builds.
+[profile.dev.package."sha2:0.11.1"]
+opt-level = 3
+
+# Optimized local binaries without the distribution profile’s single codegen unit.
+[profile.local-release]
+inherits = "release"
+lto = "thin"
+codegen-units = 16
+strip = false

@@ -50,6 +50,16 @@ export function Button({ variant = 'secondary', icon, children, ...props }: Aria
   );
 }
 
+/** Simple text action repeated across the transcript. Native buttons provide
+ * keyboard activation without per-message press, focus and hover listeners. */
+export function MessageAction({ children, onClick }: { children: ReactNode; onClick: () => void }) {
+  return (
+    <button type="button" className={s.button} data-variant="plain" data-message-action="" onClick={onClick}>
+      {children}
+    </button>
+  );
+}
+
 /** An icon-only button always carries a label for assistive technology and a tooltip. */
 export function IconButton({ icon, label, variant = 'plain', ...props }: Omit<AriaButtonProps, 'children'> & { icon: IconName; label: string; variant?: Variant }) {
   return (
