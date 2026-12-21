@@ -1931,7 +1931,7 @@ dependencies = [
 
 [[package]]
 name = "lumen-commands"
-version = "1.0.0-beta.3"
+version = "1.0.0-beta.4"
 dependencies = [
  "quote",
  "syn 2.0.119",
@@ -1939,7 +1939,7 @@ dependencies = [
 
 [[package]]
 name = "lumen-core"
-version = "1.0.0-beta.3"
+version = "1.0.0-beta.4"
 dependencies = [
  "auto-launch",
  "axum",
@@ -1983,7 +1983,7 @@ dependencies = [
 
 [[package]]
 name = "lumen-daemon"
-version = "1.0.0-beta.3"
+version = "1.0.0-beta.4"
 dependencies = [
  "base64 0.22.1",
  "dirs",
@@ -2030,7 +2030,7 @@ dependencies = [
 
 [[package]]
 name = "lumen-ipc"
-version = "1.0.0-beta.3"
+version = "1.0.0-beta.4"
 dependencies = [
  "dunce",
  "libc",
