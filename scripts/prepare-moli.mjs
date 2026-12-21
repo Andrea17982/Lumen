@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const manifest=JSON.parse(await readFile(path.join(root,'src-tauri/moli-release.json'),'utf8'));
 async function hash(file){const digest=createHash('sha256');for await(const chunk of createReadStream(file))digest.update(chunk);return digest.digest('hex');}
-const targets=process.platform==='darwin'?['darwin-arm64','darwin-x64']:[`${process.platform}-${process.arch}`];
+const targets=[`${process.platform}-${process.arch}`];
 for(const target of targets){
   const asset=manifest.assets[target];if(!asset)throw Error(`Moli is not packaged for ${target}`);
   const binary=target.startsWith('win32')?'moli.exe':'moli';
