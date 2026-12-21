@@ -1,0 +1,3 @@
+[build]
+# The desktop shell has a separate lockfile but can reuse matching artifacts.
+target-dir = "src-tauri/target"

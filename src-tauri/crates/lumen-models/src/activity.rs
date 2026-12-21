@@ -1,5 +1,5 @@
 //! Compact streamed activity without dropping metadata needed to resume or answer input.
-use crate::models::Activity;
+use crate::Activity;
 
 /// Whole tool output and diffs one message keeps; past it, new steps keep 16,000 characters,
 /// as before, so a message stays bounded however many large outputs a turn produces.

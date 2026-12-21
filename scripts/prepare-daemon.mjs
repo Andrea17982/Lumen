@@ -9,7 +9,8 @@ const host = execFileSync('rustc', ['-vV'], { encoding: 'utf8', windowsHide: tru
   .trim();
 const target = process.env.TAURI_ENV_TARGET_TRIPLE || host;
 const debug = process.argv.includes('--debug') || process.env.TAURI_ENV_DEBUG === 'true';
-const profile = debug ? 'debug' : 'release';
+const profile = debug ? 'debug' : process.argv.includes('--local-release') ? 'local-release' : 'release';
+const targetDir = path.resolve(root, process.env.CARGO_TARGET_DIR || 'src-tauri/target');
 const extension = target.includes('windows') ? '.exe' : '';
 const targets =
   target === 'universal-apple-darwin' ? ['aarch64-apple-darwin', 'x86_64-apple-darwin'] : [target];
@@ -24,13 +25,12 @@ for (const arch of targets) {
     'lumen-daemon',
     '--locked',
   ];
-  if (!debug) args.push('--release');
+  if (!debug) args.push('--profile', profile);
   if (arch !== host) args.push('--target', arch);
   execFileSync('cargo', args, { cwd: root, stdio: 'inherit', windowsHide: true });
   binaries.push(
     path.join(
-      root,
-      'src-tauri/target',
+      targetDir,
       arch === host ? '' : arch,
       profile,
       `lumen-daemon${extension}`,

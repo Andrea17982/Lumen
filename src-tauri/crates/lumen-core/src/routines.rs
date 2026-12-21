@@ -7,20 +7,7 @@ const MIN_EVERY: i64 = 15 * 60_000;
 const MAX_EVERY: i64 = 30 * 24 * 3_600_000;
 const TICK: std::time::Duration = std::time::Duration::from_secs(30);
 
-#[derive(serde::Serialize, Clone, Debug, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct Routine {
-    pub id: String,
-    pub session: String,
-    pub text: String,
-    pub every_ms: i64,
-    pub next_at: i64,
-    /// Last moment a run may start; `None` repeats until stopped.
-    pub until_at: Option<i64>,
-    /// Local wall-clock alignment: `mon@09:00` (weekly) or `@09:00` (daily).
-    pub anchor: Option<String>,
-}
-
+pub use lumen_storage::Routine;
 const DAYS: [(&str, &[&str]); 7] = [
     ("mon", &["mon", "monday", "lun", "lunedi", "lunedì"]),
     ("tue", &["tue", "tuesday", "mar", "martedi", "martedì"]),

@@ -1,8 +1,8 @@
 # Lumen
 
-Lumen is a local desktop app that orchestrates the AI coding agents the user already pays for: Claude Code, Codex, Antigravity, OpenCode, Cursor CLI, Factory Droid, Ollama and the official Anthropic, OpenAI and Google APIs. It is MIT licensed, in public beta (1.0.0-beta.3), and Windows x64 is the primary target.
+Lumen is a local desktop app that orchestrates the AI coding agents the user already pays for: Claude Code, Codex, Antigravity, OpenCode, Cursor CLI, Factory Droid, Ollama and the official Anthropic, OpenAI and Google APIs. It is MIT licensed, in public beta (1.0.0-beta.4), and Windows x64 is the primary target.
 
-Claude Code is the only agent developing this repository. Product code that integrates other agents is the product itself, so never remove it as clutter.
+Product code that integrates other agents is the product itself, so never remove it as clutter.
 
 ## State (Dec 2026)
 
@@ -14,7 +14,7 @@ Claude Code is the only agent developing this repository. Product code that inte
 
 | Path | What |
 | --- | --- |
-| `src-tauri/crates/lumen-core` | All domain logic: turns, routing, adapters, Orchestra, store, autonomy, Code Mode. Module map in `docs/architecture.md`. |
+| `src-tauri/crates/lumen-core` | Coordinates turns, routing, adapters, permissions and eight domain crates. Crate and module map in `docs/architecture.md`. |
 | `src-tauri/crates/lumen-daemon` | Headless service entry point; also MCP and helper modes for agent CLIs (`--lumen-code-mcp`, browser, plugin, graph, gatekeeper; see `docs/architecture.md`). It owns processes, sessions and the queue. |
 | `src-tauri/crates/lumen-ipc` | Authenticated local transport. Every client talks to the daemon only through this. |
 | `src-tauri/crates/lumen-commands` | Typed command boundary. |

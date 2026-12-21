@@ -662,13 +662,17 @@ async fn assign(core: &Core, st: &mut State, policy: &AutoPolicy) -> Result<(), 
     for _ in 0..4 {
         choose_accounts(&mut st.subtasks, &usable, &orchestrator);
         let mut broken = vec![];
+        let mut catalogs = HashMap::new();
         for t in st.subtasks.iter_mut().filter(|t| t.model.is_empty()) {
             let Some(a) = usable.iter().find(|a| a.id == t.account_id) else {
                 continue;
             };
-            match models_for(core, a, false, None).await {
+            if !catalogs.contains_key(&a.id) {
+                catalogs.insert(a.id.clone(), models_for(core, a, false, None).await);
+            }
+            match &catalogs[&a.id] {
                 Ok(models) => {
-                    if let Some(m) = router::select_tier(&models, tier_of(&t.difficulty)) {
+                    if let Some(m) = router::select_tier(models, tier_of(&t.difficulty)) {
                         t.model = m.id.clone();
                         t.agent = format!("{} · {}", display(&a.provider), m.name);
                     }
@@ -1346,29 +1350,33 @@ async fn sched_accounts(
     accounts: &[Account],
     cancel: &watch::Receiver<bool>,
 ) -> Vec<scheduling::SchedAccount> {
-    let mut out = vec![];
-    for a in accounts {
-        let models = models_for(core, a, false, Some(cancel.clone()))
-            .await
-            .ok()
-            .map(|list| {
-                list.iter()
-                    .map(|m| scheduling::Model {
-                        id: m.id.clone(),
-                        tier: router::model_tier(m),
-                        is_default: m.is_default,
-                    })
-                    .collect()
-            });
-        out.push(scheduling::SchedAccount {
-            id: a.id.clone(),
-            provider: a.provider.id(),
-            rank: a.provider.fallback_rank(),
-            can_write: a.provider != Provider::Ollama,
-            models,
-        });
-    }
-    out
+    use futures_util::{stream, StreamExt};
+    // Bound provider concurrency while preserving deterministic account order.
+    stream::iter(accounts.to_vec())
+        .map(|a| async move {
+            let models = models_for(core, &a, false, Some(cancel.clone()))
+                .await
+                .ok()
+                .map(|list| {
+                    list.iter()
+                        .map(|m| scheduling::Model {
+                            id: m.id.clone(),
+                            tier: router::model_tier(m),
+                            is_default: m.is_default,
+                        })
+                        .collect()
+                });
+            scheduling::SchedAccount {
+                id: a.id.clone(),
+                provider: a.provider.id(),
+                rank: a.provider.fallback_rank(),
+                can_write: a.provider != Provider::Ollama,
+                models,
+            }
+        })
+        .buffered(3)
+        .collect()
+        .await
 }
 
 /// Feed the scheduler the latest quota snapshots and rate-limit cooldowns.

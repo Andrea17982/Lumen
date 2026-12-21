@@ -1457,7 +1457,10 @@ fn long_cases() -> Vec<LongCase> {
     }
     let repo = [
         ("api_tools.rs", include_str!("api_tools.rs")),
-        ("api_wire.rs", include_str!("api_wire.rs")),
+        (
+            "api_wire.rs",
+            include_str!("../../lumen-providers/src/lib.rs"),
+        ),
         ("code_mode.rs", include_str!("code_mode.rs")),
         ("ollama_agent.rs", include_str!("ollama_agent.rs")),
     ]

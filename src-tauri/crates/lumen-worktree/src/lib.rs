@@ -11,7 +11,7 @@ use tokio::process::Command;
 /// tree). Environment config outranks every config file. System and global files stay:
 /// they hold the user's credential helper and safe.directory entries, and the repository
 /// cannot write them. Filter drivers stay too: Git LFS defines its own there.
-pub(crate) fn guarded_config() -> [(&'static str, &'static str); 7] {
+pub fn guarded_config() -> [(&'static str, &'static str); 7] {
     [
         ("GIT_CONFIG_COUNT", "3"),
         ("GIT_CONFIG_KEY_0", "core.fsmonitor"),
@@ -26,8 +26,8 @@ pub(crate) fn guarded_config() -> [(&'static str, &'static str); 7] {
     ]
 }
 
-pub(crate) fn git_cmd(dir: &Path) -> Command {
-    let mut c = crate::proc::command("git");
+pub fn git_cmd(dir: &Path) -> Command {
+    let mut c = process::command("git");
     c.current_dir(dir)
         .envs(guarded_config())
         .env("GIT_TERMINAL_PROMPT", "0")
@@ -40,7 +40,7 @@ pub(crate) fn git_cmd(dir: &Path) -> Command {
     c
 }
 
-pub(crate) async fn run(dir: &Path, args: &[&str], index: Option<&Path>) -> Result<String, String> {
+pub async fn run(dir: &Path, args: &[&str], index: Option<&Path>) -> Result<String, String> {
     run_io(dir, args, index, None)
         .await
         .map(|o| String::from_utf8_lossy(&o).into_owned())
@@ -211,7 +211,7 @@ fn temp_index(top: &Path) -> PathBuf {
     std::env::temp_dir().join(format!(
         "lumen-index-{}-{}",
         top.to_string_lossy().len(),
-        crate::models::id()
+        lumen_models::id()
     ))
 }
 
@@ -337,7 +337,7 @@ pub async fn preview(top: &Path, tree: &str) -> Result<Vec<String>, String> {
 pub async fn restore(top: &Path, tree: &str) -> Result<usize, String> {
     // As in Hermes Agent's rollback, the state being replaced is kept first, so a restore
     // can itself be undone from `refs/lumen/checkpoints/before-restore-*`.
-    let current_tree = checkpoint(top, &format!("before-restore-{}", crate::models::id())).await?;
+    let current_tree = checkpoint(top, &format!("before-restore-{}", lumen_models::id())).await?;
     checkout_changes(top, &current_tree, tree).await
 }
 
@@ -573,7 +573,7 @@ pub async fn apply_patch(top: &Path, patch: &str) -> Result<(), String> {
     if patch.trim().is_empty() {
         return Err("This version has no file changes".into());
     }
-    let file = std::env::temp_dir().join(format!("lumen-{}.patch", crate::models::id()));
+    let file = std::env::temp_dir().join(format!("lumen-{}.patch", lumen_models::id()));
     std::fs::write(&file, patch).map_err(|e| e.to_string())?;
     let f = file.to_string_lossy().to_string();
     let result = match run(top, &["apply", "--check", &f], None).await {
@@ -593,7 +593,7 @@ pub async fn remove_lane(top: &Path, path: &Path, branch: &str) {
 }
 
 /// Removes a worktree and its branch, unless it still holds ignored files: those stay for recovery.
-pub(crate) async fn clean_unused_lane(top: &Path, path: &Path, branch: &str) {
+pub async fn clean_unused_lane(top: &Path, path: &Path, branch: &str) {
     if ignored_paths(path).await != Ok(0) {
         return;
     }
@@ -607,7 +607,7 @@ pub(crate) async fn clean_unused_lane(top: &Path, path: &Path, branch: &str) {
     }
 }
 
-pub(crate) async fn ignored_paths(path: &Path) -> Result<usize, String> {
+pub async fn ignored_paths(path: &Path) -> Result<usize, String> {
     run(
         path,
         &[
@@ -647,7 +647,7 @@ pub async fn commit_all(dir: &Path, message: &str) -> Result<Option<String>, Str
     let identity = run(dir, &["config", "user.email"], None)
         .await
         .is_ok_and(|e| !e.trim().is_empty());
-    let mut c = crate::proc::command("git");
+    let mut c = process::command("git");
     c.current_dir(dir)
         .envs(guarded_config())
         .env("GIT_TERMINAL_PROMPT", "0")
@@ -657,7 +657,7 @@ pub async fn commit_all(dir: &Path, message: &str) -> Result<Option<String>, Str
         c.args(["-c", "user.name=Lumen", "-c", "user.email=lumen@localhost"]);
     }
     run(dir, &["add", "-A"], None).await?;
-    let file = std::env::temp_dir().join(format!("lumen-commit-{}.txt", crate::models::id()));
+    let file = std::env::temp_dir().join(format!("lumen-commit-{}.txt", lumen_models::id()));
     std::fs::write(&file, message).map_err(|e| e.to_string())?;
     let out = c
         .args(["commit", "-q", "--no-verify", "-F"])
@@ -700,7 +700,7 @@ pub async fn default_base(top: &Path) -> String {
 mod tests {
     use super::*;
     async fn setup() -> Option<PathBuf> {
-        let dir = std::env::temp_dir().join(format!("lumen-git-{}", crate::models::id()));
+        let dir = std::env::temp_dir().join(format!("lumen-git-{}", lumen_models::id()));
         std::fs::create_dir_all(&dir).ok()?;
         run(&dir, &["init", "-q"], None).await.ok()?;
         std::fs::write(dir.join("a.txt"), "one").ok()?;
@@ -809,7 +809,7 @@ mod tests {
     #[ignore = "timing probe on a large repository; run on demand"]
     async fn rewind_scale_probe() {
         use std::time::Instant;
-        let top = std::env::temp_dir().join(format!("lumen-scale-{}", crate::models::id()));
+        let top = std::env::temp_dir().join(format!("lumen-scale-{}", lumen_models::id()));
         let files: usize = std::env::var("LUMEN_BENCH_FILES")
             .ok()
             .and_then(|n| n.parse().ok())
@@ -1092,3 +1092,5 @@ mod tests {
         let _ = std::fs::remove_dir_all(top);
     }
 }
+
+pub mod process;

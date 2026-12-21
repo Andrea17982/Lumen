@@ -1,6 +1,71 @@
 use super::*;
 use crate::test_support::Fixture;
 
+/// Reproducible, offline development probe. No provider or real workspace.
+#[tokio::test]
+#[ignore = "manual performance measurement"]
+async fn local_performance_probe() {
+    let f = Fixture::new();
+    let db = &f.core.store;
+    let session = db.create(f.root.to_string_lossy().into()).unwrap();
+    db.with(|c| {
+        c.execute("WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<5000) INSERT INTO messages SELECT CAST(i AS TEXT),?1,CASE WHEN i%2=1 THEN 'user' ELSE 'assistant' END,'Explain the test result and the change to the project.','[]',i FROM n", [&session.id])?;
+        c.execute("INSERT INTO host_events(session,message,payload) SELECT session_id,id,'{\"kind\":\"delta\",\"text\":\"!\"}' FROM messages WHERE role='assistant' AND created_at>4800", [])?;
+        Ok(())
+    }).unwrap();
+    let models = [model("gpt-6.2-sol"), model("gpt-6.3-astra")];
+    update(&f.core, |r| {
+        for i in 0..2000 {
+            r.samples.push(Sample {
+                at: now(),
+                model: key(&Provider::Gpt, &models[i % 2].id),
+                category: "edit".into(),
+                effort: String::new(),
+                tier: 2,
+                synthetic: false,
+                ok: true,
+                verified: true,
+                ms: 200,
+                usd: None,
+            });
+        }
+    });
+    let options = Fixture::options(AccessMode::ReadOnly);
+    for pass in 0..4 {
+        let start = std::time::Instant::now();
+        let rows = db.messages(&session.id).unwrap();
+        assert_eq!(rows.len(), 5000);
+        assert!(rows.last().unwrap().text.ends_with('!'));
+        let messages = start.elapsed().as_micros();
+        let start = std::time::Instant::now();
+        let (_, history) = crate::turns::build_prompt(&f.core, &session, &[], &options)
+            .await
+            .unwrap();
+        assert!(history.contains("earlier turns were omitted"));
+        let prompt = start.elapsed().as_micros();
+        let start = std::time::Instant::now();
+        for _ in 0..10 {
+            assert!(candidate(&f.core, &models, "edit").is_none());
+        }
+        println!(
+            "probe pass={pass} messages_us={messages} prompt_us={prompt} rank10_us={}",
+            start.elapsed().as_micros()
+        );
+    }
+}
+
+#[tokio::test]
+async fn failed_registry_write_discards_uncommitted_evidence() {
+    let f = Fixture::new();
+    persist(&f.core, |r| r.seen.insert("saved".into(), 1)).unwrap();
+    f.core.store.with(|db|db.execute_batch("CREATE TRIGGER fail BEFORE INSERT ON intelligence BEGIN SELECT RAISE(ABORT,'full'); END;")).unwrap();
+    assert!(persist(&f.core, |r| r.seen.clear()).is_err());
+    assert_eq!(
+        read(&f.core, |r| r.seen.get("saved").copied()).unwrap(),
+        Some(1)
+    );
+}
+
 fn model(name: &str) -> ModelInfo {
     ModelInfo {
         id: name.to_string(),
@@ -76,7 +141,7 @@ fn offline_learning_separates_categories_and_rolls_back() {
     );
     intelligence_rollback(ctx, d.model).unwrap();
     assert!(candidate(core, &models, "edit").is_none());
-    registry(core, true, |r| r.blocked.clear()).unwrap();
+    persist(core, |r| r.blocked.clear()).unwrap();
     add(0, true, 35);
     add(1, false, 35);
     assert!(candidate(core, &models, "edit").is_none());

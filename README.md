@@ -4,14 +4,14 @@
     <img src="docs/images/hero.svg" width="880" alt="lumen. Another AI subscription hub. This one comes with style and an automatic mode.">
   </picture>
   <p>
-    <a href="https://github.com/Andrea17982/Lumen/releases/tag/v1.0.0-beta.3"><strong>Download the 1.0 beta</strong></a> ·
+    <a href="https://github.com/Andrea17982/Lumen/releases/tag/v1.0.0-beta.4"><strong>Download the 1.0 beta</strong></a> ·
     <a href="https://andrea17982.github.io/Lumen/">Website</a> ·
     <a href="docs/README.md">Docs</a> ·
     <a href="README.it.md">Italiano</a>
   </p>
   <p>
     <a href="https://github.com/Andrea17982/Lumen/actions/workflows/ci.yml"><img src="https://github.com/Andrea17982/Lumen/actions/workflows/ci.yml/badge.svg" alt="Build and tests"></a>
-    <a href="https://github.com/Andrea17982/Lumen/releases/tag/v1.0.0-beta.3"><img src="https://img.shields.io/badge/version-1.0.0--beta.3-orange" alt="Version 1.0.0-beta.3"></a>
+    <a href="https://github.com/Andrea17982/Lumen/releases/tag/v1.0.0-beta.4"><img src="https://img.shields.io/badge/version-1.0.0--beta.4-orange" alt="Version 1.0.0-beta.4"></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
   </p>
   <p><strong>1.0 public beta · Free core, MIT licensed · Lumen Pro prepared, not on sale yet</strong></p>
@@ -23,11 +23,13 @@
 
 **Lumen is a local desktop app that puts your AI coding agents to work together.** You already pay for Claude Code, Codex, Antigravity, OpenCode, Cursor CLI, Factory Droid or Ollama: Lumen gives them one project, one memory and one place to work, and adds the official Anthropic, OpenAI and Google APIs when you want them. Auto picks the agent, model and reasoning for each request, keeps going when a subscription runs out, and keeps big work recoverable.
 
-**Lumen 1.0 is in public beta** (`1.0.0-beta.3`). It is a real release with a complete changelog and installers, but still beta software: keep backups and report bugs. The core is free and MIT licensed. **Lumen Pro is built in and visible, but there is no way to buy it in this beta**: the store opens later (10 €/year or 19 € once, 4 PCs), and the pricing, legal terms and activation screen are already prepared.
+**Lumen 1.0 is in public beta** (`1.0.0-beta.4`). It is a real release with a complete changelog and installers, but still beta software: keep backups and report bugs. The core is free and MIT licensed. **Lumen Pro is built in and visible, but there is no way to buy it in this beta**: the store opens later (10 €/year or 19 € once, 4 PCs), and the pricing, legal terms and activation screen are already prepared.
 
 > Lumen is an independent project. It is **not affiliated with, endorsed by or sponsored by Anthropic, OpenAI, Google, Cursor, Factory or any other provider named here**. Claude, Claude Code, ChatGPT, Codex, Gemini, Antigravity, OpenCode, Cursor and Factory Droid are trademarks of their respective owners.
 
-**New in beta 3 · [Lumen Intelligence](docs/providers.md#lumen-intelligence).** Auto compares models in your connected account using local outcomes for each type of work. For example, a new model can take over edits while reviews stay with the previous one. Open **Settings → General → Lumen Intelligence** to inspect proposals and exclusions. Online prices, external benchmarks, synthetic test calls and switching API models at public rates are opt-in.
+**New in beta 4.** Long conversations open on the newest messages while earlier pages load in the background. Lumen reuses the transcript when preparing a request and caches local model comparisons. See the [measurements and limits](docs/validation.md#local-performance-measurements).
+
+**[Lumen Intelligence](docs/providers.md#lumen-intelligence).** Auto compares models in your connected account using local outcomes for each type of work. For example, a new model can take over edits while reviews stay with the previous one. Open **Settings → General → Lumen Intelligence** to inspect proposals and exclusions. Online prices, external benchmarks, synthetic test calls and switching API models at public rates are opt-in.
 
 ## Three reasons to use Lumen
 
@@ -52,11 +54,11 @@ Pro features are licensed locally by the daemon with a key verified against Pola
 
 ## Install
 
-**[Lumen 1.0.0-beta.3](https://github.com/Andrea17982/Lumen/releases/tag/v1.0.0-beta.3)** — complete changelog in [docs/release-notes/1.0.0-beta.3.md](docs/release-notes/1.0.0-beta.3.md).
+**[Lumen 1.0.0-beta.4](https://github.com/Andrea17982/Lumen/releases/tag/v1.0.0-beta.4)** — complete changelog in [docs/release-notes/1.0.0-beta.4.md](docs/release-notes/1.0.0-beta.4.md).
 
-- **Windows x64 (primary):** `Lumen_1.0.0-beta.3_x64-setup.exe` (NSIS, per-user) or the portable ZIP. Windows may warn about unsigned packages.
-- **macOS (universal):** `Lumen_1.0.0-beta.3_macos-universal.dmg`.
-- **Linux x64:** `Lumen_1.0.0-beta.3_linux-amd64.deb` (Debian/Ubuntu).
+- **Windows x64 (primary):** `Lumen_1.0.0-beta.4_x64-setup.exe` (NSIS, per-user) or the portable ZIP. Windows may warn about unsigned packages.
+- **macOS (universal):** `Lumen_1.0.0-beta.4_macos-universal.dmg`.
+- **Linux x64:** `Lumen_1.0.0-beta.4_linux-amd64.deb` (Debian/Ubuntu).
 - Compare downloads with `SHA256SUMS.txt` in the release assets. To build from source, see the [development guide](docs/development.md).
 
 Install the official CLIs you use (Claude Code, Codex, Antigravity, OpenCode, Cursor CLI, Factory Droid, Ollama) and sign in from Lumen or their own terminal. **Back up your Lumen data folder before beta updates.** Beta software may change or break; fixes arrive through signed updates when available, otherwise download the next release.
@@ -67,7 +69,7 @@ Autopilot gives agents broad access to your machine and is not an OS sandbox. Re
 
 ## How it's made
 
-The code, tests and docs are written by Claude Code under my direction; product decisions, accounts and releases are mine. That's a disclosure, not a security audit. Bug reports and ideas: [Issues](https://github.com/Andrea17982/Lumen/issues). If you want to support development there is [PayPal](https://www.paypal.com/cgi-bin/webscr?cmd=_donations&business=andreanastrobusiness1999%40gmail.com&currency_code=EUR&item_name=Support%20Lumen); it does not unlock Pro or anything else.
+I use Claude Code and Codex to develop Lumen, write tests and maintain the documentation. I make the product and release decisions and manage the accounts. That's a disclosure, not a security audit. Bug reports and ideas: [Issues](https://github.com/Andrea17982/Lumen/issues). If you want to support development there is [PayPal](https://www.paypal.com/cgi-bin/webscr?cmd=_donations&business=andreanastrobusiness1999%40gmail.com&currency_code=EUR&item_name=Support%20Lumen); it does not unlock Pro or anything else.
 
 Thanks to **Theo / pingdotgg, T3 Tools Inc. and the T3 Code contributors**: Lumen adapts parts of T3 Code's design ([sources and changes](src-tauri/resources/legal/t3code/ADAPTATIONS.md)). Thanks also to **Jay Pokale** for [Chisle](https://github.com/JayPokale/Chisle), to the **[RTK](https://github.com/rtk-ai/rtk) authors**, whose Apache-2.0 edition Lumen bundles, and to **[Moli](https://github.com/lexmount/moli)**, the bundled browser. [Licenses](THIRD_PARTY_NOTICES.md). No endorsement is implied.
 

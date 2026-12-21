@@ -1,13 +1,13 @@
 //! Local model evidence. Only provider catalogs grant availability; feeds are advisory.
 mod bench;
-pub(crate) mod feeds;
+pub(crate) use lumen_intelligence as feeds;
 mod rank;
 #[cfg(test)]
 mod tests;
 
 use crate::{models::*, settings::AppSettings, Core, CoreRef};
 use rusqlite::OptionalExtension;
-use serde::{Deserialize, Serialize};
+
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -17,77 +17,52 @@ use std::{
 
 pub(crate) use rank::choose;
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Strategy {
-    Conservative,
-    #[default]
-    Balanced,
-    Experimental,
-}
+pub use lumen_intelligence::rank::Strategy;
+use lumen_intelligence::rank::{key, Decision, Registry, Sample};
 
-#[derive(Default, Serialize, Deserialize)]
-struct Registry {
-    #[serde(default)]
-    probes: BTreeMap<String, i64>,
-    seen: BTreeMap<String, i64>,
-    samples: Vec<Sample>,
-    history: Vec<Decision>,
-    blocked: BTreeSet<String>,
-    error: Option<String>,
-    bench_error: Option<String>,
-}
-#[derive(Serialize, Deserialize)]
-struct Sample {
-    at: i64,
-    model: String,
-    category: String,
-    effort: String,
-    tier: i32,
-    synthetic: bool,
-    ok: bool,
-    verified: bool,
-    ms: u64,
-    usd: Option<f64>,
-}
-#[derive(Serialize, Deserialize, Clone)]
-pub(crate) struct Decision {
-    at: i64,
-    pub model: String,
-    previous: String,
-    category: String,
-    pub reason: String,
-}
-fn registry<T>(core: &Core, write: bool, f: impl FnOnce(&mut Registry) -> T) -> Result<T, String> {
-    core.store.with(|db| {
-        let raw: Option<String> = db
-            .query_row("SELECT data FROM intelligence WHERE id=1", [], |row| {
+/// One cache per daemon. Acquire this lock before the store lock. Never retain
+/// a failed write in memory, even when SQLite reports an error on commit.
+fn cached(core: &Core) -> Result<std::sync::MutexGuard<'_, Option<Registry>>, String> {
+    let mut slot = core
+        .intelligence
+        .lock()
+        .map_err(|_| "Intelligence cache unavailable")?;
+    if slot.is_none() {
+        let raw: Option<String> = core.store.with(|db| {
+            db.query_row("SELECT data FROM intelligence WHERE id=1", [], |row| {
                 row.get(0)
             })
-            .optional()?;
-        let mut state: Registry = match raw {
+            .optional()
+        })?;
+        *slot = Some(match raw {
             None => Registry::default(),
-            Some(raw) => serde_json::from_str(&raw).map_err(|_| rusqlite::Error::InvalidQuery)?,
-        };
-        let value = f(&mut state);
-        if write {
-            state
-                .samples
-                .drain(..state.samples.len().saturating_sub(2000));
-            state.history.truncate(80);
-            let data = serde_json::to_string(&state).map_err(|_| rusqlite::Error::InvalidQuery)?;
-            db.execute("INSERT OR REPLACE INTO intelligence VALUES(1,?)", [data])?;
-        }
-        Ok(value)
-    })
+            Some(raw) => serde_json::from_str(&raw).map_err(|_| "Invalid Intelligence data")?,
+        });
+    }
+    Ok(slot)
+}
+fn read<T>(core: &Core, f: impl FnOnce(&Registry) -> T) -> Result<T, String> {
+    let slot = cached(core)?;
+    Ok(f(slot.as_ref().expect("loaded registry")))
+}
+fn persist<T>(core: &Core, f: impl FnOnce(&mut Registry) -> T) -> Result<T, String> {
+    let mut slot = cached(core)?;
+    let mut state = slot.take().expect("loaded registry");
+    let result = f(&mut state);
+    state
+        .samples
+        .drain(..state.samples.len().saturating_sub(2000));
+    state.history.truncate(80);
+    let data = serde_json::to_string(&state).map_err(|e| e.to_string())?;
+    core.store
+        .with(|db| db.execute("INSERT OR REPLACE INTO intelligence VALUES(1,?)", [data]))?;
+    *slot = Some(state);
+    Ok(result)
 }
 fn update(core: &Core, f: impl FnOnce(&mut Registry)) {
-    if let Err(e) = registry(core, true, f) {
+    if let Err(e) = persist(core, f) {
         eprintln!("Lumen Intelligence: {e}");
     }
-}
-fn key(p: &Provider, id: &str) -> String {
-    format!("{}/{id}", p.id())
 }
 fn named(m: &ModelInfo) -> bool {
     !matches!(m.resolved_model(), "" | "auto" | "default") && m.resolved_model().len() <= 160
@@ -96,8 +71,20 @@ pub(crate) fn discover(core: &Core, a: &Account, models: &[ModelInfo]) {
     if !core.settings.lock().is_ok_and(|s| s.intelligence) {
         return;
     }
+    let at = now();
+    // A cached catalog can be consulted many times in a single turn.
+    if read(core, |r| {
+        models.iter().filter(|m| named(m)).take(512).all(|m| {
+            r.seen
+                .get(&key(&a.provider, m.resolved_model()))
+                .is_some_and(|last| (0..300_000).contains(&(at - last)))
+        })
+    })
+    .unwrap_or(false)
+    {
+        return;
+    }
     update(core, |r| {
-        let at = now();
         r.seen.retain(|_, t| at - *t < 90 * 86400000);
         for m in models.iter().filter(|m| named(m)).take(512) {
             if r.seen.len() < 2048 || r.seen.contains_key(&key(&a.provider, m.resolved_model())) {
@@ -193,7 +180,7 @@ impl Observation {
 pub fn intelligence_status(core: CoreRef<'_>) -> Result<Value, String> {
     let online = core.settings.lock().is_ok_and(|s| s.intelligence_online);
     let feed = feeds::Catalog::load(&core.root);
-    registry(&core, false, |r| {
+    read(&core, |r| {
         let mut counts = BTreeMap::new();
         for s in &r.samples {
             let c = counts.entry(&s.model).or_insert([0u32; 3]);
@@ -215,12 +202,18 @@ pub fn intelligence_status(core: CoreRef<'_>) -> Result<Value, String> {
 }
 #[crate::command]
 pub fn intelligence_reset(core: CoreRef<'_>) -> Result<(), String> {
+    let mut slot = core
+        .intelligence
+        .lock()
+        .map_err(|_| "Intelligence cache unavailable")?;
     core.store
-        .with(|db| db.execute("DELETE FROM intelligence", []).map(|_| ()))
+        .with(|db| db.execute("DELETE FROM intelligence", []))?;
+    *slot = None;
+    Ok(())
 }
 #[crate::command]
 pub fn intelligence_rollback(core: CoreRef<'_>, model: String) -> Result<(), String> {
-    registry(&core, true, |r| {
+    persist(&core, |r| {
         if !r.history.iter().any(|d| d.model == model) {
             return Err("Unknown promotion".to_string());
         }
@@ -237,7 +230,7 @@ async fn refresh(core: &Core, force: bool) -> Result<(), String> {
         return Err("Online updates disabled".into());
     }
     let result = feeds::refresh(&core.root, force).await;
-    if registry(core, false, |r| r.error.clone())? != result.clone().err() {
+    if read(core, |r| r.error.clone())? != result.clone().err() {
         update(core, |r| r.error = result.clone().err());
     }
     result
@@ -268,7 +261,7 @@ async fn evaluate(core: &Core, prefs: &AppSettings) -> Result<(), String> {
     let Ok(_permit) = core.inference.try_acquire() else {
         return Ok(());
     };
-    let recent = registry(core, false, |r| r.probes.clone())?;
+    let recent = read(core, |r| r.probes.clone())?;
     let usage = crate::read_usage(core)?;
     let mut candidates = Vec::new();
     for a in core
@@ -319,7 +312,7 @@ async fn evaluate(core: &Core, prefs: &AppSettings) -> Result<(), String> {
     if !reserve(core, limit)? {
         return Ok(());
     }
-    registry(core, true, |r| {
+    persist(core, |r| {
         r.probes.retain(|_, at| now() - *at < 7 * 86400000);
         r.probes.insert(model.clone(), now());
     })?;

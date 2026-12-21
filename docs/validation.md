@@ -18,9 +18,27 @@ The [P1 certification matrix](certification.md) maps each launch-critical area t
 
 - **Unit tests** (Vitest) for the sync cache (snapshots, event order, deduplication, reconnection), the transcript model, attention and recovery rules, sidebar ordering, Orchestra plan edits, plugin theme filtering and both language catalogs.
 - **Browser tests** (Playwright) drive the client against the real debug service with offline CLI fixtures: streaming and Stop, approvals and native questions (a secret answer is kept nowhere), quota resume, rewind, projects and conversations, accounts (an API key never reaches the page or any file of the service), Orchestra from questions to the team result and resume after a crash, settings, MCP, skills, a plugin panel confined to its sandbox, `/every`, task branches with Publish and Undo changes. Axe accessibility checks run on each surface; the gallery has keyboard, 150 % text and screenshot checks.
-- **Long transcripts.** 5,000 messages: first messages in about 0.3 s, all mounted in 4 to 5 s, 95th-percentile frame and typing gaps under 25 ms on the owner's machine. Windows UI Automation reaches the first and last fixture messages. Text inside an off-screen message can be absent from the accessibility tree.
+- **Long transcripts.** The 5,000-message fixture checks first paint, mounting, typing and frame gaps separately. Every message stays in the DOM for search and selection. Windows UI Automation reaches the first and last fixture messages. Text inside an off-screen message can be absent from the accessibility tree.
 - **Real app** over WebDriver. The shell starts the bundled service, relays events and restarts it after a crash. Reopening the shell restores the last conversation in its project and shows the partial reply once. A sandboxed plugin panel cannot call the shell.
 - **Security review** of the panels, the plugin protocol and the shell by a review agent; findings fixed before release. Not an independent audit.
+
+## Local performance measurements
+
+The [development probe](development.md#local-builds-and-performance) uses an isolated SQLite fixture and a debug build on Windows. The same probe was run against the beta.3 implementation and again after the refactor on 21 December 2026. Each cell shows the median of three warm passes. The prompt measurement includes reading the messages. The ranking measurement covers ten local decisions with 2,000 observations already recorded.
+
+| Operation | Beta.3 | After refactoring |
+| --- | ---: | ---: |
+| Read 5,000 messages and replay 100 events | 78.62 ms | 5.07 ms |
+| Prepare a prompt | 277.63 ms | 29.12 ms |
+| Compare two models ten times | 49.84 ms | 0.13 ms |
+
+These timings exclude model inference, network latency and rendering. The first call after opening or resetting the Intelligence registry still loads it from SQLite. The first database open after upgrading also builds indexes for the session list and Orchestra recovery.
+
+Three runs of the separate Edge fixture with 5,000 messages took 126–712 ms to show the newest messages and 8.59–9.19 s to mount the entire conversation. The 95th percentile ranged from 17 to 33 ms for frame gaps and 11 to 27 ms for keydown to the next animation callback. The callback uses the current clock because a frame timestamp can precede the key event. Earlier typing measurements used the frame timestamp and are unsuitable for comparison. On Windows, UI Automation found the first and last markers, but missed the off-screen middle marker.
+
+For incremental Rust checks, two isolated source trees shared a Cargo target directory. Each tree had its own warmup with the original 60-character limit in `turns.rs` (`title_of`). Changing the limit to 61, 62 and 63 in succession gave a median `cargo check -p lumen-daemon` time of 2.48 s on beta.3 and 2.24 s after the refactor. Cargo rechecked only the coordinator and daemon for each edit. The repository keeps the 60-character limit.
+
+Repeating the same sequence with `cargo build -p lumen-core` gave 6.52, 7.61 and 7.04 s on beta.3 and 3.36, 3.44 and 3.42 s after the refactor. The median fell from 7.04 to 3.42 s. These incremental library timings exclude linking the daemon, compiling third-party dependencies from scratch and packaging the desktop app.
 
 ## Worktree and Publish
 
@@ -29,6 +47,9 @@ The [P1 certification matrix](certification.md) maps each launch-critical area t
 - **Live run** on a disposable private GitHub repository with Claude Code. Worktree, commit, Publish, green CI and merge all worked. The run found and fixed three bugs: a line-ending commit, a premature `gh pr merge --auto`, and a missing Claude session.
 
 ## Current release evidence
+
+- **1.0.0-beta.4.** Windows pre-release checks on the refactor passed 578 Rust workspace tests, nine desktop tests, 152 Vitest tests, 109 functional browser tests and the separate transcript benchmark. The real desktop app recovered after a daemon crash. The service smoke test passed on rerun after one restart timeout. The online catalog check used public metadata. No paid inference or live purchase was required. See the [performance results](#local-performance-measurements).
+- **1.0.0-beta.3.** The [previous release](https://github.com/Andrea17982/Lumen/releases/tag/v1.0.0-beta.3) introduced Lumen Intelligence. Its tagged documentation preserves the original permissions and validation scope.
 
 - **1.0.0-beta.2 (17 Dec 2026).** A full audit of the service, client and harness (eight parallel reviews, each finding checked against the code; four reviews of the fixes) preceded the release. On Windows: Rust workspace tests (543 run, 17 ignored, including new regression tests for restricted-profile MCP startup, destructive-command spellings, the audit-log crash, plugin `localhost.` URLs and routine overflow), Clippy with warnings denied, formatting, the daemon smoke test, docs/version checks, typecheck, 149 Vitest tests (new CRLF streaming test) and the Playwright UI suites (100 passed; the 8 gallery screenshot comparisons also differ on this machine without the changes). CI and the release-builds workflow repeat the checks and the installed-package lifecycle on Windows, macOS and Linux. No live provider turn, login or payment was tested for this release.
 - **1.0.0-beta.1 (16 Dec 2026).** Windows checks passed the full Rust workspace tests, Clippy, formatting, the daemon smoke test (now including Antigravity catalog, read-only turn, quota stop and Stop with owned children) and docs/version checks; the web job passed typecheck, 144 Vitest tests and the Playwright UI suites; real WebDriver app tests passed. The release-builds workflow packages Windows, macOS and Linux installers and runs the installed-package lifecycle job (install, fixture worktree turn, reopen, reinstall/upgrade, reopen) on all three OSes. See the [P1 certification matrix](certification.md) for the per-area evidence and explicit gaps (no live Claude/Codex turns in this pass, no Polar test-mode purchases at release time, NVDA/Narrator acceptance pending owner). No live login or payment was tested for this release.

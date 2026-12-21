@@ -250,7 +250,7 @@ impl Limits {
     pub fn eligible_model(&self, account: &str, model: &str, now: i64) -> bool {
         self.model_cooldown.lock().is_ok_and(|mut cooldown| {
             cooldown.retain(|_, until| *until > now);
-            !cooldown.contains_key(&(account.into(), model.into()))
+            cooldown.is_empty() || !cooldown.contains_key(&(account.into(), model.into()))
         })
     }
     pub fn record_turn(&self, account: &str, now: i64) {

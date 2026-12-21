@@ -15,12 +15,12 @@ pub enum Provider {
     Googleapi,
 }
 impl Provider {
-    pub(crate) fn from_id(id: &str) -> Option<Self> {
+    pub fn from_id(id: &str) -> Option<Self> {
         use serde::de::value::{Error, StrDeserializer};
         Self::deserialize(StrDeserializer::<Error>::new(id)).ok()
     }
 
-    pub(crate) fn id(&self) -> String {
+    pub fn id(&self) -> String {
         match serde_json::to_value(self) {
             Ok(serde_json::Value::String(id)) => id,
             _ => unreachable!("provider is a unit enum serialized as a string"),
@@ -360,7 +360,7 @@ fn mirror_file(from: &std::path::Path, to: &std::path::Path) {
     let _ = std::fs::write(to, data);
 }
 
-pub(crate) fn mirror_dir(from: &std::path::Path, to: &std::path::Path, depth: u8) {
+pub fn mirror_dir(from: &std::path::Path, to: &std::path::Path, depth: u8) {
     if depth > 6 {
         return;
     }
@@ -547,3 +547,6 @@ mod share_tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 }
+
+pub mod activity;
+pub mod wire;

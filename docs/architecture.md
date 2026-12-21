@@ -6,7 +6,15 @@ The local daemon owns storage, accounts, process and API execution, permissions,
 
 | Crate | Role |
 | --- | --- |
-| `lumen-core` | All domain logic (modules below). |
+| `lumen-core` | Coordinates turns, provider connections, permissions and the commands below. |
+| `lumen-models` | Shared types, activity merging and the 16 KiB activity projection. |
+| `lumen-storage` | SQLite schema, migrations, transcript paging, journal replay and persistence. |
+| `lumen-providers` | Request and response formats for the three official API protocols. |
+| `lumen-intelligence` | Public metadata feeds, evidence and model comparisons. The daemon owns the registry and checks account permissions. |
+| `lumen-orchestra` | Task scheduling, quotas and account selection. |
+| `lumen-worktree` | Git operations, private indexes and child process ownership. |
+| `lumen-code-mode` | QuickJS runtime and sandbox. The host supplies the permitted tools. |
+| `lumen-browser` | Screen capture and image handling. The Moli broker stays in the daemon. |
 | `lumen-daemon` | Service entry point. Also runs as helpers for agent CLIs: `--lumen-code-mcp`, `--lumen-browser-mcp`, `--lumen-plugin-mcp`, `--lumen-graph-mcp`, `--lumen-gatekeeper-mcp`, `--lumen-native-account-mcp` and `--lumen-shared-stdio` (plus `--lumen-group-guard` and `--lumen-owned-child` on Unix). |
 | `lumen-ipc` | Local transport, peer authentication, protocol and build checks. |
 | `lumen-commands` | Typed command boundary. |
@@ -18,21 +26,21 @@ The local daemon owns storage, accounts, process and API execution, permissions,
 | --- | --- |
 | `turns.rs`, `router.rs`, `classify.rs` | Direct/Auto/review lifecycle, routing, classification |
 | `intelligence/mod.rs`, `intelligence/rank.rs` | Observed provider models, task outcomes, candidate comparisons, exclusions and recent decisions |
-| `intelligence/feeds.rs`, `intelligence/bench.rs` | Optional rate and benchmark downloads, synthetic tests and deterministic scoring |
+| `intelligence/bench.rs` | Synthetic tests and deterministic scoring |
 | `personal.rs` | The user's Auto choices by kind and difficulty of request, recency-weighted preferences, global across projects |
 | `native_claude.rs`, `approvals_codex.rs` | Native Claude stream; Codex app-server |
 | `opencode.rs`, `opencode_acp.rs`, `cursor.rs`, `droid.rs` | OpenCode catalogs and ACP; Cursor and Factory Droid headless runners |
-| `api.rs`, `api_wire.rs`, `api_tools.rs` | Keychain and reservations; three wire formats; cache usage and pricing; host file/command tools |
-| `approvals.rs`, `interactions.rs`, `activity.rs` | Scoped approvals, questions, activity and child streams |
+| `api.rs`, `api_tools.rs` | Keychain and reservations; cache usage and pricing; host file/command tools |
+| `approvals.rs`, `interactions.rs` | Scoped approvals, questions, activity and child streams |
 | `capability_catalog.rs`, `integrations.rs`, `native_mcp.rs`, `shared_tools.rs` | Adapter contract, integration discovery, account gateway, shared MCP client |
 | `providers.rs`, `catalog.rs`, `proc.rs` | CLI launch, isolation, metadata, process-tree cancellation |
-| `orchestra.rs`, `scheduling.rs` | Task graph, worker worktrees, caps, integration, recovery |
+| `orchestra.rs` | Task graph, worker worktrees, caps, integration, recovery |
 | `browser.rs`, `ollama.rs`, `ollama_agent.rs` | Moli broker and MCP proxy; Ollama discovery and tool loop |
-| `store.rs`, `migrations.rs`, `workstate.rs` | SQLite, migrations, durable task ledger |
+| `store.rs`, `workstate.rs` | Persistence hooks and durable task ledger |
 | `context.rs`, `codegraph.rs`, `graph_mcp.rs`, `impact.rs` | Context and the lean-replies rules, pattern graph, pre/post-edit impact |
 | `diagnostics.rs`, `validation.rs`, `shellfilter.rs`, `projecttools.rs` | LSP diagnostics, project checks, compact tool output |
 | `autonomy.rs` | Action classes, audit log, restore safety, untrusted-content gating |
-| `gitops.rs`, `workspace.rs`, `review.rs` | Private-index checkpoints, folder changes, diffs |
+| `workspace.rs`, `review.rs` | Folder changes and diffs |
 | `task_worktree.rs`, `pr_watch.rs` | The worktree of a task on a named branch or pull request, Publish/Discard, follow-up of published pull requests |
 | `code_mode.rs`, `code_mcp.rs`, `rlm.rs` | Code Mode: turn-local JavaScript, its MCP helper, nested `llm()` queries |
 | `plugins.rs` | Plugin manifests, declared permissions, plugin MCP servers |
@@ -45,7 +53,6 @@ The local daemon owns storage, accounts, process and API execution, permissions,
 | `repair.rs` | Repair Lumen (database check and backup, stale turns, leftover task folders) |
 | `compact_shell.rs` | Claude Code in Autopilot: the bundled RTK OSS edition as a Bash `PreToolUse` hook (`--settings`), PATH and a private savings history |
 | `license.rs` | Lumen Pro licence: activation, validation and deactivation with Polar's public licence endpoints, the key in the OS keychain, a daily check with 14 days offline. `SHIPPED` is on in the 1.0 beta; the store opens when build-time Polar store identifiers and purchase URL are configured (empty in the beta: activation says "not on sale yet" and no purchase button is shown) |
-| `models.rs`, `wire.rs` | Shared data types; the client wire format and its 16 KiB activity bound |
 | `adapter_contract.rs` | What each adapter declares it supports, the source for execution decisions and the settings matrix |
 | `mcp_projection.rs`, `shared_http.rs` | Projection of large JSON MCP results; the official Streamable HTTP MCP client |
 | `message_queue.rs`, `onboarding.rs` | Messages queued while a turn runs; first-launch setup and tour state |

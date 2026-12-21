@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 /// Activity kinds whose text is plain tool output or diff text, never parsed as JSON.
-pub(crate) const BOUNDED: [&str; 7] = [
+pub const BOUNDED: [&str; 7] = [
     "tool",
     "command",
     "file",
@@ -15,13 +15,13 @@ pub(crate) const BOUNDED: [&str; 7] = [
     "code",
     "verify",
 ];
-pub(crate) const LIMIT: usize = 16 * 1024;
+pub const LIMIT: usize = 16 * 1024;
 /// Tool output and diffs the store keeps, in bytes. Longer text is cut once, with a visible
 /// marker, before it is stored, digested or sent, so a digest always finds the same text again.
-pub(crate) const KEPT: usize = 1024 * 1024;
+pub const KEPT: usize = 1024 * 1024;
 
 /// Applies the store's cap to tool output and diffs. `code` holds JSON and is bounded by script.
-pub(crate) fn keep(kind: &str, text: &mut String) {
+pub fn keep(kind: &str, text: &mut String) {
     if kind == "code" || !BOUNDED.contains(&kind) || text.len() <= KEPT {
         return;
     }
@@ -46,7 +46,7 @@ fn digest(text: &str) -> String {
 }
 
 /// Shortens `text` in place when it is oversized and returns the detail reference.
-pub(crate) fn bound(kind: &str, text: &mut String) -> Option<Value> {
+pub fn bound(kind: &str, text: &mut String) -> Option<Value> {
     let limit = if kind == "code-output" {
         24 * 1024
     } else {
@@ -94,7 +94,7 @@ pub(crate) fn bound(kind: &str, text: &mut String) -> Option<Value> {
 }
 
 /// Bounds one activity object (`{kind,text}`) for the wire.
-pub(crate) fn project_activity(activity: &mut Value) {
+pub fn project_activity(activity: &mut Value) {
     let kind = activity["kind"].as_str().unwrap_or("").to_string();
     // Most rows need no change: skip copying their text (it can be up to `KEPT`).
     let short = activity["text"]
@@ -125,7 +125,7 @@ pub(crate) fn project_activity(activity: &mut Value) {
 }
 
 /// Bounds every activity in message snapshots.
-pub(crate) fn project_messages(messages: &mut [Value]) {
+pub fn project_messages(messages: &mut [Value]) {
     for m in messages {
         if let Some(rows) = m["activity"].as_array_mut() {
             rows.iter_mut().for_each(project_activity);
@@ -135,7 +135,7 @@ pub(crate) fn project_messages(messages: &mut [Value]) {
 
 /// Keeps the last `limit` messages before the one with id `before` (or before the end), so a
 /// client can read a long session from the newest messages backwards in bounded replies.
-pub(crate) fn page(
+pub fn page(
     messages: &mut Vec<Value>,
     before: Option<&str>,
     limit: Option<usize>,
@@ -154,7 +154,7 @@ pub(crate) fn page(
 }
 
 /// Full text of a bounded activity, found by the digest the projection sent.
-pub(crate) fn detail(messages: &[Value], message: &str, wanted: &str) -> Option<String> {
+pub fn detail(messages: &[Value], message: &str, wanted: &str) -> Option<String> {
     messages
         .iter()
         .find(|m| m["id"] == message)?
@@ -189,7 +189,7 @@ mod tests {
         let mut rows = vec![];
         crate::activity::record(
             &mut rows,
-            crate::models::Activity {
+            crate::Activity {
                 kind: "tool".into(),
                 text: output.clone(),
             },
@@ -252,7 +252,7 @@ mod tests {
         let mut rows = vec![];
         crate::activity::record(
             &mut rows,
-            crate::models::Activity {
+            crate::Activity {
                 kind: "code".into(),
                 text: json!({"id":"run","script":script}).to_string(),
             },

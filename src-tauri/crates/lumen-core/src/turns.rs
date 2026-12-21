@@ -1535,7 +1535,7 @@ pub(crate) async fn resume_prompt(
         .rev()
         .filter(|m| !exclude.contains(&m.id.as_str()))
         .find_map(native_of);
-    let owned = crate::workstate::owned_context(core, s).ok()?;
+    let owned = crate::workstate::owned_context_from(core, s, &messages, &[]).ok()?;
     let old_context = previous_native
         .as_ref()
         .and_then(|n| n.context_revision.as_ref());
@@ -1767,45 +1767,41 @@ async fn stage_observed(
     let mut native: Option<String> = None;
     let retry_cancel = cancel.clone();
     let prefs = crate::settings::AppSettings::load(&core.root);
-    let rlm_sources = if (a.provider.is_api() && prefs.code_mode == crate::settings::CodeMode::On)
+    let capture_sources = (a.provider.is_api() && prefs.code_mode == crate::settings::CodeMode::On)
         || (a.provider == Provider::Ollama && prefs.ollama_code_models.contains(&selected.id))
-        || crate::code_mcp::enabled(&prefs, &a.provider)
-    {
+        || crate::code_mcp::enabled(&prefs, &a.provider);
+    let (rlm_sources, automatic) = if capture_sources || a.provider.is_api() {
         let messages = core.store.messages(&s.id)?;
-        let attachments = messages
+        let options = messages
             .iter()
             .rev()
             .find(|m| m.role == "user")
             .and_then(|m| m.activity.iter().find(|a| a.kind == "run-options"))
-            .and_then(|a| serde_json::from_str::<RunOptions>(&a.text).ok())
-            .map(|options| options.attachments)
-            .unwrap_or_default();
-        let accounts = core
-            .store
-            .accounts()?
-            .into_iter()
-            .filter(|a| !core.limits.cooling(&a.id, now()))
-            .collect();
-        let mut sources = crate::rlm::Sources::new(accounts);
-        sources.capture(&workspace, &attachments, &messages);
-        Some(sources)
+            .and_then(|a| serde_json::from_str::<RunOptions>(&a.text).ok());
+        let automatic = a.provider.is_api() && options.as_ref().is_some_and(|o| o.mode == "auto");
+        let sources = if capture_sources {
+            let attachments = options.map(|o| o.attachments).unwrap_or_default();
+            let accounts = core
+                .store
+                .accounts()?
+                .into_iter()
+                .filter(|a| !core.limits.cooling(&a.id, now()))
+                .collect();
+            let mut sources = crate::rlm::Sources::new(accounts);
+            sources.capture(&workspace, &attachments, &messages);
+            Some(sources)
+        } else {
+            None
+        };
+        (sources, automatic)
     } else {
-        None
+        (None, false)
     };
     let mut awaiting_input = false;
     let result = providers::execute_with_images(
         providers::Invocation {
             rlm: rlm_sources.as_ref(),
-            automatic: a.provider.is_api()
-                && core
-                    .store
-                    .messages(&s.id)?
-                    .iter()
-                    .rev()
-                    .find(|m| m.role == "user")
-                    .and_then(|m| m.activity.iter().find(|a| a.kind == "run-options"))
-                    .and_then(|a| serde_json::from_str::<RunOptions>(&a.text).ok())
-                    .is_some_and(|o| o.mode == "auto"),
+            automatic,
             browser: None,
             browser_scope: Some(&s.id),
             browser_artifacts: Some(std::path::Path::new(&s.workspace)),
@@ -2526,8 +2522,8 @@ pub(crate) async fn build_prompt(
         }
     }
     let map = repo_references(core, s, &workspace, &messages).await;
-    let state = crate::workstate::context(core, s, options.access())?;
-    let owned = crate::workstate::owned_context_excluding(core, s, exclude)?;
+    let state = crate::workstate::context(core, s, options.access(), &messages)?;
+    let owned = crate::workstate::owned_context_from(core, s, &messages, exclude)?;
     let history = fit_history(&messages, &history, exclude, 100_000);
     // Without a native session the whole chat is replayed as text, and a small local model
     // otherwise repeats its earlier replies before answering.
@@ -2578,52 +2574,54 @@ const LEAN_CLOSE: &str = "</lumen-lean>\n";
 /// Chat history as the CLI receives it. Estimates pass `write` false: long pasted logs are shown
 /// as excerpts without saving the full copy to the project.
 fn history_text(messages: &[Message], workspace: &Path, exclude: &[&str], write: bool) -> String {
-    messages
+    let mut history = String::new();
+    for m in messages
         .iter()
         .filter(|m| !exclude.contains(&m.id.as_str()))
-        .map(|m| {
-            let text = if m.role == "user" && write {
-                context::spill(workspace, &m.text).0
-            } else if m.role == "user" {
-                context::shown_text(&m.text)
-            } else {
-                m.text.clone()
-            };
-            let files: Vec<String> = m
-                .activity
-                .iter()
-                .filter(|a| a.kind == "file")
-                .take(12)
-                .map(|a| {
-                    a.text
-                        .lines()
-                        .next()
-                        .unwrap_or("")
-                        .chars()
-                        .take(160)
-                        .collect()
-                })
-                .collect();
-            let files = if files.is_empty() {
-                String::new()
-            } else {
-                format!("\n[files changed in this turn: {}]", files.join("; "))
-            };
-            let answers = crate::interactions::answer_context(&m.activity).join("\n");
-            format!(
-                "{}:\n{}{}{}",
-                m.role,
-                text,
-                files,
-                if answers.is_empty() {
-                    String::new()
-                } else {
-                    format!("\n{answers}")
-                }
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("\n\n")
+    {
+        if !history.is_empty() {
+            history.push_str("\n\n");
+        }
+        history.push_str(&m.role);
+        history.push_str(":\n");
+        if m.role != "user" {
+            history.push_str(&m.text);
+        } else if write {
+            history.push_str(&context::spill(workspace, &m.text).0);
+        } else {
+            history.push_str(&context::shown_text(&m.text));
+        }
+        let files: Vec<String> = m
+            .activity
+            .iter()
+            .filter(|a| a.kind == "file")
+            .take(12)
+            .map(|a| {
+                a.text
+                    .lines()
+                    .next()
+                    .unwrap_or("")
+                    .chars()
+                    .take(160)
+                    .collect()
+            })
+            .collect();
+        if !files.is_empty() {
+            history.push_str("\n[files changed in this turn: ");
+            history.push_str(&files.join("; "));
+            history.push(']');
+        }
+        let answers = crate::interactions::answer_context(&m.activity).join("\n");
+        if !answers.is_empty() {
+            history.push('\n');
+            history.push_str(&answers);
+        }
+        // Preserve overflow for fit_history and spill user files in original order.
+        if history.len() > 800_000 {
+            history = tail_chars(&history, 100_001);
+        }
+    }
+    history
 }
 
 /// The history the prompt can hold: the latest turns, plus the chat's first request when it
@@ -2652,13 +2650,12 @@ user:
 
 /// The last `max` characters, where the most recent turns are.
 fn tail_chars(text: &str, max: usize) -> String {
-    text.chars()
+    let start = text
+        .char_indices()
         .rev()
-        .take(max)
-        .collect::<String>()
-        .chars()
-        .rev()
-        .collect()
+        .nth(max)
+        .map_or(0, |(i, ch)| i + ch.len_utf8());
+    text[start..].to_owned()
 }
 
 fn permission_text(access: AccessMode) -> &'static str {
@@ -4175,7 +4172,7 @@ mod resume_tests {
             .unwrap();
         f.core.catalogs.lock().unwrap().insert(
             claude.id.clone(),
-            (std::time::Instant::now(), catalog_with("opus")),
+            (std::time::Instant::now(), catalog_with("opus").into()),
         );
         usage_json(&f.root.join("usage.json"), &claude.id, 100.0, 7_200_000);
         let hint =
@@ -4209,7 +4206,7 @@ mod resume_tests {
             .unwrap();
         f.core.catalogs.lock().unwrap().insert(
             claude.id.clone(),
-            (std::time::Instant::now(), catalog_with("haiku")),
+            (std::time::Instant::now(), catalog_with("haiku").into()),
         );
         usage_json(&f.root.join("usage.json"), &claude.id, 100.0, 7_200_000);
         // Exhausted, but its catalog cannot serve a tier-two task: no reason to wait.
@@ -4221,7 +4218,7 @@ mod resume_tests {
         // Exhausted with a suitable model but no readable reset time: ask without a time.
         f.core.catalogs.lock().unwrap().insert(
             claude.id.clone(),
-            (std::time::Instant::now(), catalog_with("opus")),
+            (std::time::Instant::now(), catalog_with("opus").into()),
         );
         f.core.limits.cool(&claude.id, now() + 60_000);
         let value = serde_json::json!([{
@@ -4570,6 +4567,28 @@ mod resume_tests {
             msg("u3", "user", vec![]),
         ];
         assert!(resumable(&chat, &[], &claude(), "/w", AccessMode::FileEdits).is_none());
+    }
+
+    #[test]
+    fn bounded_history_keeps_unicode_tail_and_first_request() {
+        let mut chat = vec![
+            msg("u1", "user", vec![]),
+            msg("a1", "assistant", vec![]),
+            msg("u2", "user", vec![]),
+        ];
+        chat[1].text = "🌎".repeat(220_000);
+        let full = format!(
+            "user:\ntext u1\n\nassistant:\n{}\n\nuser:\ntext u2",
+            chat[1].text
+        );
+        let bounded = history_text(&chat, std::path::Path::new("."), &[], false);
+        assert!(bounded.len() < full.len());
+        assert_eq!(
+            fit_history(&chat, &bounded, &[], 100_000),
+            fit_history(&chat, &full, &[], 100_000)
+        );
+        assert_eq!(tail_chars(&bounded, 100_000), tail_chars(&full, 100_000));
+        assert_eq!(tail_chars("🌎", 0), "");
     }
 
     #[test]

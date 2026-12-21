@@ -47,7 +47,8 @@ test(`a ${COUNT}-message conversation stays within the M0 budget`, async ({ page
     await page.evaluate(() => {
       const w = window as unknown as { typing: number[] };
       w.typing = [];
-      addEventListener('keydown', (e) => requestAnimationFrame((frame) => w.typing.push(frame - e.timeStamp)), true);
+      // The frame timestamp can predate the keydown when both fall in the same frame.
+      addEventListener('keydown', (e) => requestAnimationFrame(() => w.typing.push(performance.now() - e.timeStamp)), true);
     });
     await page.getByRole('textbox', { name: 'Describe what you want to do' }).pressSequentially('typing while the transcript mounts', { delay: 30 });
 

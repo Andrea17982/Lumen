@@ -1,6 +1,6 @@
 //! Transactional, versioned SQLite schema upgrades. A newer database is never downgraded.
 use rusqlite::Connection;
-pub(crate) const CURRENT: u32 = 8;
+pub const CURRENT: u32 = 8;
 fn column(c: &Connection, table: &str, name: &str) -> rusqlite::Result<bool> {
     let mut q = c.prepare(&format!("PRAGMA table_info({table})"))?;
     let rows = q.query_map([], |r| r.get::<_, String>(1))?;
@@ -64,6 +64,10 @@ pub fn run(c: &mut Connection) -> Result<(), String> {
             )?;
             tx.pragma_update(None, "user_version", next)?;
         }
+        // Keep startup recovery proportional to Orchestra messages after the first upgrade.
+        tx.execute_batch(r#"CREATE INDEX IF NOT EXISTS messages_orchestra ON messages(session_id,created_at)
+            WHERE instr(activity,'"kind":"orchestra"') > 0;
+            CREATE INDEX IF NOT EXISTS sessions_list ON sessions(pinned DESC,sort_order DESC,updated_at DESC);"#)?;
         // Additive metadata. Older binaries can open the same database without dropping the queue.
         // 0.17.0 kept a message taken back to the composer as claimed=2: listed as queued but
         // never sent. It returns to the queue it was shown in.

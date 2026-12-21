@@ -1,13 +1,7 @@
 use crate::{event, models::RunOptions, turns::PreparingJob, Core, CoreRef};
 use std::sync::Arc;
 
-#[derive(serde::Serialize)]
-pub(crate) struct Queued {
-    pub id: String,
-    pub text: String,
-    pub starting: bool,
-}
-
+use lumen_storage::Queued;
 #[crate::command]
 fn queue_message(
     core: CoreRef<'_>,

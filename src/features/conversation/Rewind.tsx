@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useRef, useState } from 'react';
-import { Button, ConfirmDialog } from '../../design/components';
+import { MessageAction, ConfirmDialog } from '../../design/components';
 import { useT } from '../../i18n';
 import type { RewindPreview } from '../../protocol/types';
 import s from './Conversation.module.css';
@@ -16,9 +16,9 @@ export function RewindButton({ messageId }: { messageId: string }) {
   const host = useContext(RewindContext);
   if (!host.enabled) return null;
   return (
-    <Button variant="plain" onPress={() => host.start(messageId)}>
+    <MessageAction onClick={() => host.start(messageId)}>
       {t.recovery.rewind}
-    </Button>
+    </MessageAction>
   );
 }
 

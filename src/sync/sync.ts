@@ -641,9 +641,11 @@ function highest(messages: Message[]) {
 export function apply(transcript: Transcript, event: RunEvent): Transcript {
   if (event.seq !== undefined && event.seq <= transcript.seq) return transcript;
   const seq = Math.max(transcript.seq, event.seq ?? 0);
-  const index = transcript.messages.findIndex((m) => m.id === event.messageId);
+  // Streaming normally updates the last message. IDs are unique across pages.
+  const index = transcript.messages.findLastIndex((m) => m.id === event.messageId);
   const current: Message = index >= 0 ? transcript.messages[index] : { id: event.messageId, role: 'assistant', text: '', activity: [], eventSeq: 0 };
   const message = fold(current, event);
+  if (message === current && index >= 0) return seq === transcript.seq ? transcript : { ...transcript, seq };
   const messages = index >= 0 ? transcript.messages.with(index, message) : [...transcript.messages, message];
   return { ...transcript, messages, seq };
 }

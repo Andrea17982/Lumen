@@ -1,6 +1,6 @@
 //! Advisory public metadata. No prompt, project, account, model ID or provider
 //! credential goes to either service. Only the API reservation path can authorize spend.
-use crate::models::{now, Provider};
+use lumen_models::{now, Provider};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -19,7 +19,7 @@ const CACHE: &str = "intelligence-feeds-v1.json";
 
 #[derive(Clone, Default, Serialize, Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Profile {
+pub struct Profile {
     pub input: Option<f64>,
     pub output: Option<f64>,
     pub cache_read: Option<f64>,
@@ -45,7 +45,7 @@ struct Data {
 }
 
 #[derive(Default, Clone)]
-pub(crate) struct Catalog(Arc<Data>);
+pub struct Catalog(Arc<Data>);
 
 // A daemon serves a single data root. Keep the root in the key for isolation.
 static MEMORY: Mutex<Option<(PathBuf, Catalog)>> = Mutex::new(None);
@@ -65,7 +65,7 @@ fn age(timestamp: i64) -> i64 {
 }
 
 impl Catalog {
-    pub(crate) fn load(root: &Path) -> Self {
+    pub fn load(root: &Path) -> Self {
         let mut slot = MEMORY.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((path, catalog)) = slot.as_ref() {
             if path == root {
@@ -84,7 +84,7 @@ impl Catalog {
         catalog
     }
 
-    pub(crate) fn status(&self) -> Value {
+    pub fn status(&self) -> Value {
         json!({
             "updatedAt":self.0.updated,
             "benchmarkAt":self.0.benchmark_at,
@@ -95,7 +95,7 @@ impl Catalog {
         })
     }
 
-    pub(crate) fn lookup(&self, provider: &Provider, id: &str) -> Profile {
+    pub fn lookup(&self, provider: &Provider, id: &str) -> Profile {
         let lab = match provider {
             Provider::Gpt | Provider::Openaiapi => "openai",
             Provider::Claude | Provider::Anthropicapi => "anthropic",
@@ -292,7 +292,7 @@ fn save(root: &Path, data: Data) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) async fn refresh(root: &Path, force: bool) -> Result<(), String> {
+pub async fn refresh(root: &Path, force: bool) -> Result<(), String> {
     let mut previous = REFRESH.lock().await;
     if let Some(last) = previous.as_ref() {
         let hold = if !force && last.result.is_err() {
@@ -450,7 +450,7 @@ mod tests {
 
     #[test]
     fn disk_cache_survives_restart_and_handles_invalid_data() {
-        let root = std::env::temp_dir().join(crate::models::id());
+        let root = std::env::temp_dir().join(lumen_models::id());
         fs::create_dir(&root).unwrap();
         fs::write(root.join(CACHE), b"invalid").unwrap();
         assert_eq!(Catalog::load(&root).status()["models"], 0);
@@ -461,3 +461,5 @@ mod tests {
         fs::remove_dir_all(&root).unwrap();
     }
 }
+
+pub mod rank;
