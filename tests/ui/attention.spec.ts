@@ -250,7 +250,13 @@ test("Auto's choice reads in Italian, runs the model picked instead and is propo
     await composer.getByRole('button', { name: /Agente/ }).click();
     await expect(page.getByRole('option', { name: 'Auto' })).toHaveCount(0);
     await page.getByRole('option', { name: CLAUDE }).click();
-    await expect(composer.getByRole('combobox', { name: 'Modello' })).toBeVisible();
+    const model = composer.getByRole('combobox', { name: 'Modello' });
+    await model.fill('Opus');
+    await expect(page.getByRole('option', { name: /Opus/ })).toHaveCount(1);
+    await page.getByRole('option', { name: 'Opus 5.5 fixture' }).click();
+    await composer.getByRole('button', { name: 'Aggiorna modelli Claude Code' }).click();
+    await expect(composer.getByText('Modelli Claude Code aggiornati.')).toBeVisible();
+    await expect(model).toHaveValue('Opus 5.5 fixture');
     await composer.getByRole('button', { name: 'Usa questo modello' }).click();
     await expect(page.getByRole('log').getByText(/^Scelto /)).toBeVisible({ timeout: 30_000 });
     await expect(page.getByRole('region', { name: 'La scelta di Auto' })).toHaveCount(0);
@@ -259,6 +265,7 @@ test("Auto's choice reads in Italian, runs the model picked instead and is propo
 
     const second = await ask();
     expect(second.plan.accountId).toBe(claudeId);
+    await expect(second.card).toContainText('Opus 5.5');
     await expect(second.card).toContainText('In base a cosa hai scelto per richieste simili.');
     await second.card.getByRole('button', { name: 'Va bene' }).click();
     await expect(page.getByRole('log').getByText('Scelta di Auto confermata')).toBeVisible({ timeout: 30_000 });
