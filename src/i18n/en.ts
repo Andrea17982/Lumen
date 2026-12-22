@@ -796,6 +796,8 @@ export const en = {
     policies: { budget: 'Save quota', default: 'Balanced', quality: 'Best quality' },
     model: 'Model',
     refreshModels: 'Refresh ChatGPT models',
+    refreshClaude: 'Refresh Claude Code models',
+    claudeRefreshed: 'Claude Code models refreshed.',
     refreshed: 'ChatGPT models refreshed.',
     checkModel: 'The previous model is unavailable. Check the selection before sending.',
     consoleCredit: 'console credit',
