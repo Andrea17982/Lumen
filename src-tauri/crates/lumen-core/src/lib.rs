@@ -1333,16 +1333,21 @@ fn remember_project(
         return Err("Only a fact an assistant proposed can be saved".into());
     }
     let s = core.store.session(&id)?;
-    memory::load(std::path::Path::new(&s.workspace))?;
-    let saved = context::save_memory(
-        std::path::Path::new(&s.workspace),
-        vec![fact],
+    let workspace = std::path::Path::new(&s.workspace);
+    memory::load(workspace)?;
+    context::save_memory(
+        workspace,
+        vec![fact.clone()],
         crate::models::now() / 1000,
         &s.title,
     );
+    // Also true for a fact that was already there; false when the write failed or was refused.
+    if !memory::load(workspace)?.contains(&fact) {
+        return Err("The fact could not be saved to LUMEN.md".into());
+    }
     reply.activity.push(crate::models::Activity {
         kind: "memory-saved".into(),
-        text: saved.join("\n"),
+        text: fact,
     });
     core.store.save_message(&id, &reply)
 }

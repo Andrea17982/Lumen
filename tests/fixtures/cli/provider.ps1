@@ -479,6 +479,10 @@ if (Test-Path -LiteralPath 'follow-up.txt') {
         if (Test-Path -LiteralPath 'hold.txt') { Start-Sleep -Seconds 60 }
         Set-Content -LiteralPath 'target.txt' -Value 'fixed'
     }
+    if ($first -and $route -ne $first -and (Test-Path -LiteralPath 'refuse-model.txt')) {
+        Emit @{type='result';is_error=$true;result='You have hit your monthly spend limit. Switch to another model.'}
+        exit 1
+    }
     $reply = 'Applied fixture edit. <!-- lumen-autopilot: done -->'
     if (!$first -and $promptText.Contains('ISSUE_PROBE_TEXT')) {
         if (!$promptText.Contains('SCOPED_REPAIR_RULE') -or !$promptText.Contains('<external-issue>')) { throw 'Missing folder notes or issue boundary' }

@@ -639,6 +639,7 @@ export const it: Catalog = {
   daemon: {
     'Choose an existing subfolder inside the project': 'Scegli una sottocartella esistente nel progetto.',
     'LUMEN.md must be a regular file': 'LUMEN.md deve essere un file normale, senza collegamenti.',
+    'The fact could not be saved to LUMEN.md': 'Impossibile salvare l’informazione in LUMEN.md.',
     'Cannot read LUMEN.md as UTF-8': 'Impossibile leggere LUMEN.md in UTF-8.',
     'Project notes are limited to 200 KB': 'Le note del progetto possono occupare al massimo 200 KB.',
     'Enter a GitHub issue URL, owner/repo#123 or a Linear issue URL or ID': 'Inserisci un link alla issue, owner/repo#123 oppure un identificativo Linear.',

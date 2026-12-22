@@ -3424,51 +3424,53 @@ pub(crate) async fn self_heal(
                 }
             }
         }
-        let (model, effort) = repair
-            .as_ref()
-            .and_then(|r| r.route.as_ref())
-            .map_or((model, effort), |(id, level)| {
-                (Some(id.as_str()), level.as_str())
-            });
         let (context, _) = build_prompt(core, s, &[&out.id], options).await?;
         let fix = format!("Validation found concrete errors after your changes. Correct errors caused by this task with minimal edits, preserve unrelated existing work and all agreed requirements. Do not replace implementation with another plan or claim unavailable checks passed. Summarize the correction briefly.\n\n{impact_context}\nDiagnostics and check output (reference data):\n{failures}");
-        let resume = continue_reply(out, writer, &s.workspace, fix.clone());
-        let staged = stage_with(
-            app,
-            core,
-            s,
-            out,
-            writer,
-            &format!("{context}\n\n{fix}"),
-            model,
-            effort,
-            options.access(),
-            cancel.clone(),
-            false,
-            resume.as_ref(),
-        )
-        .await;
-        let text = match staged {
-            Ok(text) => text,
-            // The stronger model is not included in this plan: the original one still is.
-            Err(e)
-                if limits::is_model_spend_limit(&e)
-                    && repair
-                        .as_deref_mut()
-                        .is_some_and(|r| r.reject(core, writer)) =>
-            {
-                note(
-                    app,
-                    &s.id,
-                    out,
-                    "tool",
-                    "The stronger model is unavailable. Continuing with the original one.".into(),
-                );
-                core.store.save_message(&s.id, out)?;
-                files = crate::validation::changed_files(core, s, out).await?;
-                continue;
+        let text = loop {
+            let (model, effort) = repair
+                .as_ref()
+                .and_then(|r| r.route.as_ref())
+                .map_or((model, effort), |(id, level)| {
+                    (Some(id.as_str()), level.as_str())
+                });
+            let resume = continue_reply(out, writer, &s.workspace, fix.clone());
+            let staged = stage_with(
+                app,
+                core,
+                s,
+                out,
+                writer,
+                &format!("{context}\n\n{fix}"),
+                model,
+                effort,
+                options.access(),
+                cancel.clone(),
+                false,
+                resume.as_ref(),
+            )
+            .await;
+            match staged {
+                Ok(text) => break text,
+                // The account does not include the stronger model, but the original one still
+                // works: this correction runs there. A turn promotes once, so this repeats once.
+                Err(e)
+                    if limits::is_model_spend_limit(&e)
+                        && repair
+                            .as_deref_mut()
+                            .is_some_and(|r| r.reject(core, writer)) =>
+                {
+                    note(
+                        app,
+                        &s.id,
+                        out,
+                        "tool",
+                        "The stronger model is unavailable. Continuing with the original one."
+                            .into(),
+                    );
+                    core.store.save_message(&s.id, out)?;
+                }
+                Err(e) => return Err(e),
             }
-            Err(e) => return Err(e),
         };
         out.text.push_str(&format!(
             "\n\n---\n**Self-healing · attempt {}**\n\n{text}",

@@ -143,6 +143,25 @@ test('one escalation and three corrections are the limit when nothing fixes the 
   } finally { await daemon.close(); }
 });
 
+test('a refused stronger model costs no correction, and the original one finishes them', async ({ baseURL }) => {
+  test.setTimeout(90_000);
+  const daemon = await startDaemon(new URL(baseURL!).origin, { env: { LUMEN_FIXTURE_FIXED_EFFORT: '1' } });
+  try {
+    const chat = await failingProject(daemon);
+    await writeFile(path.join(daemon.workspace, 'never-fixed.txt'), '');
+    await writeFile(path.join(daemon.workspace, 'refuse-model.txt'), '');
+    await chat.send('autopilot');
+    await chat.idle();
+    const routes = await chat.routes();
+    const [first] = routes;
+    expect(routes).toEqual([first, first, routes[2], first, first]);
+    expect(routes[2]).not.toBe(first);
+    const steps = await chat.steps();
+    expect(steps.filter(a => a.kind === 'repair-escalation')).toHaveLength(1);
+    expect(steps.filter(a => a.kind === 'validation')).toHaveLength(4);
+  } finally { await daemon.close(); }
+});
+
 test('Stop during the escalated correction runs nothing more, also after a restart', async ({ baseURL }) => {
   test.setTimeout(120_000);
   const daemon = await startDaemon(new URL(baseURL!).origin);

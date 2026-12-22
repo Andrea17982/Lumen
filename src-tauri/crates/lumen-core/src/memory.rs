@@ -10,16 +10,6 @@ use std::{
 const INVALID: &str = "Choose an existing subfolder inside the project";
 const MAX_DEPTH: usize = 12;
 
-fn linked(meta: &fs::Metadata) -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        meta.file_attributes() & 0x400 != 0 // reparse points, including junctions
-    }
-    #[cfg(not(windows))]
-    meta.is_symlink()
-}
-
 fn valid(part: &str) -> bool {
     !part.is_empty()
         && !part.starts_with('.')
@@ -35,7 +25,7 @@ fn child(parent: &Path, part: &str) -> Option<PathBuf> {
     }
     let path = parent.join(part);
     let meta = fs::symlink_metadata(&path).ok()?;
-    (meta.is_dir() && !linked(&meta)).then_some(path)
+    (meta.is_dir() && !meta.is_symlink()).then_some(path)
 }
 
 pub fn directory(folder: &str, scope: &str) -> Result<PathBuf, String> {
@@ -58,7 +48,8 @@ pub fn load(folder: &Path) -> Result<String, String> {
     let path = folder.join(context::CONTEXT_FILE);
     match fs::symlink_metadata(&path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(String::new()),
-        Ok(meta) if meta.is_file() && !linked(&meta) => {}
+        // On Windows this also covers junctions, but not OneDrive files, which are not links.
+        Ok(meta) if meta.is_file() && !meta.is_symlink() => {}
         _ => return Err("LUMEN.md must be a regular file".into()),
     }
     let mut text = String::new();
@@ -150,8 +141,8 @@ pub fn notes(data: &Path, root: &Path, messages: &[Message]) -> String {
     let mut sections = Vec::new();
     // Reserve room for the most specific rules first, then present parents before children.
     for (_, dir) in dirs.into_iter().rev() {
-        let notes = context::read_context(&dir);
-        if notes.trim().is_empty() {
+        let loaded = load(&dir);
+        if loaded.as_ref().is_ok_and(|notes| notes.trim().is_empty()) {
             continue;
         }
         let rel = dir
@@ -159,6 +150,15 @@ pub fn notes(data: &Path, root: &Path, messages: &[Message]) -> String {
             .unwrap()
             .to_string_lossy()
             .replace('\\', "/");
+        let notes = match loaded {
+            Ok(notes) => notes,
+            Err(e) => {
+                sections.push(format!(
+                    "\nFolder notes ({rel}/LUMEN.md) were not loaded: {e}.\n"
+                ));
+                continue;
+            }
+        };
         let excerpt: String = notes.trim().chars().take(remaining.min(8000)).collect();
         remaining -= excerpt.chars().count();
         sections.push(format!(
@@ -240,6 +240,8 @@ mod tests {
         context::write_context(&root.join("src"), "").unwrap();
         let result = notes(&f.core.root, &root, &chat);
         assert!(result.contains("edited") && !result.contains("rule-src"));
+        fs::write(root.join("src/api/LUMEN.md"), [0xff, 0xfe]).unwrap();
+        assert!(notes(&f.core.root, &root, &chat).contains("(src/api/LUMEN.md) were not loaded"));
     }
 
     #[test]

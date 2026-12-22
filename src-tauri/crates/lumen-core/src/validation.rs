@@ -225,6 +225,9 @@ pub async fn run(
         return Err("Cancelled".into());
     }
     let mut reports = crate::diagnostics::run(root, files, cancel.clone()).await?;
+    if let Err(e) = crate::memory::load(root) {
+        reports.push(Report::unavailable("Project checks".into(), e));
+    }
     let selected = checks(root, files);
     if selected.len() > 8 {
         reports.push(Report::unavailable(
