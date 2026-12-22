@@ -128,6 +128,11 @@ test('the project panel saves notes to LUMEN.md, and the sidebar hides with Ctrl
   await scope.fill('../outside');
   await scope.press('Enter');
   await expect(panel.getByRole('alert')).toBeVisible();
+  // Back to the project's notes, so the next error is not mistaken for this one.
+  await scope.fill('');
+  await scope.press('Enter');
+  await expect(panel.getByRole('alert')).toHaveCount(0);
+  await expect(panel.getByRole('textbox', { name: 'Notes for every agent' })).toHaveValue('Use pnpm. Never push to main.');
   // A folder created after the error opens on a second try.
   await scope.fill('later');
   await scope.press('Enter');
