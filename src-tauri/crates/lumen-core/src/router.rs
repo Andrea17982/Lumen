@@ -837,10 +837,13 @@ fn is_alias(m: &ModelInfo) -> bool {
     matches!(m.id.as_str(), "default" | "auto")
 }
 /// Closest catalog model to a class; named models beat aliases, then catalog defaults break ties.
-pub fn select_tier(models: &[ModelInfo], target: i32) -> Option<&ModelInfo> {
+pub fn select_tier<'a>(
+    models: impl IntoIterator<Item = &'a ModelInfo>,
+    target: i32,
+) -> Option<&'a ModelInfo> {
     let mut latest = std::collections::HashMap::new();
     let versioned: Vec<_> = models
-        .iter()
+        .into_iter()
         .map(|model| (model, model_version(model)))
         .collect();
     for (model, version) in &versioned {

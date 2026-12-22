@@ -2,7 +2,7 @@
 import type { ComponentType } from 'react';
 import {
   ArrowLeft, ArrowRight, ArrowUp, ArrowsClockwise, CaretDown, CaretRight, ChatCircle, Check, Compass, Copy, DotsThree, File, Folder, Gear, Info,
-  MagnifyingGlass, Paperclip, Plus, Shield, SidebarSimple, Stop, Terminal, Warning, X,
+  MagnifyingGlass, Paperclip, Plus, Shield, SidebarSimple, Stop, Terminal, Ticket, Warning, X,
   type IconProps,
 } from '@phosphor-icons/react';
 
@@ -25,6 +25,7 @@ const icons = {
   alert: Warning,
   info: Info,
   paperclip: Paperclip,
+  ticket: Ticket,
   repeat: ArrowsClockwise,
   gear: Gear,
   chat: ChatCircle,

@@ -2,12 +2,13 @@ import { useEffect, useEffectEvent, useRef, useState, type ClipboardEvent, type 
 import { Button, IconButton, ModelSelect, Select } from '../../design/components';
 import { Icon } from '../../design/icons';
 import { formatNumber } from '../../i18n/format';
-import { useLocale, useT } from '../../i18n';
+import { daemonText, useLocale, useT } from '../../i18n';
 import { isCancelled, isSessionActive, type AccessMode, type AutoPolicy, type ModelInfo, type RunOptions, type Session } from '../../protocol/types';
 import { useSyncClient, useSyncState } from '../../sync/react';
 import { visibleText } from '../attention/requests';
 import { chooseAnother } from '../attention/AutoChoiceCard';
 import { claudeModels } from './claudeModels';
+import { IssueImport } from './IssueImport';
 import s from './Composer.module.css';
 
 const AUTO = 'auto';
@@ -492,6 +493,12 @@ ${current}` : sent));
             input.current?.focus();
             picker.current?.click();
           }} />
+          <IssueImport disabled={!connected || sending || attachments.length >= 50} onAttach={async (file, reference) => {
+            const path = await sync.call<string>('save_attachment', { data: await readBase64(file), name: file.name });
+            setAttachments((current) => [path, ...current]);
+            setText((current) => [current.trimEnd(), t.issue.draft(reference)].filter(Boolean).join('\n\n'));
+            requestAnimationFrame(() => input.current?.focus());
+          }} />
           </>}
           <span className={s.spacer} />
           {!choosing && tokens !== null && <span className={s.tokens}>{t.composer.tokens(formatNumber(locale, tokens))}</span>}
@@ -513,7 +520,7 @@ ${current}` : sent));
       )}
       {(error || queueState?.error) && (
         <p className={s.error} role="alert">
-          {error || queueState?.error}
+          {daemonText(t, error || queueState?.error || '')}
         </p>
       )}
     </form>

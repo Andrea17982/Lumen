@@ -52,6 +52,12 @@ Open **Settings → General → Lumen Intelligence** to inspect observed models,
 
 Local comparison and learning across projects are enabled by default. A completed response can still contain mistakes. Treat completion counts as operational signals, particularly when a project has no checks. **Exclude** blocks a model from future Intelligence promotions across projects. The standard router can still select it. **Clear Intelligence data** clears the local registry, including exclusions. Your manual preferences, conversations, metadata cache and daily test budget remain separate.
 
+### Automatic corrections
+
+In **Settings → General → Lumen Intelligence**, enable **Check changes after every turn** and **Fix errors found by checks** to allow up to three corrections. These checks also apply in Direct mode. Outside Autopilot, Lumen asks before running project commands on each attempt.
+
+**Increase reasoning or switch models in Auto** is off by default and can use more quota. If the same check fails again after a correction, Auto can raise reasoning by one supported level. At the maximum it can move up one model tier at the same reasoning level, below the frontier tier. The change applies once per turn, within the three attempts, on the same Claude Code or Codex account. It appears in the activity log. If the account refuses the stronger model, the remaining corrections return to the original one. Auto counts only a repeated failure of the same check: a missing or refused check never triggers the change. A turn rescued this way is not recorded as a success of the original model. Lumen has verified this behavior with simulated agents, without measuring how often it helps on real tasks. Auto respects model exclusions and keeps manual picks, personalized routes, Save quota, review and Orchestra runs unchanged.
+
 ### Optional online data
 
 **Check prices and benchmarks online** starts off. Enable it for the following downloads or use **Update online data** while enabled.

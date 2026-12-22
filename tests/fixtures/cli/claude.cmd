@@ -11,6 +11,8 @@ set LUMEN_FIXTURE_SESSION=
 set LUMEN_FIXTURE_RESUME=false
 :sessionargs
 if "%~1"=="" goto run
+if "%~1"=="--model" set LUMEN_FIXTURE_MODEL=%~2
+if "%~1"=="--effort" set LUMEN_FIXTURE_EFFORT=%~2
 if "%~1"=="--session-id" set LUMEN_FIXTURE_SESSION=%~2
 if "%~1"=="--resume" set LUMEN_FIXTURE_SESSION=%~2
 if "%~1"=="--resume" set LUMEN_FIXTURE_RESUME=true

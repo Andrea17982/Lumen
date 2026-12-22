@@ -81,6 +81,17 @@ test('Intelligence defaults to local evidence and respects the learning switch',
   await learning.focus();
   await page.keyboard.press('Space');
   await expect.poll(daemonSettings).toMatchObject({ intelligenceLearning: true });
+  const verify = area.getByRole('switch', { name: /Check changes after every turn/ });
+  const repair = area.getByRole('switch', { name: /Increase reasoning/ });
+  await expect(verify).not.toBeChecked();
+  await verify.press('Space');
+  await expect(repair).not.toBeChecked();
+  await repair.press('Space');
+  await expect.poll(daemonSettings).toMatchObject({ verifyChanges: true, selfHeal: true, intelligenceRepair: true });
+  await repair.press('Space');
+  await expect(repair).not.toBeChecked();
+  await verify.press('Space');
+  await expect.poll(daemonSettings).toMatchObject({ verifyChanges: false, intelligenceRepair: false });
 });
 
 test('General has few choices, each saved where it belongs', async ({ page }) => {

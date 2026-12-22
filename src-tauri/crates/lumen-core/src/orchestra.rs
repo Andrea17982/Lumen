@@ -2276,6 +2276,7 @@ pub async fn execute(
             model,
             &st.effort,
             options,
+            None,
             baseline.clone(),
             cancel.clone(),
         )

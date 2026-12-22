@@ -1,6 +1,6 @@
 # Lumen — Informativa privacy
 
-Ultimo aggiornamento: 18 dicembre 2026 · [English](privacy.md)
+Ultimo aggiornamento: 22 dicembre 2026 · [English](privacy.md)
 
 Lumen è un'applicazione desktop locale. Non esiste un cloud Lumen, non c'è telemetria né tracciamento. Questa informativa spiega cosa resta sul tuo dispositivo e le poche richieste di rete che Lumen stesso effettua.
 
@@ -27,6 +27,7 @@ Lumen non fa da proxy di inferenza e non ha server propri. L'applicazione contat
 
 5. **Aggiornamenti facoltativi di Intelligence.** Se attivi gli aggiornamenti online, Lumen scarica specifiche e prezzi dei modelli da `models.dev`. Se imposti anche `ARTIFICIAL_ANALYSIS_API_KEY` nell'ambiente del servizio, Lumen invia tale chiave ad `artificialanalysis.ai` per ottenere i punteggi dei benchmark. Entrambi i servizi ricevono i normali dati di connessione come indirizzo IP e orario. Lumen richiede cataloghi completi senza inviare elenchi di account, modelli selezionati in locale, dati di progetto, richieste o storico d'uso.
 6. **Test sintetici facoltativi.** Un limite giornaliero superiore a zero autorizza richieste in background con un esercizio fisso tramite Claude Code, Codex o Ollama locale. I test possono consumare quota degli abbonamenti anche se gli aggiornamenti online sono disattivati. Lumen esclude dall'esercizio i contenuti di conversazioni e progetti. Per interrompere la pianificazione dei test imposta il limite a zero.
+7. **Importazione di issue, su richiesta.** Quando apri l'anteprima di una issue, Lumen la chiede ad `api.github.com` tramite la CLI GitHub con cui hai effettuato l'accesso, oppure ad `api.linear.app` con la chiave API personale che inserisci. La richiesta contiene il riferimento della issue e le tue credenziali per quel servizio. Lumen usa la chiave Linear solo per quella richiesta e non la conserva. L'anteprima aggiunta alla bozza resta nella cartella dati e arriva all'agente scelto quando invii il messaggio.
 
 Il broker MCP/browser usa loopback locale (capacità casuale in memoria, non esposta in rete). Controllo remoto, quando attivato, apre un listener TLS solo per un progetto scelto su LAN/VPN privata; il telefono parla solo con quel daemon, con abbinamento e chiavi di sessione; il registro audit conserva azioni senza testo dei prompt né chiavi.
 

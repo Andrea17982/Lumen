@@ -7,6 +7,9 @@ import s from './Settings.module.css';
 
 const strategies = ['conservative', 'balanced', 'experimental'] as const;
 export type IntelligenceSettings = {
+  verifyChanges?: boolean;
+  selfHeal?: boolean;
+  intelligenceRepair?: boolean;
   intelligence?: boolean;
   intelligenceOnline?: boolean;
   intelligenceApiPricing?: boolean;
@@ -24,7 +27,7 @@ export type IntelligenceStatus = {
 };
 
 export function Intelligence({ value, save }: { value: IntelligenceSettings; save: (change: IntelligenceSettings) => Promise<void> }) {
-  const t = useT().intelligence;
+  const { intelligence: t, verifyChanges } = useT();
   const [open, setOpen] = useState(false);
   const enabled = value.intelligence !== false;
   const online = enabled && value.intelligenceOnline === true;
@@ -35,7 +38,16 @@ export function Intelligence({ value, save }: { value: IntelligenceSettings; sav
         <Switch isSelected={enabled} onChange={(intelligence) => void save({ intelligence })}>
           <span className={s.switchText}>{t.enabled}<small>{t.help}</small></span>
         </Switch>
+        <Switch isSelected={!!value.verifyChanges} onChange={(checked) => void save({ verifyChanges: checked })}>
+          <span className={s.switchText}>{verifyChanges}<small>{t.checkHelp}</small></span>
+        </Switch>
+        {value.verifyChanges && <Switch isSelected={value.selfHeal !== false} onChange={(selfHeal) => void save({ selfHeal })}>
+          <span className={s.switchText}>{t.correct}<small>{t.correctHelp}</small></span>
+        </Switch>}
         {enabled && <>
+          {value.verifyChanges && value.selfHeal !== false && <Switch isSelected={!!value.intelligenceRepair} onChange={(intelligenceRepair) => void save({ intelligenceRepair })}>
+            <span className={s.switchText}>{t.repair}<small>{t.repairHelp}</small></span>
+          </Switch>}
           <Switch isSelected={value.intelligenceLearning !== false} onChange={(intelligenceLearning) => void save({ intelligenceLearning })}>
             <span className={s.switchText}>{t.learning}<small>{t.learningHelp}</small></span>
           </Switch>

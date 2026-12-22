@@ -493,7 +493,7 @@ pub fn rewind_blocker(scope: &Path, discarded: &[Message]) -> Option<String> {
 /// Activity kinds and tool names whose output comes from outside the user's project.
 pub fn untrusted(a: &Activity) -> bool {
     match a.kind.as_str() {
-        "browser" | "mcp" | "native-mcp" | "connector-status" => true,
+        "browser" | "mcp" | "native-mcp" | "connector-status" | "external-issue" => true,
         "tool" | "code-call" => {
             let name = if a.kind == "code-call" {
                 let Some(name) = code_host_tool(a) else {
@@ -537,7 +537,8 @@ fn code_host_tool(a: &Activity) -> Option<String> {
 }
 
 /// Project memory a finished reply proposes: saved to LUMEN.md when the turn read only
-/// the user's project, held for the user's confirmation when it read untrusted content.
+/// the user's project, held for the user's confirmation when it read untrusted content or
+/// when LUMEN.md cannot be read.
 /// Returns (untrusted, saved, held).
 pub fn gate_memory(
     reply: &mut Message,
@@ -547,8 +548,8 @@ pub fn gate_memory(
 ) -> (bool, Vec<String>, Vec<String>) {
     let untrusted = reply.activity.iter().any(untrusted);
     let facts = crate::context::take_memory(&mut reply.text);
-    if untrusted {
-        (true, vec![], facts)
+    if untrusted || crate::memory::load(workspace).is_err() {
+        (untrusted, vec![], facts)
     } else {
         (
             false,

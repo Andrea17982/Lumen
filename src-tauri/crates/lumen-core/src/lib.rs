@@ -60,6 +60,7 @@ mod graph_mcp;
 mod impact;
 mod integrations;
 mod interactions;
+mod issues;
 #[cfg(test)]
 mod latency_probe;
 mod layers;
@@ -68,6 +69,7 @@ mod limits;
 mod login_check;
 mod mcp_projection;
 mod media;
+mod memory;
 #[cfg(windows)]
 mod metadata_windows;
 use lumen_models as models;
@@ -921,9 +923,17 @@ async fn project_context(folder: String) -> Result<ProjectContext, String> {
     .map_err(|e| e.to_string())
 }
 #[crate::command]
-fn save_project_context(folder: String, notes: String) -> Result<(), String> {
-    let dir = dunce::canonicalize(&folder).map_err(|_| "Choose an existing folder")?;
+fn save_project_context(
+    folder: String,
+    notes: String,
+    scope: Option<String>,
+) -> Result<(), String> {
+    let dir = memory::directory(&folder, scope.as_deref().unwrap_or_default())?;
     context::write_context(&dir, &notes)
+}
+#[crate::command]
+fn load_project_notes(folder: String, scope: String) -> Result<String, String> {
+    memory::load(&memory::directory(&folder, &scope)?)
 }
 #[crate::command]
 fn get_settings(core: crate::CoreRef<'_>) -> Result<settings::AppSettings, String> {
@@ -1090,6 +1100,18 @@ pub fn serve_graph(data: std::path::PathBuf, root: std::path::PathBuf) -> std::i
     graph_mcp::serve(data, root)
 }
 
+const EFFORT_LEVELS: &[&str] = &[
+    "none",
+    "minimal",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max",
+    "ultra",
+    "ultrahigh",
+];
+
 fn resolve_effort(model: &ModelInfo, requested: &str) -> String {
     if requested.is_empty() {
         return model.default_effort.clone();
@@ -1097,17 +1119,7 @@ fn resolve_effort(model: &ModelInfo, requested: &str) -> String {
     if model.efforts.iter().any(|effort| effort == requested) {
         return requested.into();
     }
-    let levels = [
-        "none",
-        "minimal",
-        "low",
-        "medium",
-        "high",
-        "xhigh",
-        "max",
-        "ultra",
-        "ultrahigh",
-    ];
+    let levels = EFFORT_LEVELS;
     let target = levels.iter().position(|e| *e == requested).unwrap_or(3) as i32;
     model
         .efforts
@@ -1321,6 +1333,7 @@ fn remember_project(
         return Err("Only a fact an assistant proposed can be saved".into());
     }
     let s = core.store.session(&id)?;
+    memory::load(std::path::Path::new(&s.workspace))?;
     let saved = context::save_memory(
         std::path::Path::new(&s.workspace),
         vec![fact],
@@ -1513,6 +1526,7 @@ pub async fn dispatch(
         "gatekeeper_decide" => __ipc_gatekeeper_decide(app, core, args).await,
         "cancel_run" => __ipc_cancel_run(app, core, args).await,
         "project_context" => __ipc_project_context(app, core, args).await,
+        "load_project_notes" => __ipc_load_project_notes(app, core, args).await,
         "project_tools" => projecttools::__ipc_project_tools(app, core, args).await,
         "project_checks" => projecttools::__ipc_project_checks(app, core, args).await,
         "change_layers" => layers::__ipc_change_layers(app, core, args).await,
@@ -1522,6 +1536,7 @@ pub async fn dispatch(
         "capture_screenshot" => screens::__ipc_capture_screenshot(app, core, args).await,
         "save_pasted_image" => screens::__ipc_save_pasted_image(app, core, args).await,
         "save_attachment" => screens::__ipc_save_attachment(app, core, args).await,
+        "import_issue" => issues::__ipc_import_issue(app, core, args).await,
         "attachment_image_data" => screens::__ipc_attachment_image_data(app, core, args).await,
         "response_image_data" => media::__ipc_response_image_data(app, core, args).await,
         "open_response_link" => media::__ipc_open_response_link(app, core, args).await,
