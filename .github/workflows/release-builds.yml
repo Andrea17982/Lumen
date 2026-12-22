@@ -20,19 +20,25 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: windows-latest
+          # Tag and manual runs use Avrea runners (https://docs.avrea.com/runners/), billed from a
+          # monthly credit; pull requests use the free GitHub-hosted runners. macOS ships for Apple
+          # silicon only: no Intel or universal build.
+          - os: avrea-windows-2025-8-vcpu
+            pr: windows-latest
             target: x86_64-pc-windows-msvc
             bundle: nsis
             artifact: lumen-Windows
-          - os: macos-latest
-            target: universal-apple-darwin
+          - os: avrea-macos-26-8-vcpu
+            pr: macos-latest
+            target: aarch64-apple-darwin
             bundle: app,dmg
             artifact: lumen-macOS
-          - os: ubuntu-24.04
+          - os: avrea-ubuntu-24.04-8-vcpu-16gb
+            pr: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
             bundle: deb
             artifact: lumen-Linux
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ github.event_name == 'pull_request' && matrix.pr || matrix.os }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -44,9 +50,9 @@ jobs:
         with:
           workspaces: src-tauri
           key: ${{ hashFiles('src-tauri/desktop/Cargo.lock', 'src-tauri/desktop/Cargo.toml') }}
-      - name: macOS Rust targets
+      - name: macOS Rust target
         if: runner.os == 'macOS'
-        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+        run: rustup target add aarch64-apple-darwin
       - name: Linux system dependencies
         if: runner.os == 'Linux'
         run: |
@@ -105,23 +111,23 @@ jobs:
           version=$(node -p "require('./package.json').version")
           bundle=src-tauri/target/${{ matrix.target }}/release/bundle
           mkdir release
-          image="release/Lumen_${version}_macos-universal.dmg"
+          image="release/Lumen_${version}_macos-arm64.dmg"
           cp "$bundle"/dmg/*.dmg "$image"
           if [ -f "$bundle/macos/Lumen.app.tar.gz.sig" ]; then
-            cp "$bundle/macos/Lumen.app.tar.gz" "release/Lumen_${version}_macos-universal.app.tar.gz"
-            cp "$bundle/macos/Lumen.app.tar.gz.sig" "release/Lumen_${version}_macos-universal.app.tar.gz.sig"
+            cp "$bundle/macos/Lumen.app.tar.gz" "release/Lumen_${version}_macos-arm64.app.tar.gz"
+            cp "$bundle/macos/Lumen.app.tar.gz.sig" "release/Lumen_${version}_macos-arm64.app.tar.gz.sig"
           fi
           hdiutil verify "$image"
           mountpoint=$(mktemp -d)
           hdiutil attach -readonly -nobrowse -mountpoint "$mountpoint" "$image"
           trap 'hdiutil detach "$mountpoint"' EXIT
           app="$mountpoint/Lumen.app"
-          lipo "$app/Contents/MacOS/Lumen" -verify_arch arm64 x86_64
-          lipo "$app/Contents/MacOS/lumen-daemon" -verify_arch arm64 x86_64
+          test "$(lipo -archs "$app/Contents/MacOS/Lumen")" = arm64
+          test "$(lipo -archs "$app/Contents/MacOS/lumen-daemon")" = arm64
           test -x "$app/Contents/Resources/resources/moli/darwin-arm64/moli"
-          test -x "$app/Contents/Resources/resources/moli/darwin-x64/moli"
           test -x "$app/Contents/Resources/resources/rtk/darwin-arm64/rtk"
-          test -x "$app/Contents/Resources/resources/rtk/darwin-x64/rtk"
+          test ! -e "$app/Contents/Resources/resources/moli/darwin-x64"
+          test ! -e "$app/Contents/Resources/resources/rtk/darwin-x64"
           codesign --verify --deep --strict "$app"
       - name: Verify and stage Linux Debian package
         if: runner.os == 'Linux'
@@ -156,13 +162,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: windows-latest
+          - os: avrea-windows-2025-2-vcpu
+            pr: windows-latest
             artifact: lumen-Windows
-          - os: macos-latest
+          - os: avrea-macos-26-8-vcpu
+            pr: macos-latest
             artifact: lumen-macOS
-          - os: ubuntu-24.04
+          - os: avrea-ubuntu-24.04-2-vcpu
+            pr: ubuntu-24.04
             artifact: lumen-Linux
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ github.event_name == 'pull_request' && matrix.pr || matrix.os }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -188,7 +197,7 @@ jobs:
     # The updater manifest for a tagged release, from the signed artifacts of every platform.
     if: startsWith(github.ref, 'refs/tags/v')
     needs: package
-    runs-on: ubuntu-24.04
+    runs-on: avrea-ubuntu-24.04-2-vcpu
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -210,7 +219,7 @@ jobs:
     # Publishes the tagged release with the installers, the updater manifest and checksums.
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [package, manifest, lifecycle]
-    runs-on: ubuntu-24.04
+    runs-on: avrea-ubuntu-24.04-2-vcpu
     permissions:
       contents: write
     steps:
