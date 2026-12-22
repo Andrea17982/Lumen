@@ -32,7 +32,7 @@ async function find(dir, name) {
 
 // The bundle always declares this folder, so it exists even without a build for this host.
 await mkdir(path.join(root, 'src-tauri/resources/rtk'), { recursive: true });
-const targets = process.platform === 'darwin' ? ['darwin-arm64', 'darwin-x64'] : [`${process.platform}-${process.arch}`];
+const targets = [`${process.platform}-${process.arch}`];
 for (const target of targets) {
   const asset = manifest.assets[target];
   if (!asset) {
