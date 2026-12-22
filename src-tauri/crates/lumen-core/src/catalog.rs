@@ -5,7 +5,8 @@ use std::path::Path;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
 
 pub fn parse_models(provider: &Provider, rows: &Value) -> Vec<ModelInfo> {
-    rows.as_array()
+    let mut models: Vec<ModelInfo> = rows
+        .as_array()
         .into_iter()
         .flatten()
         .filter_map(|v| {
@@ -54,7 +55,38 @@ pub fn parse_models(provider: &Provider, rows: &Value) -> Vec<ModelInfo> {
                 is_default: v["isDefault"].as_bool().unwrap_or(id == "default"),
             })
         })
-        .collect()
+        .collect();
+    if *provider == Provider::Claude {
+        // Isolated profiles can report just "Opus" even when initialize resolves a version.
+        // Keep aliases for saved routes, and prefer an explicit row's own effort metadata.
+        for i in 0..models.len() {
+            let m = &mut models[i];
+            let id = m.resolved_model().to_owned();
+            let Some((family, version)) =
+                id.strip_prefix("claude-").and_then(|s| s.split_once('-'))
+            else {
+                continue;
+            };
+            if !version.starts_with(|c: char| c.is_ascii_digit()) {
+                continue;
+            }
+            if m.name.eq_ignore_ascii_case(family)
+                && version.split('-').all(|part| part.parse::<u16>().is_ok())
+            {
+                m.name = format!("{} {}", m.name, version.replace('-', "."));
+            } else if !m.name.contains(|c: char| c.is_ascii_digit()) {
+                m.name = format!("{} ({id})", m.name);
+            }
+            if m.id == family && !models.iter().any(|other| other.id == id) {
+                let mut exact = models[i].clone();
+                exact.id = id;
+                exact.resolved_id = None;
+                exact.is_default = false;
+                models.push(exact);
+            }
+        }
+    }
+    models
 }
 
 /// Bounded, owned CLI metadata discovery; no model turn or credential reading.
@@ -385,6 +417,26 @@ mod tests {
     }
 
     use super::*;
+    #[test]
+    fn claude_versions_are_selectable_without_guessing_account_access() {
+        let models = parse_models(
+            &Provider::Claude,
+            &json!([
+                {"value":"haiku","displayName":"Haiku","resolvedModel":"claude-haiku-5-5","supportedEffortLevels":["low"]},
+                {"value":"opus","displayName":"Opus","resolvedModel":"claude-opus-5-6"},
+                {"value":"claude-opus-5-5","displayName":"Opus 5.5"},
+                {"value":"claude-opus-5-6","displayName":"Opus 5.6","supportedEffortLevels":["high"]},
+                {"value":"sonnet","displayName":"Sonnet"}
+            ]),
+        );
+        assert_eq!(models[0].name, "Haiku 5.5");
+        assert_eq!(models.len(), 6);
+        assert!(validate(&models, Some("claude-haiku-5-5"), "low").is_ok());
+        assert!(validate(&models, Some("claude-haiku-5-5"), "high").is_err());
+        assert!(validate(&models, Some("claude-opus-5-5"), "").is_ok());
+        assert!(validate(&models, Some("claude-opus-5-6"), "high").is_ok());
+        assert!(validate(&models, Some("claude-sonnet-5-6"), "").is_err());
+    }
     #[test]
     fn official_efforts_are_preserved() {
         let m = parse_models(

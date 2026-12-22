@@ -837,6 +837,8 @@ export const it: Catalog = {
     policies: { budget: 'Risparmia quota', default: 'Bilanciato', quality: 'Massima qualità' },
     model: 'Modello',
     refreshModels: 'Aggiorna modelli ChatGPT',
+    refreshClaude: 'Aggiorna modelli Claude Code',
+    claudeRefreshed: 'Modelli Claude Code aggiornati.',
     refreshed: 'Modelli ChatGPT aggiornati.',
     checkModel: 'Il modello precedente non è disponibile. Controlla la selezione prima di inviare.',
     consoleCredit: 'credito OpenCode',

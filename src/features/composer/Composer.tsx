@@ -7,6 +7,7 @@ import { isCancelled, isSessionActive, type AccessMode, type AutoPolicy, type Mo
 import { useSyncClient, useSyncState } from '../../sync/react';
 import { visibleText } from '../attention/requests';
 import { chooseAnother } from '../attention/AutoChoiceCard';
+import { claudeModels } from './claudeModels';
 import s from './Composer.module.css';
 
 const AUTO = 'auto';
@@ -152,23 +153,25 @@ ${text}` : text));
       setNotice(t.composer.checkModel);
       return false;
     }
-    setNotice(t.composer.refreshed);
+    setNotice(account?.provider === 'claude' ? t.composer.claudeRefreshed : t.composer.refreshed);
     if (effort && !selected.efforts.includes(effort)) setEffort(selected.defaultEffort ?? '');
     return true;
   });
   useEffect(() => {
-    const refresh = requested.current && account?.provider === 'gpt';
+    const refresh = requested.current && (account?.provider === 'gpt' || account?.provider === 'claude');
     requested.current = false;
     setLoadingModels(!!account);
     if (!account) return setModels([]);
     let live = true;
     sync.call<ModelInfo[]>('list_models', { id: account.id, workspace: session.workspace, refresh }).then(
-      (list) => {
+      (rows) => {
         if (!live) return;
+        const claude = account.provider === 'claude' ? claudeModels(rows) : undefined;
+        const list = claude?.list ?? rows;
         setModels(list);
         if (refresh && preserve(list)) return;
         const named = list.find((m) => m.isDefault && m.id !== 'default');
-        const chosen = named ?? (account.provider === 'claude' ? list.find((m) => m.id === 'sonnet') : undefined)
+        const chosen = named ?? list.find((m) => m.id === claude?.sonnet)
           ?? list.find((m) => m.id !== 'default') ?? list[0];
         setModel(chosen?.id ?? null);
         setEffort(chosen?.defaultEffort ?? '');
@@ -467,7 +470,7 @@ ${current}` : sent));
                 setModel(id);
                 setEffort(models.find((m) => m.id === id)?.defaultEffort ?? '');
               }} />}
-              {account?.provider === 'gpt' && <IconButton icon="repeat" label={t.composer.refreshModels} isDisabled={!connected || loadingModels} onPress={() => {
+              {(account?.provider === 'gpt' || account?.provider === 'claude') && <IconButton icon="repeat" label={account.provider === 'claude' ? t.composer.refreshClaude : t.composer.refreshModels} isDisabled={!connected || loadingModels} onPress={() => {
                 requested.current = true;
                 setNotice(null);
                 setError(null);
