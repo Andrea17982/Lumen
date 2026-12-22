@@ -2,6 +2,8 @@
 mod bench;
 pub(crate) use lumen_intelligence as feeds;
 mod rank;
+mod repair;
+pub(crate) use repair::Repair;
 #[cfg(test)]
 mod tests;
 

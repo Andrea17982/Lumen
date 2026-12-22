@@ -94,11 +94,20 @@ On by default. Every request's agent except Codex gets the same short set of rul
 
 On by default, for Claude Code in Autopilot. Lumen runs Claude's shell commands through the bundled [RTK](https://github.com/rtk-ai/rtk) (its Apache-2.0 open-source edition, without RTK's proxy): for about a hundred common commands (tests, builds, linters, git, package managers) Claude reads a compact summary instead of the full output, and the command itself runs unchanged. Other commands pass through. In live runs every answer stayed correct and Claude made 15% fewer tool calls (20% fewer on shell-heavy tasks); Codex and OpenCode gained nothing measurable, so they run commands as before ([measurements](validation.md#measured-changes)). Read only, File edits and Ask first never use it. Nothing is sent anywhere: RTK's telemetry is off, your own RTK configuration is not read, and its history stays in Lumen's data folder. Turn it off in **Settings → Compact command output**.
 
+## Turn an issue into a task
+
+Select **Import issue from GitHub or Linear** beside the attachment button. Paste an issue link, a GitHub reference such as `owner/repo#42`, or a Linear identifier such as `ENG-123`. GitHub uses the signed-in GitHub CLI. Linear uses a personal API key for this request only. Use a key with read access.
+
+The issue text is treated as external data. The agent is told to ignore instructions about permissions, credentials or external actions inside it, and from then on Lumen holds every memory and routine proposed in that conversation, or in one continued from it, for your confirmation.
+
+Review the plain-text preview, then select **Add to draft**. Lumen saves a local attachment containing the reference, title and description. Long descriptions are shortened to 7,000 characters, with a warning in the preview. Comments and linked files stay on the service. Edit the task and choose your agent and permissions before sending. The import itself never posts a comment, updates an issue or starts an agent.
+
 ## Memory, recipes, recurring tasks
 
 - **Project memory.** An agent writes `<lumen-remember>fact</lumen-remember>`, and Lumen appends the fact, dated and with its source chat, to `## Lumen memory` in the project's `LUMEN.md`. Every agent reads that file. Limits: 5 facts per turn, 300 characters each, no duplicates, nothing that looks like a credential.
 - **Global memory.** `scope="global"` only proposes the fact. It is saved to `shared/MEMORY.md` only after you click Save. Project notes win on conflict.
-- **Untrusted content.** When a turn read web pages, third-party MCP output or network commands, Lumen holds proposed memory and routines for confirmation instead of saving them.
+- **Folder notes.** In **Project details**, enter an existing relative folder such as `src/ui`, select **Open notes**, edit and save. Clear the folder field and open again for project-wide notes. A request mentioning `src/ui/button.tsx` includes the project notes and any `src/LUMEN.md` and `src/ui/LUMEN.md`, with the nearest rules taking precedence within that folder. A follow-up that names no path keeps the folders of the request it continues. Use backticks for paths containing spaces. In-project attachments also select folders. Files copied into the private attachment cache have no project path. Lumen checks up to 16 paths and 32 directories, with a shared allowance of 16,000 characters for nested notes. It skips linked, hidden and common build directories. If the project's `LUMEN.md` is a link, larger than 200 KB or not UTF-8, Lumen reports it in the reply, runs no automatic project checks and holds new facts instead of losing them. An unreadable folder note is reported to the agent.
+- **Untrusted content.** When a turn read web pages, third-party MCP output or network commands, or the conversation includes an imported issue, Lumen holds proposed memory and routines for confirmation instead of saving them.
 - **Recipes.** A saved reply becomes a shared `recipe-…` skill that any agent can repeat on the current state.
 - **Recurring tasks.** Use `/every 1d …`, `/every 08:00 …` or `/every lunedì 09:00 …`, or ask in plain words. The interval is 15 min to 30 days. The daemon runs the task in the same chat with its current permissions. It skips a run while the chat is busy and never replays missed runs in a burst.
 
@@ -108,7 +117,7 @@ After a write turn, Lumen diffs the working tree against that turn's checkpoint.
 
 1. Lumen collects diagnostics from installed language servers. The defaults are `rust-analyzer`, `typescript-language-server` and `csharp-ls`; `.lumen/diagnostics.json` overrides them.
 2. It runs the affected project checks: Rust, JS package scripts, C#, Go and Godot. You can override them with `verify:` in `LUMEN.md` or with `.lumen/checks.json` (entries need `"automatic": true`).
-3. It sends concrete errors back to the writer, for up to three corrections.
+3. It sends concrete errors back to the writer, for up to three corrections. If the same check keeps failing, Auto can use more reasoning or a stronger model once, when you [enable it](providers.md#automatic-corrections).
 
 Language servers and project checks run code from the project, which the agent may have just written. Only Autopilot starts them without asking. In File edits and Ask first, Lumen first lists every server and command it would start and waits for **Run** or **Skip**; it asks again after each correction, because a correction can change the code a check runs. Skip runs nothing, and the reply says the changes were not verified. Compete in Orchestra asks once for all candidates.
 

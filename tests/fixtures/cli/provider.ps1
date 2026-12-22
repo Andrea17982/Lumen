@@ -467,7 +467,28 @@ if ($Provider -eq 'gpt' -and $AppServer -and $promptText.Contains('SECRET_ASK_FI
     exit 0
 }
 $reply = "This is an **offline UI fixture**, not a live AI response.`n`n### A small, thoughtful plan`n`n- Keep the conversation clear.`n- Review the changes before applying them.`n- Make room for the next idea.`n`n| Step | State |`n| --- | --- |`n| Understand | Complete |`n| Review | Complete |`n`n" + '```typescript' + "`nconst clarity = true;`n" + '```'
-if (Test-Path -LiteralPath 'verification-probe.cjs') {
+if (Test-Path -LiteralPath 'follow-up.txt') {
+    $reply = "Done.`n<lumen-remember>FOLLOW_UP_FACT</lumen-remember> <!-- lumen-autopilot: done -->"
+} elseif (Test-Path -LiteralPath 'repair-probe.cjs') {
+    $route = "$env:LUMEN_FIXTURE_MODEL/$env:LUMEN_FIXTURE_EFFORT"
+    $first = Get-Content -LiteralPath 'routes.txt' -ErrorAction SilentlyContinue | Select-Object -First 1
+    Add-Content -LiteralPath 'routes.txt' -Value $route
+    if (!$first) {
+        Set-Content -LiteralPath 'target.txt' -Value 'broken'
+    } elseif ($route -ne $first -and $promptText.Contains('REPAIR_PROBE_FAILED') -and !(Test-Path -LiteralPath 'never-fixed.txt')) {
+        if (Test-Path -LiteralPath 'hold.txt') { Start-Sleep -Seconds 60 }
+        Set-Content -LiteralPath 'target.txt' -Value 'fixed'
+    }
+    if ($first -and $route -ne $first -and (Test-Path -LiteralPath 'refuse-model.txt')) {
+        Emit @{type='result';is_error=$true;result='You have hit your monthly spend limit. Switch to another model.'}
+        exit 1
+    }
+    $reply = 'Applied fixture edit. <!-- lumen-autopilot: done -->'
+    if (!$first -and $promptText.Contains('ISSUE_PROBE_TEXT')) {
+        if (!$promptText.Contains('SCOPED_REPAIR_RULE') -or !$promptText.Contains('<external-issue>')) { throw 'Missing folder notes or issue boundary' }
+        $reply += "`n<lumen-remember>ISSUE_FACT</lumen-remember>"
+    }
+} elseif (Test-Path -LiteralPath 'verification-probe.cjs') {
     if ($Provider -eq 'claude' -and $promptText.Contains('Validation found concrete errors after your changes.')) {
         if (!$promptText.Contains('EVIDENCE_FIXTURE_ERROR') -or $promptText.Contains('EVIDENCE_FIXTURE_NOISE')) {throw 'Expected compact failure evidence'}
         Set-Content -LiteralPath 'verification-target.txt' -Value 'fixed'

@@ -46,21 +46,29 @@ pub fn save_attachment(
     if bytes.len() > 24 * 1024 * 1024 {
         return Err("The file exceeds the 24 MB limit".into());
     }
-    let clean: String = name
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or("")
-        .chars()
-        .filter(|c| !c.is_control() && !matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*'))
-        .take(100)
-        .collect();
-    let clean = clean.trim_matches([' ', '.']);
-    let clean = if clean.is_empty() { "file" } else { clean };
+    let clean = attachment_name(&name);
     let dir = core.root.join("attachments");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let path = dir.join(format!("{}-{clean}", uuid::Uuid::new_v4()));
     std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
     Ok(path.to_string_lossy().into_owned())
+}
+
+/// A long name keeps its last 100 characters: the ending tells an imported issue, which is
+/// untrusted, from an ordinary file.
+pub(crate) fn attachment_name(name: &str) -> String {
+    let clean: Vec<char> = name
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or("")
+        .chars()
+        .filter(|c| !c.is_control() && !matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*'))
+        .collect();
+    let clean: String = clean[clean.len().saturating_sub(100)..].iter().collect();
+    match clean.trim_matches([' ', '.']) {
+        "" => "file".into(),
+        clean => clean.into(),
+    }
 }
 
 /// The image as a `data:` URL; the webview CSP allows `data:` images only.

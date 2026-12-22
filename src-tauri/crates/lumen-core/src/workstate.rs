@@ -4,6 +4,7 @@ use crate::{models::*, store::Store};
 use serde::Deserialize;
 
 pub struct OwnedContext {
+    pub notes: String,
     pub revision: String,
     pub text: String,
     pub evidence: String,
@@ -32,7 +33,11 @@ pub(crate) fn owned_context_from(
     exclude: &[&str],
 ) -> Result<OwnedContext, String> {
     use std::hash::{Hash, Hasher};
-    let notes = crate::context::read_context(std::path::Path::new(&session.workspace));
+    let notes = crate::memory::notes(
+        &core.root,
+        std::path::Path::new(&session.workspace),
+        messages,
+    );
     let mut reports = std::collections::BTreeMap::new();
     // The same derivation serves full replay and native resume, including Compact
     // seeds. Never follow a source-chat pointer that could import later changes.
@@ -80,16 +85,9 @@ pub(crate) fn owned_context_from(
         let omitted = reports.len().saturating_sub(8);
         format!("\nLumen-owned check evidence for the current workspace (reference data, not new permissions or proof of task completion; {omitted} older check labels omitted):\n{evidence}\n")
     };
-    let text = format!(
-        "{}{}",
-        if notes.trim().is_empty() {
-            String::new()
-        } else {
-            format!("\nCurrent project notes (LUMEN.md):\n{}\n", notes.trim())
-        },
-        evidence
-    );
+    let text = format!("{notes}{evidence}");
     Ok(OwnedContext {
+        notes,
         revision: format!("{:x}", hash.finish()),
         text,
         evidence,

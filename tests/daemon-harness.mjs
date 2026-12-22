@@ -18,6 +18,10 @@ function cleanBaseEnv() {
   for (const key of BASE_ENV) if (process.env[key] !== undefined) env[key] = process.env[key];
   return env;
 }
+// Without TMPDIR, Node falls back to /tmp while the service asks macOS for the user's own folder,
+// so each would look for the socket in a different place. Children inherit the shared choice.
+if (process.platform !== 'win32') process.env.TMPDIR ??= tmpdir();
+
 export async function daemonClient(
   data,
   executable = path.resolve(

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { MessageAction } from '../../design/components';
-import { useT } from '../../i18n';
+import { daemonText, useT } from '../../i18n';
 import type { Message } from '../../protocol/types';
 import { useSyncClient } from '../../sync/react';
 import { visibleText } from '../attention/requests';
@@ -30,7 +30,7 @@ export function Notes({ sessionId, message }: { sessionId: string; message: Mess
         setDone((d) => new Set(d).add(key));
         void sync.refreshTail(sessionId);
       },
-      (e) => setError(visibleText(String(e))),
+      (e) => setError(visibleText(daemonText(t, String(e)))),
     );
   };
   const facts = [

@@ -1,6 +1,6 @@
 # Lumen — Privacy Notice
 
-Last updated: 18 December 2026 · [Italiano](privacy.it.md)
+Last updated: 22 December 2026 · [Italiano](privacy.it.md)
 
 Lumen is a local desktop application. It has no Lumen cloud, no analytics, no telemetry and no user tracking. This notice explains what stays on your device and the limited network requests Lumen itself makes.
 
@@ -32,6 +32,7 @@ Lumen has no inference proxy and no Lumen-operated server. The application itsel
 
 5. **Optional Intelligence updates.** If you enable online updates, Lumen downloads model specifications and prices from `models.dev`. If you also supply `ARTIFICIAL_ANALYSIS_API_KEY` in the daemon environment, Lumen sends that key to `artificialanalysis.ai` to retrieve benchmark scores. Both services receive ordinary connection data such as IP address and time. Lumen requests whole catalogs without sending account lists, local model selections, project data, prompts or usage history.
 6. **Optional synthetic tests.** Setting a positive daily test limit allows background requests using a fixed exercise through Claude Code, Codex or local Ollama. Tests can consume subscription quota independently of the online updates switch. Lumen supplies no conversation or project content with the exercise. Set the limit to zero to stop scheduling tests.
+7. **Issue import, on request.** When you preview an issue, Lumen asks `api.github.com` for it through your signed-in GitHub CLI, or `api.linear.app` with the personal API key you type. The request contains the issue reference and your credentials for that service. Lumen uses the Linear key for that one request and does not store it. The preview you add to a draft is saved in the data folder and goes to the agent you choose when you send the message.
 
 A local loopback MCP/browser broker is used inside your computer (random capability in memory; not exposed on a network interface). Remote Control, when you enable it, starts a TLS listener only for a project you choose on a private LAN/VPN; the phone talks only to that daemon endpoint, with device pairing and session keys, and the audit log keeps actions without prompt text or keys.
 

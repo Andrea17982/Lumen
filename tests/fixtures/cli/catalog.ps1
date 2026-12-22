@@ -40,6 +40,8 @@ while ($null -ne ($line=[Console]::In.ReadLine())) {
             Emit @{id=$request.id;result=@{thread=@{id='fixture-thread'}}}
         }
         if ($request.method -eq 'turn/start') {
+            $env:LUMEN_FIXTURE_MODEL = $threadRequest.model
+            $env:LUMEN_FIXTURE_EFFORT = $request.params.effort
             $prompt = $request.params.input[0].text
             if ($prompt.Contains('AUTOPILOT_FIXTURE_EDIT') -and $prompt.Contains('Lumen Autopilot completion check.')) {
                 $images = @($request.params.input | Where-Object { $_.type -eq 'localImage' })
@@ -89,11 +91,13 @@ while ($null -ne ($line=[Console]::In.ReadLine())) {
             Emit @{id=$request.id;result=@{rateLimits=@{primary=@{usedPercent=25;resetsAt=[DateTimeOffset]::UtcNow.AddHours(3).ToUnixTimeSeconds();windowDurationMins=300};secondary=@{usedPercent=40;resetsAt=[DateTimeOffset]::UtcNow.AddDays(5).ToUnixTimeSeconds();windowDurationMins=10080}}}}
         }
     } elseif ($request.request.subtype -eq 'initialize') {
+        $levels = @('low','medium','high')
+        if ($env:LUMEN_FIXTURE_FIXED_EFFORT -eq '1') { $levels = @('low') }
         Emit @{type='control_response';response=@{subtype='success';request_id=$request.request_id;response=@{models=@(
             @{value='opus';resolvedModel='claude-opus-5-5';displayName='Opus fixture';supportedEffortLevels=@('low','medium','high','xhigh','max')},
             @{value='claude-opus-5-5';displayName='Opus 5.5 fixture';supportedEffortLevels=@('low','medium','high','xhigh','max')},
-            @{value='sonnet';displayName='Sonnet fixture';supportedEffortLevels=@('low','medium','high')},
-            @{value='haiku';displayName='Haiku fixture';supportedEffortLevels=@('low','medium','high')},
+            @{value='sonnet';displayName='Sonnet fixture';supportedEffortLevels=$levels},
+            @{value='haiku';displayName='Haiku fixture';supportedEffortLevels=$levels},
             @{value='fable';resolvedModel='claude-fable-5-2';displayName='Fable fixture';supportedEffortLevels=@('low','high','max')},
             @{value='claude-mythos-5-2';displayName='Mythos fixture';supportedEffortLevels=@('low','high','max')}
         )}}}

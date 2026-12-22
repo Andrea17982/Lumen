@@ -27,6 +27,9 @@ The local daemon owns storage, accounts, process and API execution, permissions,
 | `turns.rs`, `router.rs`, `classify.rs` | Direct/Auto/review lifecycle, routing, classification |
 | `intelligence/mod.rs`, `intelligence/rank.rs` | Observed provider models, task outcomes, candidate comparisons, exclusions and recent decisions |
 | `intelligence/bench.rs` | Synthetic tests and deterministic scoring |
+| `intelligence/repair.rs` | Opt-in single promotion after a repeated check failure |
+| `memory.rs` | Global, project and folder notes for full prompts and native resume |
+| `issues.rs` | Read-only GitHub and Linear issue previews, untrusted-issue marking |
 | `personal.rs` | The user's Auto choices by kind and difficulty of request, recency-weighted preferences, global across projects |
 | `native_claude.rs`, `approvals_codex.rs` | Native Claude stream; Codex app-server |
 | `opencode.rs`, `opencode_acp.rs`, `cursor.rs`, `droid.rs` | OpenCode catalogs and ACP; Cursor and Factory Droid headless runners |

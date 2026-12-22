@@ -38,6 +38,8 @@ Verified on 16 December 2026 with the `release-builds` workflow `lifecycle` job 
 | macOS universal | `Lumen_*_macos-universal.dmg` | attach DMG -> `ditto` `Lumen.app` under the runner's home -> launch -> fixture turn -> reopen -> replace app from the same DMG -> reopen -> verify data | **Passed** (same lifecycle script run against the PR #98 DMG: `installed-and-first-turn`, `reopened` same PID, `upgraded-and-reopened`, single effect; macOS job `153637284287`, run `49858695465`) |
 | Linux x64 | `Lumen_*_linux-amd64.deb` | `apt-get install` package -> launch under `xvfb-run` + `dbus-run-session` -> fixture turn -> reopen -> reinstall/upgrade -> reopen -> verify data | **Passed** (lifecycle job, PR #98 run `49813719765`; apt install/reinstall, shell + service, worktree turn, reopen and single effect verified) |
 
+From `1.0.0-beta.5` the macOS package targets Apple silicon only (`Lumen_*_macos-arm64.dmg`); the universal row above records the earlier build. The `lifecycle` job repeats these steps on every tagged release before publishing.
+
 Note: macOS and Linux packages are built and exercised in GitHub Actions (this repository was developed on Windows). A real interactive GUI walkthrough on macOS/Linux remains recommended before the owner announces those builds widely.
 
 ## Lumen Pro sandbox acceptance (17 Dec 2026)

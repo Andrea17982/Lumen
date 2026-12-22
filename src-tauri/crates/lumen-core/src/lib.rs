@@ -60,6 +60,7 @@ mod graph_mcp;
 mod impact;
 mod integrations;
 mod interactions;
+mod issues;
 #[cfg(test)]
 mod latency_probe;
 mod layers;
@@ -68,6 +69,7 @@ mod limits;
 mod login_check;
 mod mcp_projection;
 mod media;
+mod memory;
 #[cfg(windows)]
 mod metadata_windows;
 use lumen_models as models;
@@ -921,9 +923,17 @@ async fn project_context(folder: String) -> Result<ProjectContext, String> {
     .map_err(|e| e.to_string())
 }
 #[crate::command]
-fn save_project_context(folder: String, notes: String) -> Result<(), String> {
-    let dir = dunce::canonicalize(&folder).map_err(|_| "Choose an existing folder")?;
+fn save_project_context(
+    folder: String,
+    notes: String,
+    scope: Option<String>,
+) -> Result<(), String> {
+    let dir = memory::directory(&folder, scope.as_deref().unwrap_or_default())?;
     context::write_context(&dir, &notes)
+}
+#[crate::command]
+fn load_project_notes(folder: String, scope: String) -> Result<String, String> {
+    memory::load(&memory::directory(&folder, &scope)?)
 }
 #[crate::command]
 fn get_settings(core: crate::CoreRef<'_>) -> Result<settings::AppSettings, String> {
@@ -1001,20 +1011,91 @@ fn mcp_remove(core: crate::CoreRef<'_>, name: String) -> Result<(), String> {
 #[cfg(unix)]
 fn fix_path() {
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
-    if let Ok(out) = std::process::Command::new(shell)
-        .args(["-ilc", "printf '__LUMEN_PATH__%s' \"$PATH\""])
-        .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .output()
-    {
-        let text = String::from_utf8_lossy(&out.stdout);
-        if let Some(path) = text
-            .rsplit("__LUMEN_PATH__")
-            .next()
-            .filter(|p| !p.trim().is_empty())
-        {
-            std::env::set_var("PATH", path.trim());
+    // Shorter than the app's own wait before it starts the service again (`SPAWN_GRACE`).
+    match login_path(&shell, std::time::Duration::from_secs(8)) {
+        Some(path) => std::env::set_var("PATH", path),
+        None => {
+            eprintln!("Lumen: the login shell did not report its PATH; using the inherited one")
         }
+    }
+}
+
+/// The profile is the user's: it may hang, or leave a background process that keeps the output
+/// open. So the answer ends at its own marker, not at end of file, and the wait is bounded.
+#[cfg(unix)]
+fn login_path(shell: &str, limit: std::time::Duration) -> Option<String> {
+    use std::io::Read;
+    const START: &str = "__LUMEN_PATH__";
+    const END: &str = "__LUMEN_PATH_END__";
+    let mut child = std::process::Command::new(shell)
+        .args(["-ilc", &format!("printf '{START}%s{END}' \"$PATH\"")])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .ok()?;
+    let output = child.stdout.take();
+    let (send, receive) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let Some(mut output) = output else { return };
+        let (mut seen, mut chunk) = (Vec::new(), [0; 4096]);
+        while let Ok(n @ 1..) = output.read(&mut chunk) {
+            seen.extend_from_slice(&chunk[..n]);
+            let text = String::from_utf8_lossy(&seen);
+            if let Some((_, rest)) = text.rsplit_once(START) {
+                if let Some((path, _)) = rest.split_once(END) {
+                    let _ = send.send(path.trim().to_string());
+                    return;
+                }
+            }
+        }
+    });
+    let path = receive.recv_timeout(limit).ok();
+    if path.is_none() {
+        let _ = child.kill();
+    }
+    std::thread::spawn(move || child.wait());
+    path.filter(|p| !p.is_empty())
+}
+
+#[cfg(all(test, unix))]
+mod login_path_tests {
+    use super::login_path;
+    use crate::test_support::Fixture;
+    use std::{
+        os::unix::fs::PermissionsExt,
+        time::{Duration, Instant},
+    };
+
+    fn shell(fixture: &Fixture, body: &str) -> String {
+        let path = fixture.root.join("shell");
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path.to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn a_background_process_in_the_profile_does_not_block_startup() {
+        let f = Fixture::new();
+        let shell = shell(
+            &f,
+            "sleep 20 &\necho profile noise\nPATH=/from/profile:$PATH\nexec /bin/sh -c \"$2\"",
+        );
+        let started = Instant::now();
+        let path = login_path(&shell, Duration::from_secs(15)).unwrap();
+        assert!(path.starts_with("/from/profile:"), "{path}");
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn a_profile_that_hangs_or_fails_keeps_the_inherited_path() {
+        let f = Fixture::new();
+        let hung = shell(&f, "exec sleep 20");
+        let started = Instant::now();
+        assert_eq!(login_path(&hung, Duration::from_millis(300)), None);
+        assert!(started.elapsed() < Duration::from_secs(10));
+        let failed = shell(&f, "exit 1");
+        assert_eq!(login_path(&failed, Duration::from_secs(10)), None);
     }
 }
 
@@ -1090,6 +1171,18 @@ pub fn serve_graph(data: std::path::PathBuf, root: std::path::PathBuf) -> std::i
     graph_mcp::serve(data, root)
 }
 
+const EFFORT_LEVELS: &[&str] = &[
+    "none",
+    "minimal",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max",
+    "ultra",
+    "ultrahigh",
+];
+
 fn resolve_effort(model: &ModelInfo, requested: &str) -> String {
     if requested.is_empty() {
         return model.default_effort.clone();
@@ -1097,17 +1190,7 @@ fn resolve_effort(model: &ModelInfo, requested: &str) -> String {
     if model.efforts.iter().any(|effort| effort == requested) {
         return requested.into();
     }
-    let levels = [
-        "none",
-        "minimal",
-        "low",
-        "medium",
-        "high",
-        "xhigh",
-        "max",
-        "ultra",
-        "ultrahigh",
-    ];
+    let levels = EFFORT_LEVELS;
     let target = levels.iter().position(|e| *e == requested).unwrap_or(3) as i32;
     model
         .efforts
@@ -1321,15 +1404,21 @@ fn remember_project(
         return Err("Only a fact an assistant proposed can be saved".into());
     }
     let s = core.store.session(&id)?;
-    let saved = context::save_memory(
-        std::path::Path::new(&s.workspace),
-        vec![fact],
+    let workspace = std::path::Path::new(&s.workspace);
+    memory::load(workspace)?;
+    context::save_memory(
+        workspace,
+        vec![fact.clone()],
         crate::models::now() / 1000,
         &s.title,
     );
+    // Also true for a fact that was already there; false when the write failed or was refused.
+    if !memory::load(workspace)?.contains(&fact) {
+        return Err("The fact could not be saved to LUMEN.md".into());
+    }
     reply.activity.push(crate::models::Activity {
         kind: "memory-saved".into(),
-        text: saved.join("\n"),
+        text: fact,
     });
     core.store.save_message(&id, &reply)
 }
@@ -1513,6 +1602,7 @@ pub async fn dispatch(
         "gatekeeper_decide" => __ipc_gatekeeper_decide(app, core, args).await,
         "cancel_run" => __ipc_cancel_run(app, core, args).await,
         "project_context" => __ipc_project_context(app, core, args).await,
+        "load_project_notes" => __ipc_load_project_notes(app, core, args).await,
         "project_tools" => projecttools::__ipc_project_tools(app, core, args).await,
         "project_checks" => projecttools::__ipc_project_checks(app, core, args).await,
         "change_layers" => layers::__ipc_change_layers(app, core, args).await,
@@ -1522,6 +1612,7 @@ pub async fn dispatch(
         "capture_screenshot" => screens::__ipc_capture_screenshot(app, core, args).await,
         "save_pasted_image" => screens::__ipc_save_pasted_image(app, core, args).await,
         "save_attachment" => screens::__ipc_save_attachment(app, core, args).await,
+        "import_issue" => issues::__ipc_import_issue(app, core, args).await,
         "attachment_image_data" => screens::__ipc_attachment_image_data(app, core, args).await,
         "response_image_data" => media::__ipc_response_image_data(app, core, args).await,
         "open_response_link" => media::__ipc_open_response_link(app, core, args).await,
