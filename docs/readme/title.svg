@@ -1,28 +1,27 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="880" height="156" viewBox="0 0 880 156" role="img" aria-label="Lumen">
   <style>
-    .stem { transform-box: fill-box; transform-origin: 50% 100%; animation: grow 900ms cubic-bezier(.2,0,0,1) both; }
-    .point { transform-box: fill-box; transform-origin: 50% 50%; animation: drop 700ms 650ms cubic-bezier(.3,1.4,.5,1) both; }
-    .glow { transform-box: fill-box; transform-origin: 50% 50%; animation: fade 600ms 900ms both, breathe 4.2s 1.5s ease-in-out infinite; }
-    .word { animation: rise 900ms 800ms cubic-bezier(.2,0,0,1) both; }
-    .tag { animation: rise 900ms 1250ms cubic-bezier(.2,0,0,1) both; }
-    .rule { stroke-dasharray: 220; animation: draw 1200ms 1500ms cubic-bezier(.2,0,0,1) both; }
-    @keyframes grow { from { transform: scaleY(0); } to { transform: scaleY(1); } }
-    @keyframes drop { from { opacity: 0; transform: translateY(-18px) scale(.4); } to { opacity: 1; transform: none; } }
-    @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
-    @keyframes breathe { 0%, 100% { transform: scale(1); opacity: .55; } 50% { transform: scale(1.45); opacity: .15; } }
+    .word { animation: rise 650ms 0ms cubic-bezier(.2,0,0,1) both; }
+    .rule { stroke-dasharray: 220; animation: draw 900ms 350ms cubic-bezier(.2,0,0,1) both; }
     @keyframes rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
     @keyframes draw { from { stroke-dashoffset: 220; } to { stroke-dashoffset: 0; } }
     @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
   </style>
+  <g transform="translate(261 19) scale(.108)">
+  <!-- Lumen app icon: the white stem and the ember point of light on ink. Source for `tauri icon`. -->
   <defs>
-    <radialGradient id="g"><stop offset="0" stop-color="#d4612a" stop-opacity=".9"/><stop offset="1" stop-color="#d4612a" stop-opacity="0"/></radialGradient>
+    <linearGradient id="ink" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2a2621"/>
+      <stop offset="1" stop-color="#171410"/>
+    </linearGradient>
   </defs>
-  <g transform="translate(322 -10)">
-    <circle class="glow" cx="40" cy="66" r="30" fill="url(#g)"/>
-    <rect class="stem" x="0" y="52" width="22" height="70" rx="11" fill="#2a2621"/>
-    <circle class="point" cx="40" cy="66" r="12" fill="#d4612a"/>
+  <rect x="64" y="64" width="896" height="896" rx="208" fill="url(#ink)"/>
+  <rect x="64.5" y="64.5" width="895" height="895" rx="207.5" fill="none" stroke="#ffffff" stroke-opacity="0.08"/>
+  <rect x="352" y="264" width="150" height="520" rx="75" fill="#f7f3ec"/>
+  <circle cx="660" cy="318" r="86" fill="#d4612a"/>
+</g>
+  <g transform="translate(317 -15)">
     <text class="word" x="64" y="121" font-family="'Iowan Old Style', Charter, 'Sitka Text', Georgia, serif" font-size="80" fill="#2a2621">lumen</text>
   </g>
-  <line class="rule" x1="330" y1="146" x2="550" y2="146" stroke="#d9d0c3" stroke-width="1"/>
+  <line class="rule" x1="330" y1="136" x2="550" y2="136" stroke="#d9d0c3" stroke-width="1"/>
 
 </svg>

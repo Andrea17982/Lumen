@@ -14,6 +14,20 @@ Apri un progetto in **Lumen** e usa Claude Code, Codex o un modello locale di Ol
 
 [Guarda la demo di 90 secondi](https://www.youtube.com/watch?v=Wvwkt5OkNfc) · [Compila dai sorgenti](docs/development.md) · [Limiti noti](docs/validation.md)
 
-**Beta pubblica** per Windows x64, Mac con chip Apple e Linux x64. Fai una copia dei dati di Lumen prima di aggiornare. Autopilot concede agli agenti ampio accesso al computer. Leggi le [note sulla sicurezza](SECURITY.md) prima di attivarlo.
+## Provalo su un progetto
 
-La [versione base](LICENSE) è gratuita con licenza MIT. Pro è visibile nella beta e sarà acquistabile più avanti. Uso Claude Code e Codex per scrivere l’app e i test. [Crediti](THIRD_PARTY_NOTICES.md) · [Adattamenti di T3 Code](src-tauri/resources/legal/t3code/ADAPTATIONS.md) · [Privacy](docs/legal/privacy.it.md)
+Installa la CLI che usi di solito, accedi e apri un repository. Inizia in modalità **Sola lettura** con una domanda che puoi verificare nel codice.
+
+> Dove salva le mie preferenze l’app? Mostrami il file che le scrive e il test che controlla il salvataggio.
+
+Per iniziare a modificare il codice, scegli **Chiedi prima**. Scrivi in `LUMEN.md` le istruzioni ricorrenti, come il comando per eseguire i test. Le ritroverai nelle prossime conversazioni del progetto.
+
+Per modifiche più estese, con **Massima qualità** Auto può dividere il lavoro tra più agenti. [Orchestra](docs/product.md) assegna a ciascuno un worktree Git separato, poi integra le modifiche ed esegue i controlli.
+
+## Prima di installare
+
+La beta pubblica supporta Windows x64, Mac con chip Apple e Linux x64. Fai una copia dei dati di Lumen prima di aggiornare. Autopilot concede agli agenti ampio accesso al computer. Leggi le [note sulla sicurezza](SECURITY.md) prima di attivarlo.
+
+La [versione base](LICENSE) è gratuita con licenza MIT. Pro è visibile nella beta e sarà acquistabile più avanti. Uso Claude Code e Codex per scrivere l’app e i test.
+
+[Crediti](THIRD_PARTY_NOTICES.md) · [Adattamenti di T3 Code](src-tauri/resources/legal/t3code/ADAPTATIONS.md) · [Privacy](docs/legal/privacy.it.md)
