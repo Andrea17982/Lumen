@@ -56,6 +56,10 @@ test('configures appearance, verifies CLI sign-in, opens a folder and finishes t
   await page.getByRole('textbox', { name: 'Code from the sign-in page' }).press('Enter');
   await expect(page.getByRole('textbox', { name: 'Code from the sign-in page' })).toHaveCount(0, { timeout: 20_000 });
   await expect(claude).toContainText('Ready', { timeout: 20_000 });
+  // Claude just connected: the setup asks which models its plan includes.
+  const plans = page.getByRole('alertdialog', { name: /Models included in/ });
+  await plans.getByRole('button', { name: 'Save' }).click();
+  await expect(plans).toHaveCount(0);
   await accessible(page);
   await page.getByRole('button', { name: 'Continue' }).click();
   page.once('dialog', (dialog) => dialog.accept(daemon.workspace));

@@ -62,46 +62,39 @@ async function seriousViolations(page: Page) {
   const { violations } = await new AxeBuilder({ page }).include('main').withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze();
   return violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id);
 }
-type Settings = { codeMode: string; closeToTray: boolean; codeModeChosen: boolean; confirmAuto?: boolean; leanReplies?: boolean; compactShell?: boolean };
+type Settings = { codeMode: string; closeToTray: boolean; codeModeChosen: boolean; confirmAuto?: boolean; leanReplies?: boolean; compactShell?: boolean; autoAnswers?: boolean };
 const daemonSettings = async () => (await daemon.client.call('get_settings')) as Settings;
 
-test('Intelligence defaults to local evidence and respects the learning switch', async ({ page }) => {
+test('Intelligence is two switches, and the rest is Lumen’s choice', async ({ page }) => {
   await openSettings(page, 'General');
   const area = settings(page);
-  await area.locator('summary').filter({ hasText: 'Lumen Intelligence' }).click();
-  const learning = area.getByRole('switch', { name: /Learn from task outcomes/ });
-  await expect(learning).toBeChecked();
-  await expect(area.getByRole('switch', { name: /Check prices/ })).not.toBeChecked();
-  await expect(area.getByRole('switch', { name: /Allow new API/ })).toHaveCount(0);
-  await learning.focus();
-  await page.keyboard.press('Space');
-  await expect.poll(daemonSettings).toMatchObject({ intelligenceLearning: false, intelligenceBenchmarks: 0 });
-  await expect(area.getByText('Observed models', { exact: false })).toBeVisible();
-  expect(await seriousViolations(page)).toEqual([]);
-  await learning.focus();
-  await page.keyboard.press('Space');
-  await expect.poll(daemonSettings).toMatchObject({ intelligenceLearning: true });
+  const intelligence = area.getByRole('switch', { name: /Lumen Intelligence/ });
   const verify = area.getByRole('switch', { name: /Check changes after every turn/ });
-  const repair = area.getByRole('switch', { name: /Increase reasoning/ });
+  await expect(intelligence).toBeChecked();
   await expect(verify).not.toBeChecked();
+  await expect(area.getByRole('switch', { name: /Check prices|Learn from|Increase reasoning/ })).toHaveCount(0);
   await verify.press('Space');
-  await expect(repair).not.toBeChecked();
-  await repair.press('Space');
-  await expect.poll(daemonSettings).toMatchObject({ verifyChanges: true, selfHeal: true, intelligenceRepair: true });
-  await repair.press('Space');
-  await expect(repair).not.toBeChecked();
+  await expect.poll(daemonSettings).toMatchObject({ verifyChanges: true, selfHeal: true, intelligenceRepair: true, intelligenceOnline: false, intelligenceBenchmarks: 0 });
+  expect(await seriousViolations(page)).toEqual([]);
   await verify.press('Space');
-  await expect.poll(daemonSettings).toMatchObject({ verifyChanges: false, intelligenceRepair: false });
+  await expect.poll(daemonSettings).toMatchObject({ verifyChanges: false });
 });
 
 test('General has few choices, each saved where it belongs', async ({ page }) => {
   await openSettings(page, 'General');
-  // Code Mode is a plain switch over the daemon's setting.
+  // Code Mode is a plain switch over the daemon's setting, in Optimization.
+  const section = async (name: string) => {
+    await settings(page).getByRole('radio', { name }).scrollIntoViewIfNeeded();
+    await settings(page).getByRole('radio', { name }).click({ force: true });
+    await expect(settings(page).getByRole('heading', { name })).toBeVisible();
+  };
+  await section('Optimization');
   const code = settings(page).getByRole('switch', { name: /Code Mode/ });
   await expect(code).toBeChecked();
   await code.click({ force: true });
   await expect(code).not.toBeChecked();
   expect(await daemonSettings()).toMatchObject({ codeMode: 'off', codeModeChosen: true });
+  await section('General');
   const tray = settings(page).getByRole('switch', { name: /notification area/ });
   const before = (await daemonSettings()).closeToTray;
   await tray.click({ force: true });
@@ -114,8 +107,7 @@ test('General has few choices, each saved where it belongs', async ({ page }) =>
   // Restore defaults asks first, then puts the daemon's defaults back.
   await settings(page).getByRole('button', { name: 'Restore defaults' }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Restore defaults' }).click();
-  await expect(code).toBeChecked();
-  expect((await daemonSettings()).codeMode).toBe('auto');
+  await expect.poll(async () => (await daemonSettings()).codeMode).toBe('auto');
   // Confirming Auto's choice is on by default and is a plain switch over the daemon's setting.
   const confirm = settings(page).getByRole('switch', { name: /Confirm Auto’s choice/ });
   await expect(confirm).toBeChecked();
@@ -124,6 +116,14 @@ test('General has few choices, each saved where it belongs', async ({ page }) =>
   await expect(confirm).not.toBeChecked();
   // Off again for the specs below that read Auto replies.
   await expect.poll(async () => (await daemonSettings()).confirmAuto).toBe(false);
+  await section('Optimization');
+  await expect(code).toBeChecked();
+  const answers = settings(page).getByRole('switch', { name: /answer agent questions/ });
+  await expect(answers).toBeChecked();
+  await answers.press('Space');
+  await expect.poll(daemonSettings).toMatchObject({ autoAnswers: false });
+  await answers.press('Space');
+  await expect.poll(daemonSettings).toMatchObject({ autoAnswers: true });
   // Lean replies are on by default; the switch saves the daemon's setting both ways.
   const lean = settings(page).getByRole('switch', { name: /Lean replies/ });
   await expect(lean).toBeChecked();
@@ -144,6 +144,7 @@ test('General has few choices, each saved where it belongs', async ({ page }) =>
   await page.keyboard.press('Space');
   await expect(compact).toBeChecked();
   await expect.poll(async () => (await daemonSettings()).compactShell).toBe(true);
+  await section('General');
   await settings(page).getByText('About').click();
   await expect(settings(page)).toContainText(/Lumen \d+\.\d+\.\d+/);
   expect(await seriousViolations(page)).toEqual([]);

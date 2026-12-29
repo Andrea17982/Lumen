@@ -578,6 +578,7 @@ pub fn requested_provider(prompt: &str) -> Option<&'static str> {
         ("codex", "gpt"),
         ("ollama", "ollama"),
         ("opencode", "opencode"),
+        ("unleashedapi", "unleashedapi"),
         ("cursor", "cursor"),
         ("droid", "droid"),
     ] {
@@ -1004,13 +1005,7 @@ pub fn complex(prompt: &str) -> bool {
 /// Snapshots expire after 15 minutes; exhausted windows never receive reset bonuses.
 pub fn usage_pressure(usage: &AccountUsage, at: i64) -> Option<f64> {
     quota_windows(usage, at)?
-        .map(|(_, time, quota)| {
-            if quota <= 0.0 {
-                1000.0
-            } else {
-                time.max(0.01) / quota.max(0.01)
-            }
-        })
+        .map(|(_, pressure)| pressure)
         .reduce(f64::max)
 }
 
@@ -1026,22 +1021,8 @@ pub(crate) fn quota_compare(
     if ordering != std::cmp::Ordering::Equal {
         return Some(ordering);
     }
-    let pairs = |usage: &AccountUsage| {
-        quota_windows(usage, at).map(|windows| {
-            windows
-                .map(|(minutes, time, quota)| {
-                    let ratio = if quota <= 0.0 {
-                        1000.0
-                    } else {
-                        time.max(0.01) / quota.max(0.01)
-                    };
-                    (minutes, ratio)
-                })
-                .collect::<Vec<_>>()
-        })
-    };
-    let left_pairs = pairs(left)?;
-    let right_pairs = pairs(right)?;
+    let left_pairs: Vec<_> = quota_windows(left, at)?.collect();
+    let right_pairs: Vec<_> = quota_windows(right, at)?.collect();
     let mut shared: Vec<(f64, f64)> = left_pairs
         .iter()
         .filter_map(|(minutes, l)| {
@@ -1057,10 +1038,7 @@ pub(crate) fn quota_compare(
     Some(l.partial_cmp(&r).unwrap_or(std::cmp::Ordering::Equal))
 }
 
-fn quota_windows(
-    usage: &AccountUsage,
-    at: i64,
-) -> Option<impl Iterator<Item = (i64, f64, f64)> + '_> {
+fn quota_windows(usage: &AccountUsage, at: i64) -> Option<impl Iterator<Item = (i64, f64)> + '_> {
     if at - usage.updated_at > 900_000 || usage.updated_at > at {
         return None;
     }
@@ -1074,15 +1052,24 @@ fn quota_windows(
                         let g = g.to_lowercase();
                         g.contains("gemini") || g.contains("google")
                     }))
-                    && w.resets_at > at
+                    && (w.resets_at > at || (usage.source == "UnleashedAPI" && w.resets_at == 0))
                     && w.window_minutes > 0
                     && w.used_percent.is_finite()
                     && (0.0..=100.0).contains(&w.used_percent)
             })
             .map(move |w| {
-                let time = (w.resets_at - at) as f64 / (w.window_minutes as f64 * 60_000.0);
+                let time = if w.resets_at == 0 {
+                    1.0
+                } else {
+                    (w.resets_at - at) as f64 / (w.window_minutes as f64 * 60_000.0)
+                };
                 let quota = (100.0 - w.used_percent) / 100.0;
-                (w.window_minutes, time.min(1.0), quota)
+                let pressure = if quota <= 0.0 {
+                    1000.0
+                } else {
+                    time.clamp(0.01, 1.0) / quota.max(0.01)
+                };
+                (w.window_minutes, pressure)
             }),
     )
 }
@@ -1520,6 +1507,23 @@ mod tests {
         assert_eq!(manual.effort, "low");
         assert_eq!(manual.strategy, "single");
     }
+    #[test]
+    fn rolling_quota_expires_with_the_snapshot_without_inventing_a_reset() {
+        let usage = AccountUsage {
+            account_id: "a".into(),
+            source: "UnleashedAPI".into(),
+            updated_at: 1,
+            windows: vec![UsageWindow {
+                used_percent: 100.0,
+                resets_at: 0,
+                window_minutes: 43200,
+                group: None,
+            }],
+        };
+        assert_eq!(usage_pressure(&usage, 2), Some(1000.0));
+        assert_eq!(usage_pressure(&usage, 900_002), None);
+    }
+
     #[test]
     fn auto_fallback_order_prefers_opencode_over_the_declared_fallbacks() {
         let account = |id: &str, provider: Provider| Account {

@@ -11,6 +11,7 @@ export const providerName: Record<Provider, string> = {
   gpt: 'Codex',
   antigravity: 'Antigravity',
   opencode: 'OpenCode',
+  unleashedapi: 'UnleashedAPI',
   cursor: 'Cursor',
   droid: 'Droid',
   ollama: 'Ollama',
@@ -20,7 +21,7 @@ export const providerName: Record<Provider, string> = {
 };
 const providerOptions = (Object.keys(providerName) as Provider[]).map((id) => ({ id, label: providerName[id] }));
 type ClaudeModels = { fable: boolean; mythos: boolean };
-type ClaudeModelsRequest = { account: Account; value: ClaudeModels | null };
+export type ClaudeModelsRequest = { account: Account; value: ClaudeModels | null };
 const cliName: Record<string, string> = {
   'claude-cli': 'Claude Code',
   'codex-cli': 'Codex',
@@ -33,19 +34,11 @@ const signsIn = (p: Provider) => !isApi(p) && p !== 'ollama';
 const ACTIVE = ['starting', 'browser', 'code', 'checking'];
 /** A one-year Claude sign-in is flagged this long before it ends. */
 const SIGN_IN_NOTICE = 14 * 24 * 60 * 60_000;
-const SHOWN_CAPABILITIES = ['nativeResume', 'askFirst', 'cancellation', 'inputImages', 'subagents', 'fallback', 'projectConfiguration'] as const;
-
 interface Health {
   accountId: string;
   state: string;
   until: number | null;
 }
-type Capability = {
-  support: 'available' | 'limited' | 'unavailable';
-  note: string;
-};
-type Contract = { provider: Provider } & Record<string, Capability | string>;
-
 /**
  * The agents Lumen may use. Each one signs in through its official app; quota comes from what
  * that app reports, and is shown as missing when it reported nothing, never as zero.
@@ -56,7 +49,6 @@ export function Accounts() {
   const accounts = useSyncState((st) => st.accounts);
   const usage = useSyncState((st) => st.usage);
   const [health, setHealth] = useState<Health[]>([]);
-  const [contracts, setContracts] = useState<Contract[]>([]);
   const [adding, setAdding] = useState(false);
   const [fresh, setFresh] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -74,10 +66,6 @@ export function Accounts() {
 
   useEffect(() => {
     sync.call<Health[]>('provider_health').then(setHealth, () => {});
-    sync.call<{ adapters: Contract[] }>('adapter_capabilities').then(
-      (m) => setContracts(m.adapters),
-      () => {},
-    );
   }, [sync, accounts]);
 
   return (
@@ -86,7 +74,7 @@ export function Accounts() {
       {accounts.length === 0 && <p className={s.quiet}>{t.accounts.none}</p>}
       <ul className={s.cards}>
         {accounts.map((a) => (
-          <AccountCard key={a.id} account={a} signInNow={a.id === fresh} usage={usage.find((u) => u.accountId === a.id)} health={health.find((h) => h.accountId === a.id)} contract={contracts.find((c) => c.provider === a.provider)} onError={setError} openClaudeModels={openClaudeModels} />
+          <AccountCard key={a.id} account={a} signInNow={a.id === fresh} usage={usage.find((u) => u.accountId === a.id)} health={health.find((h) => h.accountId === a.id)} onError={setError} openClaudeModels={openClaudeModels} />
         ))}
       </ul>
       <div>
@@ -124,7 +112,7 @@ export function Accounts() {
 
 const USAGE_FRESH_MS = 5 * 60_000;
 
-function AccountCard({ account, signInNow, usage, health, contract, onError, openClaudeModels }: { account: Account; signInNow: boolean; usage?: AccountUsage; health?: Health; contract?: Contract; onError: (e: string) => void; openClaudeModels: (account: Account, userInitiated: boolean) => Promise<boolean> }) {
+function AccountCard({ account, signInNow, usage, health, onError, openClaudeModels }: { account: Account; signInNow: boolean; usage?: AccountUsage; health?: Health; onError: (e: string) => void; openClaudeModels: (account: Account, userInitiated: boolean) => Promise<boolean> }) {
   const t = useT();
   const locale = useLocale();
   const sync = useSyncClient();
@@ -143,6 +131,9 @@ function AccountCard({ account, signInNow, usage, health, contract, onError, ope
   const statusRequest = useRef(0);
   const checkedModels = useRef(false);
   const api = isApi(account.provider);
+  const prepaid = account.provider === 'unleashedapi';
+  const hasQuota = prepaid || (!api && account.provider !== 'ollama');
+  const emergencyModel = prepaid || account.provider === 'opencode';
   const cliAgent = signsIn(account.provider);
 
   async function askStatus() {
@@ -166,7 +157,7 @@ function AccountCard({ account, signInNow, usage, health, contract, onError, ope
       await Promise.all([
         // A sign-in may have changed the CLI's version or how long the account stays signed in.
         cliAgent ? sync.call<CliInfo>('account_cli', { id: account.id }).then(setCli, () => {}) : null,
-        !api && account.provider !== 'ollama' ? sync.call('refresh_usage', { id: account.id }).catch(() => {}) : null,
+        hasQuota ? sync.call('refresh_usage', { id: account.id }).catch(() => {}) : null,
       ]);
       await sync.loadAccounts();
     } catch (e) {
@@ -181,7 +172,7 @@ function AccountCard({ account, signInNow, usage, health, contract, onError, ope
     // so the bars show today's figures and not the ones from the last Check.
     // Figures read a moment ago are not read again, so going back and forth starts no CLI.
     const stale = !usage || Date.now() - usage.updatedAt > USAGE_FRESH_MS;
-    if (stale && !api && account.provider !== 'ollama' && account.provider !== 'claude') {
+    if (stale && hasQuota && account.provider !== 'claude') {
       // A failed read leaves the last figures with their date; Check shows the error.
       sync
         .call('refresh_usage', { id: account.id })
@@ -300,8 +291,9 @@ function AccountCard({ account, signInNow, usage, health, contract, onError, ope
       )}
       {resting && <p className={s.quiet}>{t.accounts.resting(formatTime(locale, resting))}</p>}
       {account.provider === 'claude' && status === true && cli && <ClaudeSignInTerm until={cli.signedInUntil ?? null} />}
-      {!api && account.provider !== 'ollama' && <Quota usage={usage} />}
+      {hasQuota && <Quota usage={usage} />}
       {account.provider === 'opencode' && <EmergencyModel account={account} onError={onError} />}
+      {(emergencyModel || account.provider === 'antigravity') && <EmergencyOnly provider={account.provider} onError={onError} />}
       {account.provider === 'ollama' && <OllamaState />}
       {api && <ApiSettings account={account} onError={onError} onSaved={check} />}
       {signing && (
@@ -333,22 +325,6 @@ function AccountCard({ account, signInNow, usage, health, contract, onError, ope
         </p>
       ) : (
         cliAgent && !status && !signing && cli?.inAppSignIn === false && <p className={s.help}>{t.accounts.signInHelp}</p>
-      )}
-      {contract && (
-        <details className={s.capabilities}>
-          <summary>{t.accounts.can}</summary>
-          <dl>
-            {SHOWN_CAPABILITIES.map((key) => {
-              const c = contract[key] as Capability | undefined;
-              return c ? (
-                <div key={key}>
-                  <dt>{t.accounts.capabilities[key]}</dt>
-                  <dd title={c.note || undefined}>{t.accounts.support[c.support]}</dd>
-                </div>
-              ) : null;
-            })}
-          </dl>
-        </details>
       )}
       <ConfirmDialog
         isOpen={dialog === 'rename'}
@@ -383,7 +359,7 @@ function AccountCard({ account, signInNow, usage, health, contract, onError, ope
   );
 }
 
-function ClaudeModelDialog({ request, onClose }: { request: ClaudeModelsRequest; onClose: () => void }) {
+export function ClaudeModelDialog({ request, onClose }: { request: ClaudeModelsRequest; onClose: () => void }) {
   const t = useT();
   const sync = useSyncClient();
   const [value, setValue] = useState<ClaudeModels>(request.value ?? { fable: false, mythos: false });
@@ -568,7 +544,7 @@ function EmergencyModel({ account, onError }: { account: Account; onError: (e: s
   const [models, setModels] = useState<ModelInfo[] | null>(null);
   const [pinned, setPinned] = useState('');
   useEffect(() => {
-    sync.call<ModelInfo[]>('list_models', { id: account.id }).then(setModels, () => {});
+    sync.call<ModelInfo[]>('list_models', { id: account.id }).then(setModels, (error) => onError(String(error)));
     sync.call<Record<string, unknown>>('get_settings').then(
       (value) => setPinned(((value.emergencyModels ?? {}) as Record<string, string>)[account.provider] ?? ''),
       () => {},
@@ -607,6 +583,32 @@ function EmergencyModel({ account, onError }: { account: Account; onError: (e: s
   );
 }
 
+/** Whether Auto keeps this agent for when Claude and ChatGPT cannot run. */
+function EmergencyOnly({ provider, onError }: { provider: Provider; onError: (e: string) => void }) {
+  const t = useT();
+  const sync = useSyncClient();
+  const [peers, setPeers] = useState<string[] | null>(null);
+  useEffect(() => {
+    sync.call<{ autoPeers?: string[] }>('get_settings').then((v) => setPeers(v.autoPeers ?? []), (e) => onError(String(e)));
+  }, [sync, onError]);
+  if (!peers) return null;
+  return (
+    <Switch
+      isSelected={!peers.includes(provider)}
+      onChange={(only) => {
+        sync.call<{ autoPeers?: string[] }>('get_settings').then(async (value) => {
+          const rest = (value.autoPeers ?? []).filter((p) => p !== provider);
+          const next = only ? rest : [...rest, provider];
+          await sync.call('save_settings', { value: { ...value, autoPeers: next } });
+          setPeers(next);
+        }).catch((e) => onError(String(e)));
+      }}
+    >
+      <span className={s.switchText}>{t.accounts.emergencyOnly}<small>{t.accounts.emergencyOnlyHelp}</small></span>
+    </Switch>
+  );
+}
+
 /** One bar per window the CLI reported. Nothing reported shows as such, not as an empty bar. */
 function Quota({ usage }: { usage?: AccountUsage }) {
   const t = useT();
@@ -617,14 +619,14 @@ function Quota({ usage }: { usage?: AccountUsage }) {
       {usage.windows.map((w, i) => {
         const label = t.accounts.windows[w.windowMinutes] ?? t.accounts.minutes(w.windowMinutes);
         // The window has reset since the CLI reported it: the old figure no longer applies.
-        const expired = w.resetsAt <= Date.now();
+        const expired = w.resetsAt > 0 && w.resetsAt <= Date.now();
         const used = expired ? 0 : Math.max(0, Math.min(100, w.usedPercent));
         return (
           <div key={i} className={s.window}>
             <div className={s.windowHead}>
               <span>{w.group ? `${w.group} · ${label}` : label}</span>
               <span>
-                {expired ? t.accounts.wasReset(formatRelative(locale, w.resetsAt)) : `${t.accounts.used(formatPercent(locale, used))} · ${t.accounts.resets(formatRelative(locale, w.resetsAt))}`}
+                {w.resetsAt === 0 ? t.accounts.used(formatPercent(locale, used)) : expired ? t.accounts.wasReset(formatRelative(locale, w.resetsAt)) : `${t.accounts.used(formatPercent(locale, used))} · ${t.accounts.resets(formatRelative(locale, w.resetsAt))}`}
               </span>
             </div>
             <div className={s.bar} role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(used)} data-high={used >= 90 || undefined}>
@@ -678,6 +680,7 @@ function ApiSettings({ account, onError, onSaved }: { account: Account; onError:
   const t = useT();
   const locale = useLocale();
   const sync = useSyncClient();
+  const [revision, setRevision] = useState(0);
   const [state, setState] = useState<ApiState | null>(null);
   const [key, setKey] = useState('');
   const [form, setForm] = useState({
@@ -741,6 +744,7 @@ function ApiSettings({ account, onError, onSaved }: { account: Account; onError:
           setKey('');
           sync.call('save_api_key', { id: account.id, secret }).then(
             () => {
+              setRevision((n) => n + 1);
               void load();
               onSaved();
             },
@@ -753,47 +757,56 @@ function ApiSettings({ account, onError, onSaved }: { account: Account; onError:
           {t.accounts.saveKey}
         </Button>
       </form>
-      <form
-        className={s.api}
-        onSubmit={(e) => {
-          e.preventDefault();
-          void save({
-            model: form.model.trim(),
-            inputPerMillion: amount(form.input),
-            outputPerMillion: amount(form.output),
-            budgetUsd: amount(form.budget),
-            maxOutputTokens: Math.round(amount(form.cap)),
-            ratesConfirmed: form.confirmed,
-          }).then((ok) => setSaved(ok));
-        }}
-      >
-        <TextField label={t.accounts.model} value={form.model} onChange={set('model')} description={t.accounts.modelHelp} />
-        <div className={s.grid}>
-          <TextField label={t.accounts.inputRate} value={form.input} onChange={set('input')} />
-          <TextField label={t.accounts.outputRate} value={form.output} onChange={set('output')} />
-          <TextField label={t.accounts.budget} value={form.budget} onChange={set('budget')} description={t.accounts.spent(money.format(state.spentUsd))} />
-          <TextField label={t.accounts.outputCap} value={form.cap} onChange={set('cap')} />
-        </div>
-        <Switch isSelected={form.confirmed} onChange={set('confirmed')}>
-          {t.accounts.ratesConfirmed}
-        </Switch>
-        <div className={s.actions}>
-          <Button variant="secondary" type="submit" isDisabled={!form.model.trim() || !form.confirmed}>
-            {t.accounts.saveModel}
-          </Button>
-          {saved && (
-            <span className={s.quiet} role="status">
-              {t.accounts.saved}
+      {account.provider === 'unleashedapi' ? (
+        <>
+          <p className={s.help}>{t.accounts.unleashedHelp}</p>
+          {state.keySaved && <EmergencyModel key={revision} account={account} onError={onError} />}
+        </>
+      ) : (
+        <>
+          <form
+            className={s.api}
+            onSubmit={(e) => {
+              e.preventDefault();
+              void save({
+                model: form.model.trim(),
+                inputPerMillion: amount(form.input),
+                outputPerMillion: amount(form.output),
+                budgetUsd: amount(form.budget),
+                maxOutputTokens: Math.round(amount(form.cap)),
+                ratesConfirmed: form.confirmed,
+              }).then((ok) => setSaved(ok));
+            }}
+          >
+            <TextField label={t.accounts.model} value={form.model} onChange={set('model')} description={t.accounts.modelHelp} />
+            <div className={s.grid}>
+              <TextField label={t.accounts.inputRate} value={form.input} onChange={set('input')} />
+              <TextField label={t.accounts.outputRate} value={form.output} onChange={set('output')} />
+              <TextField label={t.accounts.budget} value={form.budget} onChange={set('budget')} description={t.accounts.spent(money.format(state.spentUsd))} />
+              <TextField label={t.accounts.outputCap} value={form.cap} onChange={set('cap')} />
+            </div>
+            <Switch isSelected={form.confirmed} onChange={set('confirmed')}>
+              {t.accounts.ratesConfirmed}
+            </Switch>
+            <div className={s.actions}>
+              <Button variant="secondary" type="submit" isDisabled={!form.model.trim() || !form.confirmed}>
+                {t.accounts.saveModel}
+              </Button>
+              {saved && (
+                <span className={s.quiet} role="status">
+                  {t.accounts.saved}
+                </span>
+              )}
+            </div>
+          </form>
+          <Switch isSelected={state.config.autoEnabled} isDisabled={!ready} onChange={(autoEnabled) => void save({ autoEnabled })}>
+            <span className={s.switchText}>
+              {t.accounts.autoUse}
+              <small>{t.accounts.autoUseHelp}</small>
             </span>
-          )}
-        </div>
-      </form>
-      <Switch isSelected={state.config.autoEnabled} isDisabled={!ready} onChange={(autoEnabled) => void save({ autoEnabled })}>
-        <span className={s.switchText}>
-          {t.accounts.autoUse}
-          <small>{t.accounts.autoUseHelp}</small>
-        </span>
-      </Switch>
+          </Switch>
+        </>
+      )}
     </div>
   );
 }

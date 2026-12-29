@@ -242,9 +242,9 @@ mod tests {
     }
 
     #[test]
-    fn only_unpinned_auto_with_opt_in_and_write_access() {
+    fn only_unpinned_auto_with_checks_and_write_access() {
         let mut prefs = AppSettings {
-            verify_changes: true,
+            verify_changes: false,
             ..Default::default()
         };
         let mut plan = Plan {
@@ -260,7 +260,7 @@ mod tests {
             serde_json::from_value(json!({"mode":"auto","effort":"","accessMode":"file-edits"}))
                 .unwrap();
         assert!(Repair::for_auto(&plan, &opts, &prefs).is_none());
-        prefs.intelligence_repair = true;
+        prefs.verify_changes = true;
         assert!(Repair::for_auto(&plan, &opts, &prefs).is_some());
         for excluded in [
             RunOptions {

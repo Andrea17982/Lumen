@@ -9,10 +9,11 @@ use tokio::{
 
 /// Credentials a sign-in must not inherit: the CLI should sign in to the subscription account,
 /// not silently use a key from the environment.
-pub const SIGN_IN_SECRETS: [&str; 10] = [
+pub const SIGN_IN_SECRETS: [&str; 11] = [
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
     "CLAUDE_CODE_OAUTH_TOKEN",
+    "UNLEASHED_API_KEY",
     "OPENAI_API_KEY",
     "CODEX_API_KEY",
     "CODEX_ACCESS_TOKEN",
@@ -158,18 +159,7 @@ pub fn isolate(c: &mut Command, p: &Provider, dir: &Path) {
         c.env(p.env(), dir);
     }
     // Prevent inherited API credentials from silently selecting a different identity/billing path.
-    for key in [
-        "ANTHROPIC_API_KEY",
-        "ANTHROPIC_AUTH_TOKEN",
-        "CLAUDE_CODE_OAUTH_TOKEN",
-        "OPENAI_API_KEY",
-        "CODEX_API_KEY",
-        "CODEX_ACCESS_TOKEN",
-        "GOOGLE_API_KEY",
-        "GEMINI_API_KEY",
-        "CURSOR_API_KEY",
-        "FACTORY_API_KEY",
-    ] {
+    for key in SIGN_IN_SECRETS {
         c.env_remove(key);
     }
     // Variables that silently move a CLI to another endpoint or model: a proxy such as
@@ -1172,6 +1162,7 @@ pub fn invocation_args(
         Provider::Opencode
         | Provider::Cursor
         | Provider::Droid
+        | Provider::Unleashedapi
         | Provider::Openaiapi
         | Provider::Anthropicapi
         | Provider::Googleapi => return vec![],
@@ -1287,6 +1278,7 @@ pub fn invocation_args(
         Provider::Opencode
         | Provider::Cursor
         | Provider::Droid
+        | Provider::Unleashedapi
         | Provider::Openaiapi
         | Provider::Anthropicapi
         | Provider::Googleapi => unreachable!("Adapter owns its invocation"),

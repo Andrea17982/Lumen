@@ -6,7 +6,7 @@
   <p><a href="https://github.com/Andrea17982/Lumen/releases/latest">Download beta</a> · <a href="https://andrea17982.github.io/Lumen/">Website</a> · <a href="docs/README.md">Docs</a> · <a href="README.it.md">Italiano</a></p>
 </div>
 
-Open a project in **Lumen** and work with Claude Code, Codex or a local Ollama model in the same window. Pick an agent yourself or let Auto choose one and switch when you hit a usage limit.
+**Lumen** is a desktop app for working on one codebase with several AI coding agents. Start a review with Claude Code, make a change with Codex and check the diff in the same conversation. You choose the agent or let Auto propose a model and reasoning effort.
 
 <p align="center">
   <a href="https://www.youtube.com/watch?v=Wvwkt5OkNfc"><img src="docs/images/demo-video.jpg" width="880" alt="Play the Lumen demo on YouTube"></a>
@@ -14,20 +14,31 @@ Open a project in **Lumen** and work with Claude Code, Codex or a local Ollama m
 
 [Watch the 90-second demo](https://www.youtube.com/watch?v=Wvwkt5OkNfc) · [Build from source](docs/development.md) · [Known limits](docs/validation.md)
 
-## Try it on a project
+## Get started
 
-Install the CLI you already use, sign in and open a repository. Start in **Read only** with a question you can check against the code.
+1. [Download the beta](https://github.com/Andrea17982/Lumen/releases/latest) for Windows x64, macOS on Apple silicon or Linux x64 (Debian and Ubuntu).
+2. Open a repository. In **Settings → Accounts**, connect a CLI, add an API key or choose a model already installed in Ollama.
+3. Start in **Read only**. Try a question you can verify against the project.
 
-> Where does the app save my settings? Show me the file that writes them and the test that covers it.
+> Where does the app save my settings? Show me the code that writes them and the test that covers it. If there’s no test, say so.
 
-When you’re ready to edit, switch to **Ask first**. Put recurring instructions such as your test command in `LUMEN.md` so they follow the project across conversations.
+Switch to **Ask first** to review actions as you work. Put the project’s test command and coding conventions in `LUMEN.md` so they follow you across chats.
 
-For larger changes, **Best quality** lets Auto split work across agents. [Orchestra](docs/product.md) gives each worker a separate Git worktree, then brings the changes together and runs checks.
+## Working with agents
 
-## Before installing
+| Goal | How |
+| --- | --- |
+| Pick a model | Select an account in the composer, then a model and a reasoning level when supported. |
+| Manage quota | Auto considers task difficulty and available quota. OpenCode and UnleashedAPI can step in when Claude and ChatGPT are unavailable. Configure **Only for emergencies** per provider. |
+| Start from an issue | Open **More actions → Import issues**. Preview up to five GitHub or Linear issues before adding them to your draft. |
+| Split a large change | With **Best quality**, Auto can assign separate Git worktrees to [Orchestra](docs/product.md) workers and check the integrated result. |
 
-The public beta supports Windows x64, Apple silicon and Linux x64. Back up your Lumen data before updating. Autopilot gives agents broad access to your computer. Read the [security notes](SECURITY.md) before enabling it.
+[Supported providers](docs/providers.md) include Claude Code, Codex, Antigravity, OpenCode, Cursor CLI, Factory Droid, Ollama, UnleashedAPI and the Anthropic, OpenAI and Google APIs. Permissions and available tools vary by provider.
 
-The [MIT core](LICENSE) is free. Pro is visible in the beta and isn’t on sale yet. I use Claude Code and Codex to write the app and its tests.
+## Data and access
+
+Lumen stores conversations locally. The provider you select receives the context needed for the request. Your provider’s plan or API charges apply. **Autopilot** grants broad access to your computer. Read the [security guide](SECURITY.md) before enabling it.
+
+Back up your data before upgrading. See [release notes](docs/release-notes/README.md) for changes and installation details. The [MIT core](LICENSE) is free. Pro is visible in the beta and is not on sale yet.
 
 [Credits](THIRD_PARTY_NOTICES.md) · [T3 Code adaptations](src-tauri/resources/legal/t3code/ADAPTATIONS.md) · [Privacy](docs/legal/privacy.md)

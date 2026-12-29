@@ -271,7 +271,7 @@ async fn models_for(
         None
     };
     let allowed = |m: &ModelInfo| {
-        (!a.provider.is_api() || m.is_default)
+        (!a.provider.is_metered_api() || m.is_default)
             && access.is_none_or(|access| access.allows(m))
             && core
                 .limits
@@ -312,7 +312,7 @@ async fn models_for(
 /// Keep extra official IDs invisible to Direct, pinned routes and emergency
 /// fallbacks. Only the evidence-based comparison may nominate one.
 fn extend_api(core: &Core, a: &Account, models: &mut Vec<ModelInfo>) {
-    if !a.provider.is_api() {
+    if !a.provider.is_metered_api() {
         return;
     }
     let Ok(cfg) = api::config(&core.root, &a.id) else {
@@ -810,7 +810,10 @@ fn login_account(core: crate::CoreRef<'_>, id: String) -> Result<PathBuf, String
             Provider::Opencode => "auth login",
             Provider::Cursor => "login",
             Provider::Droid => "",
-            Provider::Openaiapi | Provider::Anthropicapi | Provider::Googleapi => {
+            Provider::Unleashedapi
+            | Provider::Openaiapi
+            | Provider::Anthropicapi
+            | Provider::Googleapi => {
                 return Err("Use API settings to save a key in the OS keychain".into())
             }
         };
@@ -854,7 +857,10 @@ fn login_account(core: crate::CoreRef<'_>, id: String) -> Result<PathBuf, String
             Provider::Opencode => "auth login",
             Provider::Cursor => "login",
             Provider::Droid => "",
-            Provider::Openaiapi | Provider::Anthropicapi | Provider::Googleapi => {
+            Provider::Unleashedapi
+            | Provider::Openaiapi
+            | Provider::Anthropicapi
+            | Provider::Googleapi => {
                 return Err("Use API settings to save a key in the OS keychain".into())
             }
             _ => "",
@@ -865,9 +871,10 @@ fn login_account(core: crate::CoreRef<'_>, id: String) -> Result<PathBuf, String
             String::new()
         };
         let script = format!(
-            "#!/bin/sh\nexport {}={}\n{home}unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN OPENAI_API_KEY CODEX_API_KEY CODEX_ACCESS_TOKEN GOOGLE_API_KEY GEMINI_API_KEY CURSOR_API_KEY FACTORY_API_KEY\n{} {action}\necho 'Return to Lumen and check connection.'\n",
+            "#!/bin/sh\nexport {}={}\n{home}unset {}\n{} {action}\necho 'Return to Lumen and check connection.'\n",
             if matches!(a.provider, Provider::Opencode | Provider::Cursor | Provider::Droid) { "LUMEN_NATIVE_PROFILE" } else { a.provider.env() },
             quote(&dir.to_string_lossy()),
+            providers::SIGN_IN_SECRETS.join(" "),
             quote(&exe.to_string_lossy()),
         );
         let path = dir.join("login.command");
@@ -1496,14 +1503,12 @@ async fn refresh_routing_usage(
     core: &Core,
     accounts: &[Account],
     usage: &mut Vec<AccountUsage>,
-    opencode: bool,
+    secondary: &[Provider],
 ) -> Result<(), String> {
-    let providers: &[Provider] = if opencode {
-        &[Provider::Gpt, Provider::Opencode]
-    } else {
-        &[Provider::Gpt]
-    };
-    for account in accounts.iter().filter(|a| providers.contains(&a.provider)) {
+    for account in accounts
+        .iter()
+        .filter(|a| a.provider == Provider::Gpt || secondary.contains(&a.provider))
+    {
         if usage
             .iter()
             .find(|u| u.account_id == account.id)
@@ -1679,7 +1684,7 @@ pub fn open(root: PathBuf, resources: PathBuf, app: host::EventHub) -> Result<Ar
     fix_path();
     std::fs::create_dir_all(root.join("accounts")).map_err(|e| e.to_string())?;
     let db = store::Store::open(&root.join("lumen.db"))?;
-    let prefs = settings::AppSettings::load(&root);
+    let prefs = settings::AppSettings::load_managed(&root);
     let journal = lumen_gatekeeper::Gatekeeper::open(
         root.join("gatekeeper.sqlite"),
         std::time::Duration::from_secs(300),

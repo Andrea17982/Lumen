@@ -29,18 +29,38 @@ const EVERY = /^\/every(?:\s+(\S+))?(?:\s+(\d{1,2}:\d{2})(?=\s))?(?:\s+([\s\S]+)
 type Queued = { id: string; text: string; starting: boolean };
 type Health = { accountId: string; state: string };
 
+type Draft = { text: string; attachments: string[] };
+// Unsent messages per conversation, kept while the composer is not on screen (Settings, another
+// conversation). Keyed by client, so nothing outlives the window's connection.
+const drafts = new WeakMap<object, Map<string, Draft>>();
+
+function useDraft(client: object, id: string) {
+  let store = drafts.get(client);
+  if (!store) drafts.set(client, (store = new Map()));
+  const read = () => store.get(id) ?? { text: '', attachments: [] };
+  const [draft, setDraft] = useState(read);
+  // The store is written first: a send that fails after the composer closed still returns its text.
+  const change = <K extends keyof Draft>(key: K) => (next: Draft[K] | ((current: Draft[K]) => Draft[K])) => {
+    const current = read();
+    const value = typeof next === 'function' ? next(current[key]) : next;
+    store.set(id, { ...current, [key]: value });
+    setDraft(store.get(id)!);
+  };
+  return { text: draft.text, setText: change('text'), attachments: draft.attachments, setAttachments: change('attachments') };
+}
+
 /**
  * Sends work to the daemon. Choices are run options for the next message; access mode belongs to
  * the session and is saved at once. Stop asks the daemon to cancel; "stopped" shows only when
  * the daemon reports it.
  */
-export function Composer({ session, draft, continuation, onContinuationDone, pick, onPickDone }: { session: Session; draft?: { text: string } | null; continuation?: string; onContinuationDone?: () => void; pick?: string; onPickDone?: () => void }) {
+export function Composer({ session, draft, continuation, onContinuationDone, pick, onPickDone, importing, onImportDone }: { session: Session; draft?: { text: string } | null; continuation?: string; onContinuationDone?: () => void; pick?: string; onPickDone?: () => void; importing?: boolean; onImportDone?: () => void }) {
   const t = useT();
   const locale = useLocale();
   const sync = useSyncClient();
   const blocked = useSyncState((st) => st.unconfirmed.some((u) => u.sessionId === session.id));
   const connected = useSyncState((st) => st.connection.state === 'connected');
-  const [text, setText] = useState('');
+  const { text, setText, attachments, setAttachments } = useDraft(sync, session.id);
   const [route, setRoute] = useState<string>(AUTO);
   const [health, setHealth] = useState<Health[] | null>(null);
   const [policy, setPolicyState] = useState<AutoPolicy>(rememberedPolicy);
@@ -58,7 +78,6 @@ export function Composer({ session, draft, continuation, onContinuationDone, pic
   const [models, setModels] = useState<ModelInfo[]>([]);
   const [model, setModel] = useState<string | null>(null);
   const [effort, setEffort] = useState('');
-  const [attachments, setAttachments] = useState<string[]>([]);
   const [tokens, setTokens] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -493,12 +512,6 @@ ${current}` : sent));
             input.current?.focus();
             picker.current?.click();
           }} />
-          <IssueImport disabled={!connected || sending || attachments.length >= 50} onAttach={async (file, reference) => {
-            const path = await sync.call<string>('save_attachment', { data: await readBase64(file), name: file.name });
-            setAttachments((current) => [path, ...current]);
-            setText((current) => [current.trimEnd(), t.issue.draft(reference)].filter(Boolean).join('\n\n'));
-            requestAnimationFrame(() => input.current?.focus());
-          }} />
           </>}
           <span className={s.spacer} />
           {!choosing && tokens !== null && <span className={s.tokens}>{t.composer.tokens(formatNumber(locale, tokens))}</span>}
@@ -513,6 +526,13 @@ ${current}` : sent));
           )}
         </div>
       </div>
+      {importing && <IssueImport onClose={() => onImportDone?.()} onAttach={async (files, references) => {
+        const paths: string[] = [];
+        for (const file of files) paths.push(await sync.call<string>('save_attachment', { data: await readBase64(file), name: file.name }));
+        setAttachments((current) => [...paths, ...current]);
+        setText((current) => [current.trimEnd(), references.length === 1 ? t.issue.draft(references[0]) : t.issue.draftMany(references.join(', '))].filter(Boolean).join('\n\n'));
+        requestAnimationFrame(() => input.current?.focus());
+      }} />}
       {notice && (
         <p className={s.hint} role="status">
           {notice}

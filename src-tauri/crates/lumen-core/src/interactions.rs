@@ -37,7 +37,7 @@ tokio::task_local! {
     pub static AUTO_ANSWER: bool;
 }
 /// Free-text reply Lumen gives in Auto when no option exists.
-pub const ASSUMPTION: &str = "The user is not available (Lumen Auto). Proceed with the most reasonable assumption consistent with LUMEN.md, the code and the task; state the assumption in your answer. Ask the user only before a destructive or external action.";
+pub const ASSUMPTION: &str = "Lumen Auto has no user answer. Check the request, project instructions and existing code first. Use a reversible default only if needed and state it. Leave decisions that require consent or missing credentials to the user.";
 fn validate(questions: &[Question]) -> Result<(), String> {
     if questions.is_empty()
         || questions.len() > 32
@@ -65,21 +65,18 @@ pub fn auto_answers(questions: &[Question]) -> Option<(Answers, Vec<(String, Str
     let mut answers = Answers::new();
     let mut made = vec![];
     for q in questions {
-        if q.secret || !safe(&q.question) {
+        if q.secret || !safe(&q.header) || !safe(&q.question) {
             return None;
         }
         let answer = if q.options.is_empty() {
             ASSUMPTION.to_string()
         } else {
-            let options: Vec<_> = q
-                .options
+            q.options
                 .iter()
-                .filter(|o| safe(&format!("{} {}", o.label, o.description)))
-                .collect();
-            options
-                .iter()
-                .find(|o| o.label.to_lowercase().contains("recommended"))
-                .or(options.first())?
+                .filter(|o| {
+                    !o.label.trim().is_empty() && safe(&format!("{} {}", o.label, o.description))
+                })
+                .min_by_key(|o| !recommended(&o.label))?
                 .label
                 .clone()
         };
@@ -87,6 +84,27 @@ pub fn auto_answers(questions: &[Question]) -> Option<(Answers, Vec<(String, Str
         answers.insert(q.id.clone(), vec![answer]);
     }
     Some((answers, made))
+}
+fn recommended(label: &str) -> bool {
+    let label = label.trim();
+    let tag = [('(', ')'), ('[', ']')]
+        .into_iter()
+        .find_map(|(open, close)| {
+            label
+                .strip_suffix(close)?
+                .rsplit_once(open)
+                .map(|(_, tag)| tag.trim())
+        })
+        .unwrap_or(label);
+    [
+        "recommended",
+        "consigliato",
+        "consigliata",
+        "raccomandato",
+        "raccomandata",
+    ]
+    .iter()
+    .any(|word| tag.eq_ignore_ascii_case(word))
 }
 /// The "Assumptions Lumen made" section for a finished Auto reply, if any.
 pub fn assumptions_section(activity: &[Activity]) -> Option<String> {
@@ -98,7 +116,7 @@ pub fn assumptions_section(activity: &[Activity]) -> Option<String> {
         .map(|i| {
             let answer = i["answer"].as_str().unwrap_or_default();
             let answer = if answer == ASSUMPTION {
-                "no answer given; the agent chose a reasonable default"
+                "no user answer supplied"
             } else {
                 answer
             };
@@ -582,6 +600,26 @@ mod tests {
             secret: false,
             optional: false,
         }
+    }
+
+    #[test]
+    fn auto_respects_recommendations_without_mistaking_a_warning_for_one() {
+        for label in [
+            "Local (Recommended)",
+            "Locale [Consigliata]",
+            "Locale (consigliato)",
+        ] {
+            let (answers, _) = auto_answers(&[q(
+                "a",
+                "Strategy?",
+                &["Default", "Legacy (not recommended)", label],
+            )])
+            .unwrap();
+            assert_eq!(answers["a"], [label]);
+        }
+        let mut risky = q("a", "Continue?", &["Yes", "No"]);
+        risky.header = "git push --force".into();
+        assert!(auto_answers(&[risky]).is_none());
     }
 
     #[test]

@@ -160,6 +160,7 @@ pub fn display(p: &Provider) -> &'static str {
         Provider::Opencode => "OpenCode",
         Provider::Cursor => "Cursor",
         Provider::Droid => "Droid",
+        Provider::Unleashedapi => "UnleashedAPI",
         Provider::Openaiapi => "OpenAI API",
         Provider::Anthropicapi => "Anthropic API",
         Provider::Googleapi => "Google API",
@@ -625,7 +626,7 @@ pub fn orchestrator_tier(policy: &AutoPolicy, task_tier: i32) -> i32 {
 async fn assign(core: &Core, st: &mut State, policy: &AutoPolicy) -> Result<(), String> {
     // Decided before agents are chosen, so the round-robin alternates agents turn by turn.
     shape(st, true);
-    let accounts: Vec<Account> = core
+    let mut accounts: Vec<Account> = core
         .store
         .accounts()?
         .into_iter()
@@ -638,6 +639,15 @@ async fn assign(core: &Core, st: &mut State, policy: &AutoPolicy) -> Result<(), 
                 && !core.limits.cooling(&a.id, now())
         })
         .collect();
+    // Antigravity kept for emergencies takes no part while Claude or ChatGPT can work.
+    let peers = core
+        .settings
+        .lock()
+        .map(|s| s.auto_peers.clone())
+        .unwrap_or_default();
+    let primary_down =
+        turns::primary_unavailable(core, &accounts, &crate::read_usage(core)?, now());
+    accounts.retain(|a| turns::auto_may_use(&a.provider, &peers, primary_down));
     if accounts.is_empty() {
         return Err("Every account is cooling down after a rate limit. Try again later.".into());
     }

@@ -65,7 +65,7 @@ export function ChatSearch({ onSelect, selected }: { onSelect: (id: string) => v
     <SearchField label={t.archive.title} clearLabel={t.clearSearch} value={query} onChange={(v) => { setQuery(v); setOffset(0); }} />
     <select aria-label={t.archive.agent} value={agent} onChange={(e) => { setAgent(e.target.value); setOffset(0); }}>
       <option value="">{t.archive.agent}</option>
-      {['claude','codex','agy','opencode','ollama','cursor-agent','droid','openai-api','anthropic-api','google-api'].map((a) => <option key={a}>{a}</option>)}
+      {['claude','codex','agy','opencode','ollama','cursor-agent','droid','unleashed-api','openai-api','anthropic-api','google-api'].map((a) => <option key={a}>{a}</option>)}
     </select>
     <label>{t.archive.from} <input type="date" value={from} onChange={(e) => { setFrom(e.target.value); setOffset(0); }} /></label>
     <label>{t.archive.to} <input type="date" value={to} onChange={(e) => { setTo(e.target.value); setOffset(0); }} /></label>

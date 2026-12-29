@@ -10,6 +10,7 @@ pub enum Provider {
     Opencode,
     Cursor,
     Droid,
+    Unleashedapi,
     Openaiapi,
     Anthropicapi,
     Googleapi,
@@ -28,6 +29,9 @@ impl Provider {
     }
 
     pub fn is_api(&self) -> bool {
+        self == &Self::Unleashedapi || self.is_metered_api()
+    }
+    pub fn is_metered_api(&self) -> bool {
         matches!(self, Self::Openaiapi | Self::Anthropicapi | Self::Googleapi)
     }
     pub fn binary(&self) -> &str {
@@ -40,6 +44,7 @@ impl Provider {
             Self::Opencode => "opencode",
             Self::Cursor => "cursor-agent",
             Self::Droid => "droid",
+            Self::Unleashedapi => "unleashed-api",
             Self::Openaiapi => "openai-api",
             Self::Anthropicapi => "anthropic-api",
             Self::Googleapi => "google-api",
@@ -55,6 +60,7 @@ impl Provider {
             Self::Opencode
             | Self::Cursor
             | Self::Droid
+            | Self::Unleashedapi
             | Self::Openaiapi
             | Self::Anthropicapi
             | Self::Googleapi => "",
@@ -65,7 +71,7 @@ impl Provider {
         match self {
             Self::Claude | Self::Gpt => 0,
             // Emergency chain: OpenCode first, then the weaker declared fallbacks.
-            Self::Opencode => 1,
+            Self::Opencode | Self::Unleashedapi => 1,
             Self::Antigravity => 2,
             Self::Openaiapi | Self::Anthropicapi | Self::Googleapi => 3,
             Self::Ollama => 4,

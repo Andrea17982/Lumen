@@ -73,6 +73,11 @@ pub struct AppSettings {
     /// Claude Code in Autopilot runs shell commands through the bundled RTK, which prints a
     /// compact view of known commands' output (`compact_shell.rs`).
     pub compact_shell: bool,
+    /// Auto answers agents' clarifying questions itself; off, every question waits for the user.
+    pub auto_answers: bool,
+    /// OpenCode, UnleashedAPI and Antigravity are emergency agents unless listed here: Auto then uses them
+    /// also while Claude and ChatGPT still have quota.
+    pub auto_peers: Vec<String>,
 }
 impl Default for AppSettings {
     fn default() -> Self {
@@ -97,12 +102,14 @@ impl Default for AppSettings {
             intelligence: true,
             intelligence_online: false,
             intelligence_learning: true,
-            intelligence_repair: false,
+            intelligence_repair: true,
             intelligence_api_pricing: false,
             intelligence_strategy: Default::default(),
             intelligence_benchmarks: 0,
             lean_replies: true,
             compact_shell: true,
+            auto_answers: true,
+            auto_peers: Vec::new(),
         }
     }
 }
@@ -127,6 +134,31 @@ impl AppSettings {
         }
         settings
     }
+    /// The service's settings at start: choices Lumen now makes are written back over saved
+    /// ones, because every later reader takes them from this file.
+    pub fn load_managed(root: &Path) -> Self {
+        let mut settings = Self::load(root);
+        let before = serde_json::to_value(&settings).ok();
+        settings.fix_managed();
+        if serde_json::to_value(&settings).ok() != before {
+            if let Err(e) = settings.save(root) {
+                eprintln!("Lumen: managed settings could not be saved: {e}");
+            }
+        }
+        settings
+    }
+    /// Choices Lumen makes for the user. Settings no longer offers them, so a value saved by
+    /// an earlier version must not stay in force with no way to change it.
+    fn fix_managed(&mut self) {
+        let managed = Self::default();
+        self.self_heal = managed.self_heal;
+        self.intelligence_learning = managed.intelligence_learning;
+        self.intelligence_online = managed.intelligence_online;
+        self.intelligence_repair = managed.intelligence_repair;
+        self.intelligence_api_pricing = managed.intelligence_api_pricing;
+        self.intelligence_strategy = managed.intelligence_strategy;
+        self.intelligence_benchmarks = managed.intelligence_benchmarks;
+    }
     pub fn save(&self, root: &Path) -> Result<(), String> {
         // Atomic: a turn reading settings while they are saved never sees half a file.
         crate::write_atomic(
@@ -136,7 +168,11 @@ impl AppSettings {
         .map_err(|e| e.to_string())
     }
     pub fn validate(&mut self) -> Result<(), String> {
-        self.intelligence_benchmarks = self.intelligence_benchmarks.min(10);
+        self.fix_managed();
+        self.auto_peers
+            .retain(|p| ["opencode", "unleashedapi", "antigravity"].contains(&p.as_str()));
+        self.auto_peers.sort();
+        self.auto_peers.dedup();
         self.review_rounds = self.review_rounds.clamp(1, 3);
         self.ollama_model = self.ollama_model.trim().chars().take(120).collect();
         let l = &mut self.orchestra_limits;
@@ -149,7 +185,7 @@ impl AppSettings {
                 && *v < 100.0
         });
         self.emergency_models.retain(|provider, model| {
-            ["opencode", "cursor", "droid"].contains(&provider.as_str())
+            ["opencode", "unleashedapi", "cursor", "droid"].contains(&provider.as_str())
                 && !model.is_empty()
                 && model.len() <= 100
                 && model
@@ -180,6 +216,30 @@ mod tests {
         assert!(s.confirm_auto && s.lean_replies && s.compact_shell);
         let saved = serde_json::to_value(&s).unwrap();
         assert_eq!(saved["compactShell"], true);
+    }
+    #[test]
+    fn choices_lumen_now_makes_replace_saved_ones() {
+        let f = crate::test_support::Fixture::new();
+        std::fs::write(
+            f.root.join("settings.json"),
+            r#"{"selfHeal":false,"intelligenceRepair":false,"intelligenceOnline":true,"intelligenceBenchmarks":5,"intelligence":false,"verifyChanges":true}"#,
+        )
+        .unwrap();
+        let mut s = AppSettings::load_managed(&f.root);
+        assert!(AppSettings::load(&f.root).intelligence_repair);
+        assert!(s.self_heal && s.intelligence_repair && !s.intelligence_online);
+        assert_eq!(s.intelligence_benchmarks, 0);
+        // The two switches the user still has are kept.
+        assert!(!s.intelligence && s.verify_changes);
+        assert!(s.auto_answers && s.auto_peers.is_empty());
+        s.auto_peers = vec![
+            "unleashedapi".into(),
+            "opencode".into(),
+            "cursor".into(),
+            "opencode".into(),
+        ];
+        s.validate().unwrap();
+        assert_eq!(s.auto_peers, ["opencode", "unleashedapi"]);
     }
     #[test]
     fn saved_off_becomes_auto_unless_chosen() {

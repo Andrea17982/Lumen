@@ -131,6 +131,7 @@ pub fn contract(provider: &Provider) -> AdapterContract {
             Provider::Opencode => "OpenCode",
             Provider::Cursor => "Cursor CLI",
             Provider::Droid => "Factory Droid",
+            Provider::Unleashedapi => "UnleashedAPI",
             Provider::Openaiapi => "OpenAI API",
             Provider::Anthropicapi => "Anthropic API",
             Provider::Googleapi => "Google API",
@@ -178,7 +179,7 @@ pub fn contract(provider: &Provider) -> AdapterContract {
         } else {
             limited("Input tokens are shown only when reported by the provider; missing values remain estimates.")
         },
-        turn_cost: if provider.is_api() {
+        turn_cost: if provider.is_metered_api() {
             limited("Estimated from user-confirmed model rates and reported usage; uncertain requests retain their budget reservation.")
         } else {
             unavailable("Lumen does not report a monetary cost per turn for this adapter.")
@@ -218,8 +219,10 @@ pub fn contract(provider: &Provider) -> AdapterContract {
             _ => available(),
         },
         model_change: limited("Selected model IDs are validated against the official catalog before a turn. No automatic substitution for a rejected explicit selection."),
-        fallback: if *provider == Provider::Opencode {
-            limited("Selected explicitly, or automatically only when every Claude and ChatGPT account is out of quota. Auto uses curated tier models; console-credit models are never automatic. No automatic review worker selection.")
+        fallback: if *provider == Provider::Unleashedapi {
+            limited("Uses the account’s prepaid pool. Emergency only unless enabled as an Auto peer. No automatic review worker selection.")
+        } else if *provider == Provider::Opencode {
+            limited("Emergency only unless enabled as an Auto peer. Auto excludes console-credit models. No automatic review worker selection.")
         } else if matches!(provider, Provider::Cursor | Provider::Droid) {
             limited("Explicit selection only. Native continuation is preferred; no automatic entry or automatic review worker selection.")
         } else if provider.is_api() {
@@ -244,6 +247,7 @@ pub fn adapter_capabilities() -> Matrix {
             Provider::Openaiapi,
             Provider::Anthropicapi,
             Provider::Googleapi,
+            Provider::Unleashedapi,
         ]
         .iter()
         .map(contract)
@@ -260,7 +264,7 @@ mod tests {
         let value = serde_json::to_value(adapter_capabilities()).unwrap();
         assert_eq!(value["schemaVersion"], 1);
         let adapters = value["adapters"].as_array().unwrap();
-        assert_eq!(adapters.len(), 10);
+        assert_eq!(adapters.len(), 11);
         for (adapter, provider) in adapters.iter().zip([
             "claude",
             "gpt",
@@ -272,6 +276,7 @@ mod tests {
             "openaiapi",
             "anthropicapi",
             "googleapi",
+            "unleashedapi",
         ]) {
             assert_eq!(adapter["provider"], provider);
             for key in [
@@ -321,7 +326,7 @@ mod tests {
             }
             assert_eq!(
                 adapter["turnCost"]["support"],
-                if provider.ends_with("api") {
+                if matches!(provider, "anthropicapi" | "openaiapi" | "googleapi") {
                     "limited"
                 } else {
                     "unavailable"

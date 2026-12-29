@@ -16,7 +16,7 @@ pub(crate) fn choose(
     if !prefs.intelligence
         || matches!(
             account.provider,
-            Provider::Opencode | Provider::Cursor | Provider::Droid
+            Provider::Opencode | Provider::Unleashedapi | Provider::Cursor | Provider::Droid
         )
         || !named(base)
     {

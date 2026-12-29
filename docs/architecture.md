@@ -83,9 +83,9 @@ The daemon observes model IDs as connected account catalogs refresh. It records 
 
 The comparison runs within an eligible account. It checks effort and capability floors, then compares local outcomes from the last 30 days for the same task category, difficulty and reasoning effort. Verified outcomes use Wilson intervals to account for sample size. The adoption strategy sets the sample threshold and the required gain on external scores. Coding scores cover Git, edits, reviews and refactors. Questions and research use the general intelligence index. API price comparisons use the configured rates for the original model and check both input and output ceilings for alternatives.
 
-The background worker checks for due work once per minute. Online metadata updates and synthetic test calls have independent opt-ins. The [metadata sources](providers.md#optional-online-data) receive fixed HTTPS catalog requests with no redirects or proxies. The daemon bounds each response to 24 MiB, extracts selected fields, caches them in memory and replaces `intelligence-feeds-v1.json` atomically. Failed downloads leave the previous source data available until expiry. Automatic retries wait 30 minutes after failure. Model selection reads cached data without waiting for outbound requests.
+The current settings disable online metadata updates and synthetic tests. See [Intelligence settings](providers.md#optional-online-data).
 
-Synthetic tests share the inference concurrency limit. The daemon reserves the daily allowance in SQLite before starting an invocation. A fixed prompt and expected JSON results allow local scoring without executing the response. API billing uses a separate [reservation path](providers.md#official-apis-and-budget) that rechecks settings and alternative-model pricing before spending.
+Metered APIs use a [reservation path](providers.md#official-apis-and-budget) that rechecks settings before each request. UnleashedAPI uses plan quota and shares the Responses tool loop with OpenAI.
 
 ## Persistence
 

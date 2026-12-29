@@ -52,10 +52,10 @@ test('Orchestra has no switch: only Best quality splits a complex task, and with
   test.setTimeout(120_000);
   await page.goto(daemon.url());
   await page.getByRole('button', { name: 'Settings' }).click();
-  // A click while Settings first renders can be lost: retry until General is the open section.
+  // A click while Settings first renders can be lost: retry until Optimization is the open section.
   await expect(async () => {
-    await page.getByRole('radio', { name: 'General' }).click({ force: true });
-    await expect(page.getByRole('radio', { name: 'General' })).toBeChecked({ timeout: 1_000 });
+    await page.getByRole('radio', { name: 'Optimization' }).click({ force: true });
+    await expect(page.getByRole('radio', { name: 'Optimization' })).toBeChecked({ timeout: 1_000 });
   }).toPass({ timeout: 20_000 });
   await expect(page.getByRole('switch', { name: /Code Mode/ })).toBeVisible();
   await expect(page.getByRole('switch', { name: /Orchestra/ })).toHaveCount(0);

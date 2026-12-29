@@ -243,7 +243,7 @@ pub(crate) async fn submit(
     let mut signed_out = std::collections::HashSet::new();
     if options.mode == "auto"
         && requested.is_none()
-        && accounts.iter().any(|a| a.provider == Provider::Opencode)
+        && accounts.iter().any(|a| is_secondary(&a.provider))
     {
         let mut checks = tokio::task::JoinSet::new();
         for a in accounts
@@ -286,9 +286,19 @@ pub(crate) async fn submit(
         .cloned()
         .collect();
     let primary_down = primary_unavailable(&core, &routing_accounts, &usage, now());
-    let opencode = requested.is_none()
-        && accounts.iter().any(|a| a.provider == Provider::Opencode)
-        && (budget || primary_down);
+    let peers = core
+        .settings
+        .lock()
+        .map(|s| s.auto_peers.clone())
+        .unwrap_or_default();
+    // Secondary agents whose quota matters for this turn: peers, or all of them as emergency.
+    let secondary = accounts
+        .iter()
+        .map(|a| &a.provider)
+        .filter(|p| requested.is_none() && is_secondary(p))
+        .filter(|p| primary_down || peers.contains(&p.id()))
+        .cloned()
+        .collect::<Vec<_>>();
     if options.mode == "auto"
         && (accounts
             .iter()
@@ -298,14 +308,19 @@ pub(crate) async fn submit(
             || (requested.is_none()
                 && (budget || accounts.iter().any(|a| a.provider.fallback_rank() > 0))))
     {
-        crate::refresh_routing_usage(&core, &accounts, &mut usage, opencode).await?;
+        crate::refresh_routing_usage(&core, &accounts, &mut usage, &secondary).await?;
         stopped()?;
     }
+    // Read again: the refresh may have shown that Claude and ChatGPT are exhausted.
+    let primary_down = primary_unavailable(&core, &routing_accounts, &usage, now());
     let available = accounts
         .iter()
         .filter(|a| {
             !signed_out.contains(&a.id)
                 && (!matches!(a.provider, Provider::Cursor | Provider::Droid))
+                && (options.mode != "auto"
+                    || requested.is_some()
+                    || auto_may_use(&a.provider, &peers, primary_down))
                 && (!a.provider.is_api() || crate::api::eligible(&core.root, a))
                 && !core.limits.cooling(&a.id, now())
                 && !usage
@@ -383,27 +398,19 @@ pub(crate) async fn submit(
         let a = account(&core, &plan.account_id)?;
         let models = models_in(&core, &a, false, None, &session.workspace).await?;
         let target = verdict.task.tier;
-        let pinned = core
-            .settings
-            .lock()
-            .ok()
-            .and_then(|s| s.emergency_models.get(&plan.provider.id()).cloned());
-        let mut selected = if plan.provider == Provider::Opencode {
-            // OpenCode's emergency role is deterministic: the pinned model only, or the curated
-            // tier model (up before down), never an arbitrary catalogue entry.
-            crate::opencode::auto_model(&models, target, pinned.as_deref())
-                .cloned()
-                .ok_or_else(|| match pinned {
-                    Some(id) => format!(
-                        "The pinned emergency model {id} is not available; update it in Settings."
-                    ),
-                    None => "No OpenCode model is available for the emergency fallback".into(),
-                })?
-        } else {
-            router::select_tier(&models, target)
-                .cloned()
-                .ok_or("No provider model available")?
-        };
+        let pinned = emergency_pin(&core, &plan.provider);
+        let mut selected = match (&plan.provider, pinned.as_deref()) {
+            (Provider::Opencode, pin) => crate::opencode::auto_model(&models, target, pin),
+            (Provider::Unleashedapi, Some(id)) => models.iter().find(|m| m.id == id),
+            _ => router::select_tier(&models, target),
+        }
+        .cloned()
+        .ok_or_else(|| match pinned {
+            Some(id) => {
+                format!("The pinned emergency model {id} is not available; update it in Settings.")
+            }
+            None => "No provider model available".to_string(),
+        })?;
         if requested.is_none()
             && matches!(a.provider, Provider::Claude | Provider::Gpt)
             && router::model_tier(&selected) < target
@@ -488,6 +495,7 @@ pub(crate) async fn submit(
                     &available,
                     &usage,
                     cross_provider,
+                    if requested.is_none() { &peers } else { &[] },
                     &mut plan,
                     selected,
                 )
@@ -622,7 +630,9 @@ pub(crate) async fn submit(
     job.armed = false;
     let core = core.clone();
     let returned = plan.clone();
-    let auto_answer = options.mode == "auto" && options.access() != AccessMode::Autopilot;
+    let auto_answer = options.mode == "auto"
+        && options.access() != AccessMode::Autopilot
+        && core.settings.lock().is_ok_and(|s| s.auto_answers);
     let task_app = app.clone();
     let task_rx = rx.clone();
     let task_core = core.clone();
@@ -911,14 +921,16 @@ fn stick_to_previous(
 }
 
 /// Quota may change the account after model selection. Cross-provider balancing can
-/// only trade for a model of the same tier with no reduction in effort; Budget also lets
-/// OpenCode Go compete with its curated tier model.
+/// only trade for a model of the same tier with no reduction in effort: Claude and ChatGPT
+/// under Save quota, OpenCode and Antigravity whenever the user made them Auto peers.
+#[allow(clippy::too_many_arguments)]
 async fn balance_model_account(
     core: &Core,
     workspace: &str,
     accounts: &[Account],
     usage: &[AccountUsage],
     cross_provider: bool,
+    peers: &[String],
     plan: &mut Plan,
     selected: ModelInfo,
 ) -> ModelInfo {
@@ -933,28 +945,17 @@ async fn balance_model_account(
     } else {
         router::model_tier(&selected)
     };
-    let pinned = |provider: &Provider| {
-        core.settings.lock().ok().and_then(|s| {
-            s.emergency_models
-                .get(&provider.id())
-                .filter(|m| !m.is_empty())
-                .cloned()
-        })
-    };
     let mut alternatives = accounts
         .iter()
         .filter(|a| {
             a.id != plan.account_id
                 && (a.provider == plan.provider
                     || (cross_provider
-                        && matches!(
-                            a.provider,
-                            Provider::Claude | Provider::Gpt | Provider::Opencode
-                        )
-                        && matches!(
-                            plan.provider,
-                            Provider::Claude | Provider::Gpt | Provider::Opencode
-                        )))
+                        && matches!(a.provider, Provider::Claude | Provider::Gpt)
+                        && matches!(plan.provider, Provider::Claude | Provider::Gpt))
+                    || (peers.contains(&a.provider.id())
+                        && (is_secondary(&plan.provider)
+                            || matches!(plan.provider, Provider::Claude | Provider::Gpt))))
         })
         .filter_map(|a| {
             let other = usage.iter().find(|u| u.account_id == a.id)?;
@@ -971,26 +972,25 @@ async fn balance_model_account(
         let Ok(models) = models_in(core, account, false, None, workspace).await else {
             continue;
         };
+        let pin = emergency_pin(core, &account.provider);
         let same = account.provider == plan.provider;
         let candidate = if same {
             models
                 .iter()
                 .find(|m| m.id == selected.id && resolve_effort(m, &plan.effort) == effort)
         } else if account.provider == Provider::Opencode {
-            crate::opencode::tier_model(&models, tier, pinned(&account.provider).as_deref()).filter(
-                |m| {
-                    router::effort_grade(&resolve_effort(m, &plan.effort))
-                        >= router::effort_grade(&effort)
-                },
-            )
+            crate::opencode::tier_model(&models, tier, pin.as_deref()).filter(|m| {
+                router::effort_grade(&resolve_effort(m, &plan.effort))
+                    >= router::effort_grade(&effort)
+            })
         } else {
             models
                 .iter()
                 .filter(|m| {
-                    router::model_tier(m) == tier
+                    pin.as_ref().is_none_or(|id| *id == m.id)
+                        && router::model_tier(m) == tier
                         && !matches!(m.id.as_str(), "auto" | "default")
-                        && router::effort_grade(&resolve_effort(m, &plan.effort))
-                            >= router::effort_grade(&effort)
+                        && model_grade(m, &plan.effort) >= router::effort_grade(&effort)
                 })
                 .max_by_key(|m| m.is_default)
         };
@@ -1007,9 +1007,49 @@ async fn balance_model_account(
     selected
 }
 
+fn emergency_pin(core: &Core, provider: &Provider) -> Option<String> {
+    if !matches!(provider, Provider::Opencode | Provider::Unleashedapi) {
+        return None;
+    }
+    core.settings
+        .lock()
+        .ok()?
+        .emergency_models
+        .get(&provider.id())
+        .filter(|id| !id.is_empty())
+        .cloned()
+}
+
+/// The agents that can be kept for emergencies: Auto's choice unless Claude and ChatGPT
+/// cannot run, or the user made them peers.
+fn is_secondary(provider: &Provider) -> bool {
+    matches!(
+        provider,
+        Provider::Opencode | Provider::Unleashedapi | Provider::Antigravity
+    )
+}
+
+pub(crate) fn auto_may_use(provider: &Provider, peers: &[String], primary_down: bool) -> bool {
+    !is_secondary(provider) || primary_down || peers.contains(&provider.id())
+}
+
+/// The reasoning a model would run at. Antigravity lists no effort levels: its model IDs end
+/// with the level instead.
+fn model_grade(model: &ModelInfo, requested: &str) -> i32 {
+    if model.efforts.is_empty() {
+        return router::effort_grade(model.id.rsplit('-').next().unwrap_or_default());
+    }
+    router::effort_grade(&resolve_effort(model, requested))
+}
+
 /// No Claude or ChatGPT account could run a turn right now: none configured, in cooldown, or
 /// with fresh quota data showing exhaustion. Missing or stale data never counts as exhausted.
-fn primary_unavailable(core: &Core, accounts: &[Account], usage: &[AccountUsage], at: i64) -> bool {
+pub(crate) fn primary_unavailable(
+    core: &Core,
+    accounts: &[Account],
+    usage: &[AccountUsage],
+    at: i64,
+) -> bool {
     !accounts.iter().any(|a| {
         matches!(a.provider, Provider::Claude | Provider::Gpt)
             && !core.limits.cooling(&a.id, at)
@@ -1131,6 +1171,9 @@ async fn personalize(
                 return None;
             }
             let a = crate::personal::account_for(&pick, candidates)?;
+            if emergency_pin(core, &a.provider).is_some_and(|id| id != pick.model) {
+                return None;
+            }
             let models = models_in(core, a, false, None, workspace).await.ok()?;
             let model = models.iter().find(|m| m.id == pick.model)?.clone();
             if !pick.effort.is_empty() && !model.efforts.contains(&pick.effort) {
@@ -1142,7 +1185,7 @@ async fn personalize(
         }
         crate::personal::Preference::Shift { tier, grade } => {
             // OpenCode's emergency role keeps its curated model; a shift applies to the others.
-            if plan.provider == Provider::Opencode {
+            if matches!(plan.provider, Provider::Opencode | Provider::Unleashedapi) {
                 return None;
             }
             let model = if tier == 0 {
@@ -2622,24 +2665,32 @@ fn history_text(messages: &[Message], workspace: &Path, exclude: &[&str], write:
         }
         // Preserve overflow for fit_history and spill user files in original order.
         if history.len() > 800_000 {
-            history = tail_chars(&history, 100_001);
+            history = tail_chars(&history, 100_001).to_owned();
         }
     }
     history
 }
 
-/// The history the prompt can hold: the latest turns, plus the chat's first request when it
-/// would otherwise be cut, so the goal of a long chat is never lost.
+/// Keep the initial goal and the latest omitted instruction, even when a short
+/// follow-up comes after a reply longer than the history budget.
 fn fit_history(messages: &[Message], history: &str, exclude: &[&str], max: usize) -> String {
     if history.chars().count() <= max {
         return history.to_owned();
     }
-    let first: String = messages
+    let mut requests = messages
         .iter()
-        .find(|m| m.role == "user" && !exclude.contains(&m.id.as_str()))
-        .map(|m| context::shown_text(&m.text).chars().take(4_000).collect())
+        .filter(|m| m.role == "user" && !exclude.contains(&m.id.as_str()));
+    let allowance = (max / 4).min(4_000);
+    let first: String = requests
+        .next()
+        .map(|m| {
+            context::shown_text(&m.text)
+                .chars()
+                .take(allowance)
+                .collect()
+        })
         .unwrap_or_default();
-    let head = format!(
+    let mut head = format!(
         "[Lumen: earlier turns were omitted. This chat began with this request:]
 user:
 {first}
@@ -2649,17 +2700,36 @@ user:
 "
     );
     let room = max.saturating_sub(head.chars().count());
-    format!("{head}{}", tail_chars(history, room))
+    if room == 0 {
+        return tail_chars(&head, max).to_owned();
+    }
+    let mut tail = tail_chars(history, room);
+    for last in requests.rev().take(8) {
+        let text = context::shown_text(&last.text);
+        if text.is_empty() || tail.contains(&format!("user:\n{text}")) {
+            continue;
+        }
+        let excerpt = tail_chars(&text, allowance);
+        let reminder = format!("[Earlier user request, ending]\nuser:\n{excerpt}\n\n[...]\n\n");
+        let size = reminder.chars().count();
+        if size < room {
+            head.push_str(&reminder);
+            tail = tail_chars(tail, room - size);
+        }
+        break;
+    }
+    head.push_str(tail);
+    head
 }
 
 /// The last `max` characters, where the most recent turns are.
-fn tail_chars(text: &str, max: usize) -> String {
+fn tail_chars(text: &str, max: usize) -> &str {
     let start = text
         .char_indices()
         .rev()
         .nth(max)
         .map_or(0, |(i, ch)| i + ch.len_utf8());
-    text[start..].to_owned()
+    &text[start..]
 }
 
 fn permission_text(access: AccessMode) -> &'static str {
@@ -2728,7 +2798,7 @@ pub(crate) fn prompt_tokens(core: &Core, s: &Session) -> Result<usize, String> {
         &shared,
         &crate::memory::notes(&core.root, &workspace, &messages),
         permission_text(s.access_mode),
-        &tail_chars(&history, 100_000),
+        &fit_history(&messages, &history, &[], 100_000),
         "",
         "",
         lean_replies(core),
@@ -4708,6 +4778,25 @@ mod resume_tests {
     }
 
     #[test]
+    fn compact_history_retains_corrections_before_large_tool_output() {
+        let chat = vec![
+            msg("goal", "user", vec![]),
+            msg("correction", "user", vec![]),
+            msg("continue", "user", vec![]),
+            msg("excluded", "user", vec![]),
+        ];
+        let history = format!(
+            "user:\ntext goal\n\nuser:\ntext correction\n\nassistant:\n{}\n\nuser:\ntext continue",
+            "🌍".repeat(900)
+        );
+        let fitted = fit_history(&chat, &history, &["excluded"], 300);
+        assert!(fitted.contains("text goal") && fitted.contains("text correction"));
+        assert!(!fitted.contains("excluded"));
+        assert!(fitted.ends_with("text continue") && fitted.chars().count() <= 300);
+        assert_eq!(fitted.matches("text continue").count(), 1);
+    }
+
+    #[test]
     fn long_history_keeps_the_first_request() {
         let chat = vec![msg("u1", "user", vec![])];
         let history = format!("user:\ntext u1\n\n{}", "x".repeat(500));
@@ -4919,5 +5008,26 @@ mod verify_consent_tests {
         let out = verify(&fixture, AccessMode::Autopilot, None).await;
         assert!(!asked(&out));
         assert!(fixture.root.join("ran.flag").exists());
+    }
+}
+
+#[cfg(test)]
+mod emergency_tests {
+    use super::*;
+
+    #[test]
+    fn secondary_providers_wait_for_an_emergency_unless_made_peers() {
+        let peers = vec!["antigravity".to_string()];
+        for p in [Provider::Claude, Provider::Gpt, Provider::Ollama] {
+            assert!(auto_may_use(&p, &[], false));
+        }
+        let p = Provider::Unleashedapi;
+        assert_eq!(p.fallback_rank(), Provider::Opencode.fallback_rank());
+        assert!(!auto_may_use(&p, &peers, false));
+        assert!(auto_may_use(&p, &[p.id()], false));
+        assert!(auto_may_use(&p, &[], true));
+        assert!(!auto_may_use(&Provider::Opencode, &peers, false));
+        assert!(auto_may_use(&Provider::Antigravity, &peers, false));
+        assert!(auto_may_use(&Provider::Opencode, &[], true));
     }
 }

@@ -4,6 +4,9 @@ use serde_json::{json, Value};
 use std::path::Path;
 use tokio::io::{AsyncWriteExt, BufReader};
 pub async fn read(a: &Account, dir: &Path) -> Result<AccountUsage, String> {
+    if a.provider == Provider::Unleashedapi {
+        return crate::api::unleashed_usage(&a.id).await;
+    }
     if a.provider == Provider::Antigravity {
         return read_antigravity(a, dir).await;
     }
