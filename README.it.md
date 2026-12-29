@@ -41,4 +41,4 @@ Lumen salva le conversazioni in locale. Il provider scelto riceve il contesto ne
 
 Prima di aggiornare, fai una copia dei dati. Le [note di rilascio](docs/release-notes/README.md) descrivono le novità e l’installazione. La [versione base](LICENSE) è gratuita con licenza MIT. Pro è visibile nella beta e non è ancora in vendita.
 
-[Crediti](THIRD_PARTY_NOTICES.md) · [Adattamenti di T3 Code](src-tauri/resources/legal/t3code/ADAPTATIONS.md) · [Privacy](docs/legal/privacy.it.md)
+[Crediti](THIRD_PARTY_NOTICES.md) · [Privacy](docs/legal/privacy.it.md)

@@ -41,4 +41,4 @@ Lumen stores conversations locally. The provider you select receives the context
 
 Back up your data before upgrading. See [release notes](docs/release-notes/README.md) for changes and installation details. The [MIT core](LICENSE) is free. Pro is visible in the beta and is not on sale yet.
 
-[Credits](THIRD_PARTY_NOTICES.md) · [T3 Code adaptations](src-tauri/resources/legal/t3code/ADAPTATIONS.md) · [Privacy](docs/legal/privacy.md)
+[Credits](THIRD_PARTY_NOTICES.md) · [Privacy](docs/legal/privacy.md)

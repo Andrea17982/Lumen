@@ -40,6 +40,8 @@ This supplements the existing notices and lockfiles; it is not a claim that all 
 
 ## Official API keychain and HTTPS
 
+Lumen connects directly to [UnleashedAPI](https://unleashedapi.com/) for model discovery, reasoning options, inference and quota reporting.
+
 The adapters use `keyring` 3.6.3 with explicit Windows Credential Manager, Apple Keychain and Linux Secret Service backends, plus reqwest 0.12 rustls HTTPS. Locked dependencies and their original notices are included in the same verified legal index; target-specific entries do not imply desktop validation on those targets. Keys are not distributed.
 
 ## Separately installed software
