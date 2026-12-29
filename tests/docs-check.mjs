@@ -6,6 +6,11 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 
 const root = process.cwd();
+const ignored = execFileSync('git', ['ls-files', '-ci', '--exclude-per-directory=.gitignore'], { encoding: 'utf8' });
+assert.equal(ignored, '', 'Tracked files match repository exclusions');
+const localPaths = ['notes/probe.md', '.lumen/state.json', 'accounts/probe/auth.json', '.env.local', 'backup.sqlite', 'signing.key'];
+const excluded = execFileSync('git', ['check-ignore', '--no-index', ...localPaths], { encoding: 'utf8' });
+assert.deepEqual(excluded.trim().split(/\r?\n/), localPaths, 'Local files must stay outside Git');
 const markdown = new Set(
   execFileSync('git', ['ls-files', '-z', '*.md'], { encoding: 'utf8' })
     .split('\0')
@@ -58,7 +63,7 @@ for (const file of markdown) {
   const body = readFileSync(file, 'utf8').replace(/```[^\n]*\n[\s\S]*?```/g, '');
   const matches = [
     ...body.matchAll(/!?\[[^\]\n]*\]\(([^)\n]+)\)/g),
-    ...body.matchAll(/(?:src|href)="([^"]+)"/g),
+    ...body.matchAll(/(?:src|srcset|href)="([^"]+)"/g),
   ];
   for (const match of matches) {
     const href = match[1].replace(/^<|>$/g, '').split(/\s+"/)[0];
@@ -79,6 +84,14 @@ const cargoLock = readFileSync('src-tauri/Cargo.lock', 'utf8').match(
   /name = "lumen-daemon"\r?\nversion = "([^"]+)"/,
 )?.[1];
 assert.ok(cargoLock, 'Missing lumen-daemon version in Cargo.lock');
+for (const file of ['package.json', 'package-lock.json', 'src-tauri/desktop/tauri.conf.json']) {
+  const { version } = JSON.parse(readFileSync(file, 'utf8'));
+  assert.equal(version, cargoLock, file);
+}
+for (const file of ['Cargo.toml', 'Cargo.lock']) {
+  const desktop = readFileSync(`src-tauri/desktop/${file}`, 'utf8');
+  assert.equal(desktop.match(/name = "lumen-desktop"\r?\nversion = "([^"]+)"/)?.[1], cargoLock, file);
+}
 for (const name of ['lumen-core', 'lumen-daemon', 'lumen-ipc', 'lumen-commands']) {
   const manifest = readFileSync(`src-tauri/crates/${name}/Cargo.toml`, 'utf8').match(
     /^version = "([^"]+)"/m,

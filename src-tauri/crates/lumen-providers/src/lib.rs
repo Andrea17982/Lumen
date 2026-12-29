@@ -39,7 +39,7 @@ pub fn request(
     max: u32,
 ) -> Result<(String, Value), String> {
     let (path, mut body) = match p {
-        Provider::Openaiapi => (
+        Provider::Openaiapi | Provider::Unleashedapi => (
             "responses".into(),
             json!({"model":model,"input":history,"tools":tools.iter().map(|t|json!({"type":"function","name":t["name"],"description":t["description"],"parameters":t["inputSchema"],"strict":false})).collect::<Vec<_>>(),"max_output_tokens":max,"store":false}),
         ),
@@ -82,10 +82,10 @@ pub fn response(p: &Provider, v: &Value) -> Result<Turn, String> {
         error: None,
     };
     match p {
-        Provider::Openaiapi => {
+        Provider::Openaiapi | Provider::Unleashedapi => {
             for item in v["output"]
                 .as_array()
-                .ok_or("OpenAI returned no output array")?
+                .ok_or("Responses API returned no output array")?
             {
                 if item["type"] == "message" {
                     for part in item["content"].as_array().into_iter().flatten() {
@@ -123,8 +123,7 @@ pub fn response(p: &Provider, v: &Value) -> Result<Turn, String> {
                 });
             }
             if v["status"] != "completed" {
-                turn.error =
-                    Some("OpenAI response did not complete; partial output retained".into())
+                turn.error = Some("API response did not complete; partial output retained".into())
             }
         }
         Provider::Anthropicapi => {
@@ -261,7 +260,7 @@ pub fn response(p: &Provider, v: &Value) -> Result<Turn, String> {
 }
 pub fn append_assistant(p: &Provider, history: &mut Vec<Value>, v: &Value) {
     match p {
-        Provider::Openaiapi => {
+        Provider::Openaiapi | Provider::Unleashedapi => {
             history.extend(v["output"].as_array().into_iter().flatten().cloned())
         }
         Provider::Anthropicapi => history.push(json!({"role":"assistant","content":v["content"]})),
@@ -278,7 +277,7 @@ fn tool_text(mut result: Value) -> String {
 }
 pub fn append_results(p: &Provider, h: &mut Vec<Value>, results: Vec<(Call, Value)>) {
     match p{
- Provider::Openaiapi=>h.extend(results.into_iter().map(|(c,r)|json!({"type":"function_call_output","call_id":c.id,"output":tool_text(r)}))),
+ Provider::Openaiapi | Provider::Unleashedapi=>h.extend(results.into_iter().map(|(c,r)|json!({"type":"function_call_output","call_id":c.id,"output":tool_text(r)}))),
  Provider::Anthropicapi=>h.push(json!({"role":"user","content":results.into_iter().map(|(c,r)|json!({"type":"tool_result","tool_use_id":c.id,"content":tool_text(r)})).collect::<Vec<_>>()})),
  Provider::Googleapi=>h.push(json!({"role":"user","parts":results.into_iter().map(|(c,r)|{let mut value=json!({"functionResponse":{"name":c.name,"response":{"result":tool_text(r)}}});if !c.id.is_empty(){value["functionResponse"]["id"]=json!(c.id)}value}).collect::<Vec<_>>()})),
  Provider::Ollama=>h.extend(results.into_iter().map(|(c,r)|json!({"role":"tool","tool_name":c.name,"content":tool_text(r)}))),_=>{}}

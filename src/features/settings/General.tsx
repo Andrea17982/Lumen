@@ -8,7 +8,7 @@ import { Intelligence, type IntelligenceSettings } from './Intelligence';
 import s from './Settings.module.css';
 
 /** The daemon's settings as it stores them. The client changes only the fields it shows. */
-export type AppSettings = Record<string, unknown> & IntelligenceSettings & { codeMode: 'off' | 'auto' | 'on'; openAtLogin: boolean; closeToTray: boolean; confirmAuto?: boolean; leanReplies?: boolean; compactShell?: boolean };
+export type AppSettings = Record<string, unknown> & IntelligenceSettings & { codeMode: 'off' | 'auto' | 'on'; openAtLogin: boolean; closeToTray: boolean; confirmAuto?: boolean; leanReplies?: boolean; compactShell?: boolean; autoAnswers?: boolean; autoPeers?: string[]; codeModeChosen?: boolean };
 export type Language = 'system' | 'en' | 'it';
 
 /** Reads the daemon's settings and saves a change merged into the latest copy. */
@@ -77,26 +77,6 @@ export function General({ preferences }: { preferences: Preferences }) {
       {value && (
         <>
           <div className={s.option}>
-            <Switch isSelected={value.leanReplies !== false} onChange={(leanReplies) => void save({ leanReplies })}>
-              <span className={s.switchText}>
-                {t.general.leanReplies}
-                <small>{t.general.leanRepliesHelp}</small>
-              </span>
-            </Switch>
-            <Switch isSelected={value.compactShell !== false} onChange={(compactShell) => void save({ compactShell })}>
-              <span className={s.switchText}>
-                {t.general.compactShell}
-                <small>{t.general.compactShellHelp}</small>
-              </span>
-            </Switch>
-            <Switch isSelected={value.codeMode !== 'off'} onChange={(on) => void save({ codeMode: on ? 'auto' : 'off', codeModeChosen: true })}>
-              <span className={s.switchText}>
-                {t.general.codeMode}
-                <small>{t.general.codeModeHelp}</small>
-              </span>
-            </Switch>
-          </div>
-          <div className={s.option}>
             <Switch isSelected={value.confirmAuto !== false} onChange={(confirmAuto) => void save({ confirmAuto })}>
               <span className={s.switchText}>
                 {t.general.confirmAuto}
@@ -131,6 +111,42 @@ export function General({ preferences }: { preferences: Preferences }) {
         </p>
       )}
       <About />
+    </div>
+  );
+}
+
+/** How agents work: each switch trades output, tokens or interruptions. */
+export function Optimization() {
+  const t = useT();
+  const { value, error, saved, save } = useAppSettings();
+  const options = value && [
+    { label: t.general.leanReplies, help: t.general.leanRepliesHelp, on: value.leanReplies !== false, change: (leanReplies: boolean) => ({ leanReplies }) },
+    { label: t.general.compactShell, help: t.general.compactShellHelp, on: value.compactShell !== false, change: (compactShell: boolean) => ({ compactShell }) },
+    { label: t.general.codeMode, help: t.general.codeModeHelp, on: value.codeMode !== 'off', change: (on: boolean) => ({ codeMode: on ? ('auto' as const) : ('off' as const), codeModeChosen: true }) },
+    { label: t.general.autoAnswers, help: t.general.autoAnswersHelp, on: value.autoAnswers !== false, change: (autoAnswers: boolean) => ({ autoAnswers }) },
+  ];
+  return (
+    <div className={s.section}>
+      {options && (
+        <div className={s.option}>
+          {options.map((o) => (
+            <Switch key={o.label} isSelected={o.on} onChange={(on) => void save(o.change(on))}>
+              <span className={s.switchText}>
+                {o.label}
+                <small>{o.help}</small>
+              </span>
+            </Switch>
+          ))}
+        </div>
+      )}
+      <p className={s.status} role="status">
+        {saved ? t.general.saved : ''}
+      </p>
+      {error && (
+        <p className={s.error} role="alert">
+          {error}
+        </p>
+      )}
     </div>
   );
 }

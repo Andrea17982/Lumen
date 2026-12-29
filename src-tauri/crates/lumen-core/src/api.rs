@@ -75,6 +75,9 @@ fn key(id: &str) -> Result<String, String> {
         .map_err(|_| "Save the API key in Accounts; the OS keychain must be unlocked".into())
 }
 pub fn eligible(root: &Path, a: &Account) -> bool {
+    if a.provider == Provider::Unleashedapi {
+        return has_key(&a.id).unwrap_or(false);
+    }
     config(root, &a.id).is_ok_and(|c| {
         c.auto_enabled
             && validate(&c).is_ok()
@@ -297,8 +300,8 @@ pub fn save_api_settings(
     value: Config,
 ) -> Result<(), String> {
     let a = crate::account(&core, &id)?;
-    if !a.provider.is_api() {
-        return Err("Not an API account".into());
+    if !a.provider.is_metered_api() {
+        return Err("Only metered APIs have local pricing settings".into());
     }
     validate(&value)?;
     db(&core.root)?.execute("INSERT INTO config VALUES(?,?) ON CONFLICT(account) DO UPDATE SET value=excluded.value",params![&id,serde_json::to_string(&value).map_err(|_|"Invalid API settings")?]).map_err(|_|"Cannot save API settings")?;
@@ -320,7 +323,12 @@ pub fn save_api_key(core: crate::CoreRef<'_>, id: String, secret: String) -> Res
     }
     entry(&id)?
         .set_password(secret)
-        .map_err(|_| "Cannot save the API key in the OS keychain".into())
+        .map_err(|_| "Cannot save the API key in the OS keychain")?;
+    core.catalogs
+        .lock()
+        .map_err(|_| "Catalog lock failed")?
+        .remove(&id);
+    Ok(())
 }
 fn client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
@@ -354,6 +362,7 @@ fn base(p: &Provider) -> String {
         }
     }
     match p {
+        Provider::Unleashedapi => "https://api.unleashedapi.com/v1/",
         Provider::Openaiapi => "https://api.openai.com/v1/",
         Provider::Anthropicapi => "https://api.anthropic.com/v1/",
         Provider::Googleapi => "https://generativelanguage.googleapis.com/v1beta/",
@@ -364,7 +373,7 @@ fn base(p: &Provider) -> String {
 
 fn auth(r: reqwest::RequestBuilder, p: &Provider, key: &str) -> reqwest::RequestBuilder {
     match p {
-        Provider::Openaiapi => r.bearer_auth(key),
+        Provider::Openaiapi | Provider::Unleashedapi => r.bearer_auth(key),
         Provider::Anthropicapi => r
             .header("x-api-key", key)
             .header("anthropic-version", "2026-10-21"),
@@ -388,9 +397,71 @@ async fn json_response(response: reqwest::Response) -> Result<Value, String> {
     }
     serde_json::from_slice(&bytes).map_err(|_| "Official API returned invalid JSON".into())
 }
+fn unleashed_model(id: &str, m: &Value) -> ModelInfo {
+    let efforts: Vec<String> = m["reasoning_efforts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|s| !s.is_empty() && s.len() <= 32 && s.bytes().all(|c| c.is_ascii_lowercase()))
+        .map(str::to_owned)
+        .collect();
+    let default_effort = m["reasoning_default"]
+        .as_str()
+        .filter(|s| efforts.iter().any(|e| e == s))
+        .unwrap_or_default()
+        .into();
+    ModelInfo {
+        id: id.into(),
+        name: id.into(),
+        description: "UnleashedAPI".into(),
+        resolved_id: None,
+        efforts,
+        default_effort,
+        is_default: false,
+    }
+}
+
+pub async fn unleashed_usage(id: &str) -> Result<AccountUsage, String> {
+    let p = Provider::Unleashedapi;
+    let request = client()?
+        .get(format!("{}usage", base(&p)))
+        .timeout(std::time::Duration::from_secs(8));
+    let raw = auth(request, &p, &key(id)?)
+        .send()
+        .await
+        .map_err(|_| "UnleashedAPI usage unavailable")?;
+    let data = json_response(raw).await?;
+    let windows: Vec<_> = [("five_hour", 300), ("weekly", 10080), ("monthly", 43200)]
+        .into_iter()
+        .filter_map(|(name, window_minutes)| {
+            let used_percent = data[name]["pct"]
+                .as_f64()
+                .filter(|v| (0.0..=100.0).contains(v))?;
+            Some(UsageWindow {
+                used_percent,
+                window_minutes,
+                resets_at: 0,
+                group: None,
+            })
+        })
+        .collect();
+    if windows.is_empty() {
+        return Err("UnleashedAPI returned no quota windows".into());
+    }
+    Ok(AccountUsage {
+        account_id: id.into(),
+        windows,
+        updated_at: now(),
+        source: "UnleashedAPI".into(),
+    })
+}
+
 pub async fn models(a: &Account, dir: &Path) -> Result<Vec<ModelInfo>, String> {
     let cfg = config(root(dir)?, &a.id)?;
-    validate(&cfg)?;
+    if a.provider.is_metered_api() {
+        validate(&cfg)?;
+    }
     let secret = key(&a.id)?;
     let p = &a.provider;
     let mut url = format!("{}models", base(p));
@@ -431,6 +502,10 @@ pub async fn models(a: &Account, dir: &Path) -> Result<Vec<ModelInfo>, String> {
             {
                 continue;
             }
+            if *p == Provider::Unleashedapi {
+                rows.push(unleashed_model(id, m));
+                continue;
+            }
             rows.push(ModelInfo {
                 resolved_id: None,
                 id: id.into(),
@@ -467,7 +542,7 @@ pub async fn models(a: &Account, dir: &Path) -> Result<Vec<ModelInfo>, String> {
             break;
         }
     }
-    if !rows.iter().any(|m| m.is_default) {
+    if rows.is_empty() || (p.is_metered_api() && !rows.iter().any(|m| m.is_default)) {
         return Err("No API models available for this key".into());
     }
     Ok(rows)
@@ -479,6 +554,7 @@ pub(crate) struct Client<'a> {
     model: &'a str,
     http: reqwest::Client,
     secret: String,
+    effort: &'a str,
     automatic: bool,
 }
 
@@ -495,6 +571,7 @@ impl<'a> Client<'a> {
             model,
             http: client()?,
             secret: key(&account.id)?,
+            effort: "",
             automatic,
         })
     }
@@ -507,21 +584,45 @@ impl<'a> Client<'a> {
         mut emit: impl FnMut(Activity),
     ) -> Result<(Value, crate::api_wire::Turn), String> {
         let c = config(self.data, &self.account.id)?;
-        validate(&c)?;
-        let max = max.unwrap_or(c.max_output_tokens).min(c.max_output_tokens);
-        let (path, body) =
+        let prepaid = self.account.provider == Provider::Unleashedapi;
+        let limit = if prepaid {
+            32768
+        } else {
+            validate(&c)?;
+            c.max_output_tokens
+        };
+        let max = max.unwrap_or(limit).min(limit);
+        let (path, mut body) =
             crate::api_wire::request(&self.account.provider, self.model, history, tools, max)?;
+        if prepaid && !self.effort.is_empty() {
+            body["reasoning"] = json!({"effort":self.effort});
+        }
         // Text-only inputs: bytes plus protocol/tool framing bound token counts conservatively.
         let bytes = serde_json::to_vec(&body).map_err(|_| "Invalid API request")?;
         if bytes.len() > 8 * 1024 * 1024 {
             return Err("API request exceeds 8 MB; compact the conversation".into());
+        }
+        let size = bytes.len() as u64;
+        let url = format!("{}{}", base(&self.account.provider), path);
+        let post = auth(self.http.post(url), &self.account.provider, &self.secret)
+            .header("content-type", "application/json")
+            .body(bytes);
+        if prepaid {
+            let response = json_response(
+                post.send()
+                    .await
+                    .map_err(|_| "UnleashedAPI request interrupted")?,
+            )
+            .await?;
+            let turn = crate::api_wire::response(&self.account.provider, &response)?;
+            return Ok((response, turn));
         }
         // A cache write costs 1.25x the base input rate; reserve at that ceiling only when
         // this request actually carries the cache breakpoint.
         let caching = self.account.provider == Provider::Anthropicapi
             && history.len() > 1
             && !tools.is_empty();
-        let bound = (bytes.len() as u64 + 8192) * if caching { 5 } else { 4 } / 4;
+        let bound = (size + 8192) * if caching { 5 } else { 4 } / 4;
         let configured = c.model == self.model;
         let (request, c, reserved) = reserve_for(
             self.data,
@@ -536,10 +637,7 @@ impl<'a> Client<'a> {
             Activity{kind:"api-cost".into(),text:json!({"requestId":request,"model":self.model,"estimatedUsd":value as f64/1e6,"status":status,"source":if configured {"user-confirmed model rates"}else{"Models.dev · Auto"}}).to_string()}
         };
         emit(activity(reserved, "reserved"));
-        let url = format!("{}{}", base(&self.account.provider), path);
-        let raw = auth(self.http.post(url), &self.account.provider, &self.secret)
-            .header("content-type", "application/json")
-            .body(bytes)
+        let raw = post
             .send()
             .await
             .map_err(|_| "Official API request interrupted; its budget reservation is retained")?;
@@ -625,7 +723,7 @@ pub(crate) fn bench_configure(
 
 /// Price only opted-in, ready API accounts using their confirmed model rates.
 pub(crate) fn rlm_price(root: &Path, account: &Account) -> Option<(String, f64)> {
-    if !account.provider.is_api() || !eligible(root, account) {
+    if !account.provider.is_metered_api() || !eligible(root, account) {
         return None;
     }
     let config = config(root, &account.id).ok()?;
@@ -642,7 +740,8 @@ pub async fn execute(
 ) -> Result<String, String> {
     let data = root(input.config)?;
     let model = input.model.ok_or("Select an API model")?;
-    let client = Client::new(data, input.account, model, input.automatic)?;
+    let mut client = Client::new(data, input.account, model, input.automatic)?;
+    client.effort = input.effort;
     let browser = input.browser.ok_or("Browser scope unavailable")?;
     use crate::{
         api_tools, code_mode,
@@ -805,6 +904,20 @@ pub async fn execute(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unleashed_effort_comes_only_from_the_plan_catalog() {
+        let model = unleashed_model(
+            "example",
+            &json!({"reasoning_efforts":["off","low","high",null],"reasoning_default":"high"}),
+        );
+        assert_eq!(model.efforts, ["off", "low", "high"]);
+        assert_eq!(crate::resolve_effort(&model, ""), "high");
+        assert_eq!(crate::resolve_effort(&model, "off"), "off");
+        assert!(crate::catalog::validate(&[model], Some("example"), "max").is_err());
+        let plain = unleashed_model("plain", &json!({"reasoning_default":"high"}));
+        assert!(plain.efforts.is_empty() && plain.default_effort.is_empty());
+    }
 
     #[test]
     fn public_rate_switch_is_bounded_by_account_and_output_limit() {

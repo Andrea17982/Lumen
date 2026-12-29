@@ -1,6 +1,6 @@
 # Lumen
 
-Lumen is a local desktop app that orchestrates the AI coding agents the user already pays for: Claude Code, Codex, Antigravity, OpenCode, Cursor CLI, Factory Droid, Ollama and the official Anthropic, OpenAI and Google APIs. It is MIT licensed, in public beta (1.0.0-beta.5), and Windows x64 is the primary target.
+Lumen is a local desktop app that orchestrates the AI coding agents the user already pays for: Claude Code, Codex, Antigravity, OpenCode, Cursor CLI, Factory Droid, UnleashedAPI, Ollama and the official Anthropic, OpenAI and Google APIs. It is MIT licensed, in public beta (1.0.0-beta.6), and Windows x64 is the primary target.
 
 Product code that integrates other agents is the product itself, so never remove it as clutter.
 
@@ -8,7 +8,6 @@ Product code that integrates other agents is the product itself, so never remove
 
 - Current release: see [release notes](docs/release-notes/README.md).
 - The client was rewritten from scratch (milestones M0 to M10, all merged): `src/` (React) and `src-tauri/desktop/` (Tauri shell). It covers the design system, EN/IT, the daemon link with a synced cache, the conversation, attention and recovery, projects and sessions, accounts and quota, Orchestra (automatic in Auto at Best quality, no switch), settings and extensions (sandboxed plugin panels), tray and notifications, the task branch bar, and the NSIS installer with the service as a sidecar.
-- Roadmap, decisions and frontend research are in `notes/ROADMAP.md`. That file is private: read it before planning product work, never commit it and never link it from tracked files.
 
 ## Layout
 
@@ -64,5 +63,5 @@ The stack is Tauri 2 + React 19 + TypeScript. Styling uses CSS Modules with sema
 ## Git
 
 - Work on feature branches and merge to `main` via PR.
-- Never commit `notes/`, credentials, `.env*` or provider account directories.
+- Never commit local notes, credentials, `.env*` or provider account directories.
 - Keep only the current release notes in `docs/release-notes/`.

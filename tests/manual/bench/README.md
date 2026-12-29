@@ -70,6 +70,6 @@ A `done` cell is never rerun. An interrupted cell is `abandoned`: the worktree i
 
 ## Task definitions
 
-`notes/bench-tasks/README.md` documents the schema. Current slice: two Lumen tasks (N1 truth and N2 rename) to exercise the harness; N3/N4 and the other repositories are added before Stage A is declared complete.
+Provide your own local tasks and hidden checks. The benchmark runner reads them from the ignored task directory.
 
 Review cells set `autoReview: true`. The Lumen arm copies the reader and the partner account (Claude for a Codex writer, GPT otherwise) into the isolated data dir; `parseLumen` records the reviewer provider and model, and the `reviewAllOf` check reads the review notes. Setup steps may use `fixture` to copy a directory from `tests/fixtures/bench/` into the worktree.

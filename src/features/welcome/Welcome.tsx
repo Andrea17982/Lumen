@@ -7,7 +7,7 @@ import { isCancelled, type Account, type OnboardingAgent, type Provider, type Wo
 import { errorText } from '../../transport/types';
 import { useSyncClient, useSyncState } from '../../sync/react';
 import { folderName } from '../sessions/sessions';
-import { providerName, SignInFlow } from '../settings/Accounts';
+import { ClaudeModelDialog, providerName, SignInFlow } from '../settings/Accounts';
 import { AppearanceFields, type Preferences } from '../settings/General';
 import s from './Welcome.module.css';
 
@@ -72,6 +72,17 @@ export function Welcome({ preferences, project, onProject, onClose }: { preferen
   const [terminal, setTerminal] = useState(false);
   const [picked, setPicked] = useState<Workspace | null>(null);
   const chosen = picked ?? project;
+  const [plan, setPlan] = useState<Account | null>(null);
+  const asked = useRef(new Set<string>());
+
+  // Which models the Claude plan includes, asked once, as soon as the account is connected.
+  useEffect(() => {
+    if (step !== 2 || plan) return;
+    const next = agents?.find((a) => a.provider === 'claude')?.accounts.find((a) => a.signedIn === true && !asked.current.has(a.account.id))?.account;
+    if (!next) return;
+    asked.current.add(next.id);
+    sync.call<unknown>('get_claude_models', { id: next.id }).then((value) => { if (!value) setPlan(next); }, (e) => setError(errorText(e)));
+  }, [step, agents, plan, sync]);
 
   useEffect(() => {
     if (step !== 2 || !connected) return;
@@ -193,6 +204,7 @@ export function Welcome({ preferences, project, onProject, onClose }: { preferen
             </li>
           ))}</ul>}
           {signing && <SignInFlow account={signing} onFinished={() => setScan((value) => value + 1)} onClose={() => setSigning(null)} />}
+          {plan && <ClaudeModelDialog key={plan.id} request={{ account: plan, value: null }} onClose={() => setPlan(null)} />}
         </>
       )}
       {step === 3 && (

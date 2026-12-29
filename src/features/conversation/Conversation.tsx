@@ -13,7 +13,7 @@ import s from './Conversation.module.css';
 
 
 /** A session: its transcript, the user's messages on their way, and the composer. */
-export function Conversation({ session }: { session: Session }) {
+export function Conversation({ session, importing, onImportDone }: { session: Session; importing?: boolean; onImportDone?: () => void }) {
   const t = useT();
   const sync = useSyncClient();
   const transcript = useSyncState((st) => st.transcripts[session.id]);
@@ -64,7 +64,7 @@ export function Conversation({ session }: { session: Session }) {
         {rewind.dialog}
         {linkError && <p className={s.error} role="alert">{linkError}</p>}
         <Attention session={session} choosing={!!continuation || !!pick} onChoose={setHandoff} onPick={setPicking} />
-        <Composer session={session} draft={draft} continuation={continuation} onContinuationDone={() => setHandoff(undefined)} pick={pick} onPickDone={() => setPicking(undefined)} />
+        <Composer session={session} draft={draft} continuation={continuation} onContinuationDone={() => setHandoff(undefined)} pick={pick} onPickDone={() => setPicking(undefined)} importing={importing} onImportDone={onImportDone} />
       </MarkdownHostContext>
       </RewindContext>
     </ConversationContext>

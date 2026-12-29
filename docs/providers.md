@@ -10,6 +10,7 @@ Lumen uses each provider only through its official interface. Subscription login
 | Codex | Per-slot `CODEX_HOME`; `codex login` | app-server `model/list` and turns |
 | Antigravity | Separate `HOME`/`USERPROFILE`; `agy login` | `agy models`; print runner |
 | OpenCode | One existing native profile; `opencode auth login` | Catalog (names, reasoning variants) and Go quota from the local server API; official ACP |
+| UnleashedAPI | Key in the OS keychain per slot | Plan catalog and rolling quota over HTTPS, Responses API with tools |
 | Cursor CLI | One existing native profile; `cursor-agent login` | `--list-models`; headless stream-json; Autopilot only |
 | Factory Droid | One existing native profile; `/login` in `droid` | No model listing: the profile default plus the default model and favorites from Droid settings; `droid exec` stream-json; Read only, File edits, Autopilot |
 | Ollama | No login | Loopback `/api/tags`, `/api/show`, `/api/chat` tool loop |
@@ -20,7 +21,8 @@ Lumen uses each provider only through its official interface. Subscription login
 - Separate directories do not prove separate identities: OS keychains can be shared.
 - Before each turn Lumen copies your global instruction files into the isolated slot, so the agent follows the same personal rules as the CLI in a terminal: `CLAUDE.md` with your skills, agents and commands for Claude Code; `AGENTS.md` and `AGENTS.override.md` with skills and prompts for Codex; `GEMINI.md` and `AGENTS.md` from `~/.gemini` for Antigravity. Global settings, hooks, plugins and MCP servers are not copied, and a global file you delete keeps its last copy in the slot. OpenCode, Cursor CLI and Factory Droid use your own profile directly.
 - Catalogs are cached for 5 minutes. Lumen accepts only model and reasoning combinations the provider advertises, and never fabricates a list.
-- Cursor and Droid are always selected explicitly. OpenCode is explicit too, and the only automatic fallback: Auto uses it when every Claude and ChatGPT account is unavailable (absent, in cooldown, out of quota, or confirmed signed out), with one curated model per difficulty tier (or the single emergency model pinned in Settings). Failed or ambiguous sign-in checks do not count as signed out. Console-credit models are never automatic. None of them are Orchestra workers.
+- Cursor and Droid require explicit selection. OpenCode and UnleashedAPI share the first fallback priority when every Claude and ChatGPT account is absent, signed out, cooling down or out of quota. An inconclusive login check does not count as signed out. Antigravity follows. Turn off **Only for emergencies** to let Auto compare a provider with active primary accounts. The setting and **Emergency model** apply across that provider’s accounts.
+- OpenCode uses curated tiers and excludes console-credit models from Auto. UnleashedAPI uses the models on your plan. Auto selects by difficulty unless you pin a model. An unavailable pin raises an error.
 - The composer starts with a named Claude model when available. The Claude Code account default delegates model selection to Claude Code and shows the resolved identifier when the CLI reports it.
 - Auto starts with a preference for newer versions within recognized families and capability tiers. Unrecognized families start in the balanced tier. [Lumen Intelligence](#lumen-intelligence) compares candidates using evidence for the task. OpenCode exposes the effort variants advertised for each model.
 - Ollama runs on loopback only. Lumen rejects remote hosts, proxies, redirects and cloud models, and never pulls a model automatically.
@@ -30,6 +32,7 @@ Lumen uses each provider only through its official interface. Subscription login
 - **Claude Code and Codex sign in without a terminal.** Settings › Accounts runs the official `claude setup-token` or `codex login` with no window (`claude setup-token` only works in a terminal, so Lumen gives it a hidden one). The CLI opens the provider's page in your browser, and Lumen shows **Open the page again** in case it did not. Codex completes by itself. Claude Code's page shows a code: paste it into Lumen, which passes it once to the CLI's input and keeps nothing. Lumen then checks the CLI's own status; only that counts as signed in. The sign-in stops after 10 minutes.
 - **Claude Code stays signed in for a year.** `claude setup-token` is Claude Code's official long-lived sign-in. It prints a token valid for one year, which Lumen saves in the OS keychain and gives only to that account's Claude Code (`CLAUDE_CODE_OAUTH_TOKEN`). Lumen never shows or logs it, and removing the account removes it. While it lasts, Lumen uses it even if that account also signs in from a terminal; **Sign in again** from Lumen replaces it. Like any sign-in Claude Code uses, it is visible to the commands Claude Code runs for you (its Bash tool, hooks, the MCP servers it starts), as the `.credentials.json` file of a normal sign-in is. Lumen does not set Claude Code's `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`, which would remove it from their environment: in Claude Code 2.1.327 it also forces the permission mode to `default` and turns on a sandbox for those commands whose effect on Lumen is not measured, while the token stays in the OS keychain, which on Windows and Linux other programs running as you can read. If you set it yourself, Lumen keeps it: Autopilot then approves each tool through Lumen instead of skipping the prompts. Windows Credential Manager may roam it with a domain profile. Unlike the usual sign-in, this token is never renewed, so nothing can revoke it by renewing it in parallel. The account shows until when it is signed in, and reminds you two weeks before the end. An account signed in another way suggests signing in once from Lumen. The token is limited to inference: Claude Code's features that need a full claude.ai sign-in, such as Remote Control and Claude in Chrome, are not available with it.
 - **Antigravity and Cursor** use `agy login` and `cursor-agent login`. Finish in the browser. On Windows the Antigravity account in Credential Manager is shared with the CLI.
+- **UnleashedAPI** uses a [provider key](https://unleashedapi.com/get-started.html). Save it in **Settings → Accounts**. In the composer, select the account and model. The effort picker appears when the model advertises levels. Each call consumes plan credit, including automatic fallback and tool calls. Lumen displays reported rolling usage without predicting a reset time.
 - **OpenCode Go** asks for a key in a masked field. Lumen passes it once to the official `opencode auth login opencode-go --method key` prompt in a hidden terminal. OpenCode stores it in the native profile. Existing connections to other providers remain available.
 - **Factory Droid** opens its own sign-in in a hidden terminal. Lumen can send the fixed `/login` command when offered and reopen a Factory sign-in URL. The native profile check detects a saved sign-in, without verifying that the account is still valid. If the CLI shows an unrecognized interactive prompt, cancel and use the official CLI directly.
 - Each account shows its CLI version, whether it is signed in, its quota windows with when they reset, and when the quota was last reported. **Sign in again** is in the account's menu.
@@ -48,32 +51,15 @@ A Claude Code login from the terminal renews itself like any CLI sign-in and cou
 
 ## Lumen Intelligence
 
-Open **Settings → General → Lumen Intelligence** to inspect observed models, outcomes and recent changes to Auto's proposals. The connected account determines which models can run. A public listing alone cannot enable a provider, install a model or change a Direct selection.
-
-Local comparison and learning across projects are enabled by default. A completed response can still contain mistakes. Treat completion counts as operational signals, particularly when a project has no checks. **Exclude** blocks a model from future Intelligence promotions across projects. The standard router can still select it. **Clear Intelligence data** clears the local registry, including exclusions. Your manual preferences, conversations, metadata cache and daily test budget remain separate.
+**Settings → General → Lumen Intelligence** controls local model comparison. Auto learns from completed turns and project checks across projects. A completed answer alone does not establish correctness. **Clear Intelligence data** resets local model history separately from manual preferences.
 
 ### Automatic corrections
 
-In **Settings → General → Lumen Intelligence**, enable **Check changes after every turn** and **Fix errors found by checks** to allow up to three corrections. These checks also apply in Direct mode. Outside Autopilot, Lumen asks before running project commands on each attempt.
-
-**Increase reasoning or switch models in Auto** is off by default and can use more quota. If the same check fails again after a correction, Auto can raise reasoning by one supported level. At the maximum it can move up one model tier at the same reasoning level, below the frontier tier. The change applies once per turn, within the three attempts, on the same Claude Code or Codex account. It appears in the activity log. If the account refuses the stronger model, the remaining corrections return to the original one. Auto counts only a repeated failure of the same check: a missing or refused check never triggers the change. A turn rescued this way is not recorded as a success of the original model. Lumen has verified this behavior with simulated agents, without measuring how often it helps on real tasks. Auto respects model exclusions and keeps manual picks, personalized routes, Save quota, review and Orchestra runs unchanged.
+Enable **Check changes after every turn** to feed project failures back to the writer for up to three corrections. Outside Autopilot, Lumen asks before running checks. If the same check fails again, Auto with Intelligence enabled can raise effort once or choose a stronger model on the same Claude Code or Codex account. This can consume more quota. Manual selections, Save quota, review and Orchestra keep their routes.
 
 ### Optional online data
 
-**Check prices and benchmarks online** starts off. Enable it for the following downloads or use **Update online data** while enabled.
-
-| Source | Coverage | Refresh interval | Discard from comparisons after |
-| --- | --- | --- | --- |
-| [Models.dev](https://models.dev/) | OpenAI, Anthropic and Google catalog capabilities and base text rates in USD per million tokens | 12 hours | 48 hours |
-| [Artificial Analysis](https://artificialanalysis.ai/data-api) | Intelligence and coding indices when published for a matching creator and model slug | 24 hours | 7 days |
-
-Models.dev needs no key. For Artificial Analysis, supply your own `ARTIFICIAL_ANALYSIS_API_KEY` in the environment that starts the Lumen daemon and restart the daemon. Keep this secret out of project files and version control. The daemon sends the key only to Artificial Analysis. Lumen reads the paginated [public subset](https://artificialanalysis.ai/data-api/docs/reference) with any valid key tier. Scores come from Artificial Analysis under your account's terms. Without a key, only Models.dev is queried. Missing scores and prices stay unknown. Public API prices cannot tell you how much subscription quota an agent uses.
-
-### Optional synthetic tests
-
-**Daily test call limit** starts at zero. Choose 1–10 calls per UTC day across all accounts to allow background tests independently of online catalog updates. These calls can consume Claude Code or Codex quota or run locally through Ollama. Direct API accounts are excluded. Lumen reserves a call before each attempt, so failures count too.
-
-When idle, Lumen looks for a recently listed model without a recent test. One prompt asks six fixed questions covering Git, review, refactoring, editing, reasoning and data analysis. Lumen checks the answers against expected JSON values. Native agents start in an empty temporary directory with restricted options. An incompatible CLI can fail the test. The result gives a small signal about these exercises, with no measurement of repository-scale coding or tool use.
+Online price and benchmark downloads, automatic price-based API model switching and background synthetic tests are disabled in this build.
 
 ## Permission profiles
 
@@ -121,6 +107,7 @@ The versioned Rust contract (`capability_catalog.rs`) declares what each of the 
 | Cursor CLI | Headless continuation | Autopilot only | Native profile only | Unavailable |
 | Factory Droid | Headless continuation | Read only, File edits, Autopilot (`--auto`) | Native profile only | Unavailable |
 | Ollama | Context continuation | All but Ask first | Filtered host tool loop | Context estimate |
+| UnleashedAPI | Lumen context | All four | Common host tools | Reported tokens and plan quota |
 | OpenAI / Anthropic / Google API | Lumen context | All four | Common host tools | Reported usage + estimate, reserved budget |
 
 ## Shared integrations
@@ -144,12 +131,12 @@ Not supported:
 
 ## Official APIs and budget
 
+These local budget settings apply to OpenAI, Anthropic and Google. UnleashedAPI uses its provider-managed plan balance.
+
 1. Add an API slot and save the key. It goes to the OS keychain. There is no plaintext fallback, and a locked keychain blocks API use.
 2. Enter an exact model ID with its highest input and output USD rates per million tokens. These rates stay bound to the configured model.
 3. Set a cumulative USD budget and an output cap of 256–32768 tokens.
 4. **Allow Auto to use this API** is a separate setting and is off by default.
-
-**Allow new API models at public rates** is an additional opt-in in Lumen Intelligence. It requires online updates and an API account already enabled for Auto. An alternative needs current flat input and output rates at or below your corresponding configured rates, tool support and room in the same budget. Auto skips deprecated entries and unsupported pricing schemes. The configured model keeps its custom rates. Public prices are estimates and may differ from your contract or bill. Leave this option off to keep each API account tied to one priced model.
 
 `api.sqlite` reserves the maximum estimated cost in a transaction **before every HTTP request**, including each tool-loop step. Reported usage then replaces the reservation. Stops, crashes and uncertain responses keep the reservation. The displayed cost is an estimate, not an invoice.
 

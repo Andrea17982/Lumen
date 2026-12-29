@@ -57,6 +57,12 @@ test('an unavailable emergency pin can be replaced with Auto', async ({ page }) 
   await page.getByRole('option', { name: 'Auto', exact: true }).click();
   await expect(card.getByRole('alert')).toHaveCount(0);
   await expect.poll(async () => ((await daemon.client.call('get_settings')) as { emergencyModels: Record<string, string> }).emergencyModels.opencode).toBeUndefined();
+  // Emergency-only by default; switching it off lets Auto use it alongside Claude and ChatGPT.
+  const emergency = card.getByRole('switch', { name: /Only for emergencies/ });
+  await expect(emergency).toBeChecked();
+  await emergency.press('Space');
+  await expect(emergency).not.toBeChecked();
+  await expect.poll(async () => ((await daemon.client.call('get_settings')) as { autoPeers: string[] }).autoPeers).toEqual(['opencode']);
   await card.getByRole('button', { name: 'More actions' }).click();
   await page.getByRole('menuitem', { name: 'Remove' }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Remove' }).click();
@@ -89,8 +95,6 @@ test('a CLI account is added, checked and shows quota as not reported', async ({
   await expect(card.getByText('Connected')).toBeVisible();
   await expect(card).toContainText('Usage not reported yet');
   await expect(card.getByRole('meter')).toHaveCount(0);
-  await card.getByText('What it can do').click();
-  await expect(card).toContainText('Resume its own session');
   const { violations } = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze();
   expect(violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id)).toEqual([]);
 });

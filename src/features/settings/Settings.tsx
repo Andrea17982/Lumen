@@ -3,15 +3,15 @@ import { Button, IconButton, Segmented } from '../../design/components';
 import { useT } from '../../i18n';
 import { Accounts } from './Accounts';
 import { Extensions } from './Extensions';
-import { General, type Preferences } from './General';
+import { General, Optimization, type Preferences } from './General';
 import { Maintenance } from './Maintenance';
 import { Pro } from './Pro';
 import { useSyncState } from '../../sync/react';
 import s from './Settings.module.css';
 
-type Section = 'accounts' | 'general' | 'extensions' | 'maintenance' | 'pro';
-const SECTIONS: Section[] = ['accounts', 'general', 'extensions', 'maintenance'];
-const VIEWS: Record<Section, (p: Preferences) => ReactNode> = { accounts: () => <Accounts />, general: (p) => <General preferences={p} />, extensions: () => <Extensions />, maintenance: () => <Maintenance />, pro: () => <Pro /> };
+type Section = 'accounts' | 'general' | 'optimization' | 'extensions' | 'maintenance' | 'pro';
+const SECTIONS: Section[] = ['accounts', 'general', 'optimization', 'extensions', 'maintenance'];
+const VIEWS: Record<Section, (p: Preferences) => ReactNode> = { accounts: () => <Accounts />, general: (p) => <General preferences={p} />, optimization: () => <Optimization />, extensions: () => <Extensions />, maintenance: () => <Maintenance />, pro: () => <Pro /> };
 
 /** Settings replace the conversation in the main area: a few sections, few options each. */
 export function Settings({ onClose, preferences, initialSection = 'accounts', onWelcome, onTour }: { onClose: () => void; preferences: Preferences; initialSection?: Section; onWelcome: () => void; onTour: () => void }) {

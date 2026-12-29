@@ -31,7 +31,7 @@ for (const scenario of ['disabled', 'reasoning', 'model', 'codex', 'manual', 'is
       `);
       const account = await client.call('add_account', { name: 'Repair fixture', provider: scenario === 'codex' ? 'gpt' : 'claude' }) as { id: string };
       const settings = await client.call('get_settings') as Record<string, unknown>;
-      await client.call('save_settings', { value: { ...settings, verifyChanges: true, intelligenceRepair: scenario !== 'disabled' } });
+      await client.call('save_settings', { value: { ...settings, verifyChanges: true, intelligence: scenario !== 'disabled' } });
       const { id } = await client.call('create_session', { workspace }) as { id: string };
       const attachments: string[] = [];
       if (scenario === 'issue with folder notes') {
@@ -69,7 +69,7 @@ for (const scenario of ['disabled', 'reasoning', 'model', 'codex', 'manual', 'is
       const { history, models } = await client.call('intelligence_status') as {
         history: { reason: string }[]; models: { runs: number; successes: number }[];
       };
-      expect(models.filter(m => m.runs)).toMatchObject([{ runs: 1, successes: 0 }]);
+      expect(models.filter(m => m.runs)).toMatchObject(scenario === 'disabled' ? [] : [{ runs: 1, successes: 0 }]);
       if (escalates) {
         expect(routes).toHaveLength(3);
         const [model, effort] = routes[2].split('/');
@@ -113,7 +113,7 @@ async function failingProject(daemon: Awaited<ReturnType<typeof startDaemon>>) {
   `);
   await client.call('add_account', { name: 'Repair fixture', provider: 'claude' });
   const settings = await client.call('get_settings') as Record<string, unknown>;
-  await client.call('save_settings', { value: { ...settings, verifyChanges: true, intelligenceRepair: true } });
+  await client.call('save_settings', { value: { ...settings, verifyChanges: true } });
   const { id } = await client.call('create_session', { workspace }) as { id: string };
   return {
     id,

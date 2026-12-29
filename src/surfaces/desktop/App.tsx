@@ -85,6 +85,8 @@ function Shell({ preferences }: { preferences: Preferences }) {
   const [hidden, setHidden] = useState(() => remembered('lumen.sidebar') === 'hidden');
   const [details, setDetails] = useState<'project' | 'routines' | null>(null);
   const [settings, setSettings] = useState(false);
+  // The conversation whose issue import is open, so switching never carries it elsewhere.
+  const [importing, setImporting] = useState<string | null>(null);
   const [welcome, setWelcome] = useState<boolean | null>(null);
   const [tour, setTour] = useState<number | null>(null);
   const [inviteError, setInviteError] = useState(false);
@@ -259,6 +261,7 @@ function Shell({ preferences }: { preferences: Preferences }) {
               <Menu
                 label={t.moreActions}
                 items={[
+                  { id: 'issues', label: t.issue.menu, isDisabled: !connected },
                   { id: 'compact', label: t.recovery.compact, isDisabled: !connected || busy },
                   { id: 'routines', label: t.routines.title },
                   { id: 'export', label: t.exportConversation, isDisabled: !connected },
@@ -270,7 +273,8 @@ function Shell({ preferences }: { preferences: Preferences }) {
                   ] : []),
                 ]}
                 onAction={(id) => {
-                  if (id === 'routines') setDetails(details === 'routines' ? null : 'routines');
+                  if (id === 'issues') setImporting(session.id);
+                  else if (id === 'routines') setDetails(details === 'routines' ? null : 'routines');
                   else if (id === 'export') void exportConversation(session);
                   else if (id === 'compact') void compact(session.id);
                   else if (id === 'md' || id === 'pdf') void exportPro(session.id, id === 'pdf', false);
@@ -293,7 +297,7 @@ function Shell({ preferences }: { preferences: Preferences }) {
             )}
             <div className={s.body}>
               <div className={s.column}>
-                <Conversation key={session.id} session={session} />
+                <Conversation key={session.id} session={session} importing={importing === session.id} onImportDone={() => setImporting(null)} />
               </div>
               {details && <ProjectPanel key={details === 'routines' ? session.id : project?.folder ?? session.workspace} session={session} folder={project?.folder ?? session.workspace} routines={details === 'routines'} onClose={() => setDetails(null)} />}
             </div>
